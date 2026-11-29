@@ -1,5 +1,58 @@
 # Changelog
 
+## [v2.24.4] — 2026-11-27
+
+Bugs found while building v3 that v2 has too (issues labelled `v2-backport`), fixed
+in the operator page.
+
+### Fixed
+- **A setting changed during a mute no longer opens Soniox's stream in mid-song**
+  (#191). Ticking an ear, changing the languages or turning Soniox's translation on
+  or off while the Mic was muted opened the stream at once, so the hymn was captioned
+  on the wall. The stream now opens when the mute ends, with the new settings.
+- **Soniox reconnects (#151).**
+  - A retry waiting its turn is cancelled by Stop, Start, a mute or a new stream.
+    Before, Stop and Start during the wait opened two streams, and a mute during it
+    opened the stream while the Mic was muted.
+  - The count starts again only when Soniox itself answers. Reaching this server
+    proved nothing, so with Soniox down it retried every second for ever, and the
+    light went green each time.
+  - It backs off (1, 2, 4 s, then every 5 s) and keeps trying until Soniox is back,
+    logging about one line a minute. It no longer drops to the per-segment path: that
+    path asks Soniox too, so it could not help, and the rest of the service stayed on
+    it once Soniox was back.
+  - A second failed try keeps the audio of the wait, so it is captioned once the
+    stream is back.
+- **Voice: after Stop and Start, old audio no longer plays in the new session**
+  (#156). Ticket numbers start again where they stopped, not at 0, so a voice
+  request still open from before Stop can neither play as, nor close, a new caption.
+  A change of input device does Stop and Start too.
+- **Gate prayer: what it heard before Stop can no longer mute the Mic after the next
+  Start** (#165). Start resets the prayer detector, as it already did the music one.
+- **ProPresenter box (with `CT_PROPRESENTER_FOLLOW_MIC=1`):**
+  - Clear wall and Clear captions leave it up (#167). The captions in it are the
+    wall's, which are cleared anyway, and nothing showed the box again until the Mic
+    was muted and unmuted.
+  - A show or clear that ProPresenter did not answer is asked again every second
+    until it is (#168). Before, the box stayed as it was until the next change.
+- **Clear captions in mid-sentence no longer loses that sentence's original** (#172).
+  The rest of the sentence goes on in a new row, so the caption, the session record
+  and the website's archive keep its source.
+- **Settings: changing anything before the menus fill no longer loses the saved
+  microphone and voice** (#158). A menu not filled yet (devices before the microphone
+  permission, voices before `/voices` answers) keeps its saved pick. Choosing
+  "Default" by hand still saves Default.
+- **A caption that goes on after "uh" keeps its small letter** (#171), and so does
+  one starting with a word like "umblă". Soniox's own translation only.
+- **Page memory no longer grows with the square of the service's length** (#163). A
+  row keeps a copy of its own words, not the whole transcript the words were cut from.
+- **The Auto chip says Auto after Stop and Start** (#166). Start already gave the Mic
+  back to the Gates, but did not redraw the chip.
+- **A mute or Stop no longer writes "Soniox stream socket error" in the log** (#169).
+  Only a socket the page did not close itself counts.
+- **Assembler hold after Stop counts from the caption before, not from Start** (#173).
+  Diagnostics only.
+
 ## [v2.24.3] — 2026-11-27
 
 ### Changed
