@@ -1715,11 +1715,11 @@ function copyDiag(){
 function clearCaptions(){
   jEvent('clear',{rows:J.rows.length});                // the record keeps every row
   wallDeadUpTo=castSeq;                              // the batch in flight stays off the wall (see clearWall)
-  transcript.textContent=''; srcRows.clear();
+  transcript.textContent=''; srcRows.clear(); sonioxRowSeq=0;   // the sentence in progress goes on in a new row (#172)
   if(capChan) capChan.postMessage({type:'clear'});   // projector strip too
   netCap({action:'clear'});                          // …and any networked projector
   publishClear();                                    // and wipe the website wall
-  projectClear();                                    // and hide the ProPresenter message
+  if(!caps.propresenter_follow_mic) projectClear();  // and hide the ProPresenter message (one following the Mic stays up, #167)
   for(const u of replayURLs) URL.revokeObjectURL(u);   // release cached replay clips
   replayURLs.clear();
   resetLat();                                        // …and the stage/Debug latency averages
@@ -1961,7 +1961,7 @@ function startFresh(){
   const id=J.id;
   fetch('/session/resume',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({action:'forget',id})}).catch(()=>{});
-  transcript.textContent=''; srcRows.clear();
+  transcript.textContent=''; srcRows.clear(); sonioxRowSeq=0;
   Object.assign(J,{started:null,id:undefined,rows:[],events:[],cfg0:null,dirty:false});
   jSent={rows:0,events:0};
   log('info','started fresh: a new session record begins on Start');
@@ -2592,6 +2592,10 @@ function setServiceMode(m,why,fromDetector){
 // change, never per caption. It does not depend on the ProPresenter switch in Settings:
 // that switch only governs sending caption text, which this mode never does.
 let ppMicState=null;
+// ppMicState is what ProPresenter has said yes to. ppAsk is the request on its way;
+// a show or clear that fails is asked again on the next tick of the one-second
+// timer below (#168).
+let ppAsk=null, ppAskSeq=0, ppRetry=false, ppFails=0;
 // ...and while the room is silent: no speech for CT_PROPRESENTER_QUIET_S with the Mic on clears the
 // box too, and the next speech brings it back (the interval below).
 let ppQuiet=false;
@@ -2602,16 +2606,28 @@ let ppLookOk=true;
 function ppFollowMic(on){
   if(!caps.propresenter_follow_mic) return;
   const state=(on && !ppQuiet && ppLookOk)?'on':'off';
-  if(state===ppMicState) return;
-  ppMicState=state;
-  if(state==='off'){ projectClear(); log('info','ProPresenter box off ('+(!on?'mic off':!ppLookOk?'another look':'silence')+')'); return; }
-  poolFetch('proj','/project',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'show'})})
+  if(state===ppMicState && ppAsk===null){ ppRetry=false; return; }   // ProPresenter already has it so
+  if(state===ppAsk) return;                            // already asked; its answer is on its way
+  const seq=++ppAskSeq; ppAsk=state; ppRetry=false;
+  const why=!on?'mic off':!ppLookOk?'another look':'silence';
+  const answered=(ok,msg)=>{
+    if(seq!==ppAskSeq) return;                         // a newer request decides
+    ppAsk=null;
+    if(ok){ ppMicState=state; if(ppFails) log('info','ProPresenter answered again after '+ppFails+' failed tr'+(ppFails===1?'y':'ies')); ppFails=0; return; }
+    ppRetry=true;
+    if(!ppFails++) log('warn','ProPresenter: '+msg+' (asking again every second)');
+  };
+  poolFetch('proj','/project',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:state==='on'?'show':'clear'})})
     .then(r=>r.json().catch(()=>({})).then(d=>{
-      if(!r.ok){ log('warn','ProPresenter: '+(d.error||r.status)); return; }
-      if(d.held==='look'){ ppLookOk=false; ppMicState='off'; log('info','ProPresenter box held: look '+(d.look?'"'+d.look+'" ':'')+'is not the translation look'); return; }
-      log('info','ProPresenter box on (mic on)');
+      if(!r.ok) return answered(false,d.error||r.status);
+      if(state==='on' && d.held==='look'){
+        if(seq===ppAskSeq){ ppAsk=null; ppLookOk=false; ppMicState='off'; ppFails=0; }
+        log('info','ProPresenter box held: look '+(d.look?'"'+d.look+'" ':'')+'is not the translation look'); return;
+      }
+      answered(true);
+      log('info',state==='on'?'ProPresenter box on (mic on)':'ProPresenter box off ('+why+')');
     }))
-    .catch(e=>log('warn','ProPresenter failed: '+e.message));
+    .catch(e=>answered(false,'failed: '+e.message));
 }
 let ppLookBusy=false;
 setInterval(()=>{
@@ -2626,6 +2642,7 @@ setInterval(()=>{
   }).catch(()=>{}).finally(()=>{ ppLookBusy=false; });
 },2000);
 setInterval(()=>{
+  if(ppRetry && ppAsk===null) ppFollowMic(listening && translatingNow());   // the last show or clear went unanswered (#168)
   const ms=(caps.propresenter_quiet_s||0)*1000;   // CT_PROPRESENTER_QUIET_S; 0 = never
   const quiet=ms>0 && listening && translatingNow() && performance.now()-lastSpeechAt>ms;
   if(quiet===ppQuiet) return;
@@ -3137,16 +3154,16 @@ function saveSettings(){
   const s={gain:gainEl.value,pace:paceEl.value,paceV:2,
            wallWps:wallWps.value,wallDwell:wallDwell.value,wallHighlight:wallHighlight.value,
            wallLines:wallLines.value,
-           device:deviceSel.value,sxModel:sxModelSel.value||sxModelSel.dataset.want||"",tts:ttsBox.checked,
+           device:deviceSel.value||deviceSel.dataset.want||"",sxModel:sxModelSel.value||sxModelSel.dataset.want||"",tts:ttsBox.checked,
            langs:langs.join(','),autoFlip,
            // autoMode (may a detector move the badge?) persists; serviceMode
            // itself deliberately does not -- see setServiceMode.
            autoMode,autoPrayer,attendant,
            model:modelSel.value,
            speed:speedEl.value,voiceDelay:delayEl.dataset.saved?delayEl.value:null,
-           elVoice:elVoice.value,ttsOut:ttsOutSel.value,
+           elVoice:elVoice.value||elVoice.dataset.want||"",ttsOut:ttsOutSel.value||ttsOutSel.dataset.want||"",
            ears:earsWanted,
-           ttsProv:ttsProv.value,sxVoice:sxVoice.value,exprTags:exprTags.checked,
+           ttsProv:ttsProv.value,sxVoice:sxVoice.value||sxVoice.dataset.want||"",exprTags:exprTags.checked,
            cloneAccent:cloneAccent.checked,cloneStrength:cloneStrength.value,
            rec:recBox.checked,recAuto:recAutoBox.checked};
   localStorage.setItem('ct_settings',JSON.stringify(s));
@@ -3320,6 +3337,11 @@ function renderStrip(){
   $('voiceInfo').parentElement.title=(full?full+'\n':'')+'Change in Settings';
   $('wallInfo').textContent=optText(wallLines)+', '+optText(wallWps);
 }
+// A menu not filled yet (no device ids before the microphone permission, no voices
+// before /voices answers) reads as blank, so saveSettings keeps its saved pick
+// (dataset.want) instead (#158). What the operator picks by hand, "Default"
+// included, becomes the pick: registered first, so it is in place when they save.
+[deviceSel,elVoice,ttsOutSel,sxVoice].forEach(el=>el.addEventListener('change',()=>{ el.dataset.want=el.value; }));
 [ttsBox,modelSel,elVoice,ttsOutSel,
  sxVoice,cloneStrength,exprTags].forEach(el=>el.addEventListener('change',saveSettings));
 // The streaming player routes its output once, at creation, so a device change
@@ -3741,6 +3763,9 @@ let lastSrcFinalAt=0;
 // start of the wait the Sentence pause knob controls.
 let unitFirstAt=0;
 function sxPending(){ return sxFinal.slice(sxSent); }
+// A copy that stands alone. A slice keeps the whole string it was cut from in memory,
+// and sxFinal is everything said since Start: a row may keep only its own words.
+function ownText(s){ return JSON.parse(JSON.stringify(s)); }
 function sxPrune(){ while(sxToks.length && sxToks[0].b<=sxSent) sxToks.shift(); }
 function lastTerminalEnd(text){        // index just past the LAST sentence terminal, or -1
   const re=/[.!?…]["'’”)\]]?(?=\s|$)/g; let last=-1,m;
@@ -4003,6 +4028,7 @@ function applyPipelineGate(why){
   if(!translatingNow() && !sonioxSuspended){
     sonioxSuspended=true;
     clearSonioxIdle();
+    clearSonioxRetry();            // a retry waiting its turn must not open the stream in mid-song (#151)
     prerollReset(true);            // from now on the newest PREROLL_MS is kept for the reopen
     // Drop whatever is half-assembled: it belongs to the moment the music
     // started, and flushing it later would land a fragment of a hymn in the
@@ -4066,10 +4092,11 @@ async function startSonioxStream(){
   lastSpeechAt=performance.now();
   resetDirection();
   mdReset();         // detector state is per-session; a stale window would decide the first seconds
-  micManual=false;   // every listening session starts with the Gates in charge (Auto)
+  pgReset();
+  micManual=false; renderModeUI();   // every listening session starts with the Gates in charge (Auto); the chip says so (#166)
   sonioxSuspended=false;   // a new session always starts with the pipeline open
   prerollReset(false);     // last session's held audio is not this one's
-  sonioxRetries=0;   // fresh retry budget for this listening session
+  clearSonioxRetry(); sonioxRetries=0;   // fresh retry budget for this listening session
   listening=true; setListenUI(true); jListen(true);
   // The mode survives Stop/Start, so a session can begin already held -- pressing
   // Start mid-song must not open a socket and stream a hymn to Soniox for the
@@ -4082,22 +4109,37 @@ async function startSonioxStream(){
 
 // The streaming socket. A drop (network blip, server restart) doesn't lose the
 // mic/audio graph -- onPcmFrame already no-ops whenever sonioxWS isn't OPEN, so
-// reconnecting is just standing up a new WebSocket. Retry a few times with
-// backoff before permanently dropping to the Silero + per-segment fallback, so
-// a transient blip costs a few seconds of caption gap instead of the rest of
-// the service running on the slower path.
-let sonioxRetries=0;
-const SONIOX_MAX_RETRIES=3, SONIOX_RETRY_BASE_MS=1000;   // 1s, 2s, 4s (~7s total)
+// reconnecting is just standing up a new WebSocket. It retries with back-off
+// (1, 2, 4 s, then every 5 s) until the stream is back (#151). It no longer drops
+// to the per-segment path: that path asks Soniox too, so it could not help while
+// Soniox is away, and once there the rest of the service would stay on it.
+// The count starts again only when Soniox itself answers (sonioxHeard): this
+// server accepts the socket before it has reached Soniox, so onopen proves nothing.
+// The waiting retry's timer is kept, so Stop, Start, a mute or a new socket can
+// cancel it: left running it opened a second stream, or one in mid-song.
+let sonioxRetries=0, sonioxRetryTimer=null;
+const SONIOX_RETRY_BASE_MS=1000, SONIOX_RETRY_MAX_MS=5000;   // 1, 2, 4, then every 5 s
+function clearSonioxRetry(){ if(sonioxRetryTimer){ clearTimeout(sonioxRetryTimer); sonioxRetryTimer=null; } }
+// Watches a new socket's messages until Soniox answers (a message with tokens).
+// This server's own messages (an error, a tap id, an ear) do not count.
+function sonioxHeard(ev){
+  let j; try{ j=JSON.parse(ev.data); }catch{ return false; }
+  if(j.error || j.error_code || j.error_message || !Array.isArray(j.tokens)) return false;
+  if(sonioxRetries){ log('info','Soniox stream back after '+sonioxRetries+' tr'+(sonioxRetries===1?'y':'ies')); statusEl.textContent=''; }
+  sonioxRetries=0;
+  setStreamLight('live','Soniox streaming connected');
+  return true;
+}
 
 function connectSonioxSocket(){
-  let ws;
+  clearSonioxRetry();   // this is the reopen: a retry still waiting would open a second stream
+  let ws, heard=false;
   try{
     const proto=location.protocol==='https:'?'wss':'ws';
     ws=new WebSocket(proto+'://'+location.host+'/stt-stream'); ws.binaryType='arraybuffer';
   }catch(err){ log('err','stream WS '+err.message); return scheduleSonioxRetry('WS create failed'); }
   sonioxWS=ws;
   ws.onopen=()=>{
-    sonioxRetries=0;   // a live connection resets the retry budget
     sttAudioMs=0; sttAudioAt=0;   // a new socket restarts Soniox's own ms clock at zero
     sxBareWords=0; sxBareRun=0; sxDryAt=0;   // and its punctuation is judged afresh
     sentRing=[]; sentRingMs=0; sxFinalEndMs=0;
@@ -4132,10 +4174,10 @@ function connectSonioxSocket(){
       }catch(e){}
     }
     prerollReset(false);
-    setStreamLight('live','Soniox streaming connected');
+    if(!sonioxRetries) setStreamLight('live','Soniox streaming connected');   // after a loss, only Soniox's answer turns it green
   };
-  ws.onmessage=onSonioxMessage;
-  ws.onerror=()=>log('err','Soniox stream socket error');
+  ws.onmessage=ev=>{ if(!heard) heard=sonioxHeard(ev); onSonioxMessage(ev); };
+  ws.onerror=()=>{ if(sonioxWS===ws) log('err','Soniox stream socket error'); };   // one the page has closed is no error (#169)
   ws.onclose=()=>{ if(listening) scheduleSonioxRetry('socket closed'); };
 }
 
@@ -4146,30 +4188,36 @@ function restartSonioxSocket(why){
   log('info','Soniox re-handshake ('+why+')');
   try{ if(sonioxWS){ sonioxWS.onclose=null; sonioxWS.close(); } }catch(e){}
   sonioxWS=null;
+  if(sonioxSuspended) return;       // muted: the reopen at its end takes the new settings (#191)
   connectSonioxSocket();
 }
 
 function scheduleSonioxRetry(why){
   if(!listening) return;                        // user already stopped; nothing to reconnect
   if(sonioxSuspended) return;                   // the pipeline gate closed it on purpose
-  if(sonioxRetries>=SONIOX_MAX_RETRIES) return sonioxFallback(why);   // exhausted -- drop to per-segment
   sonioxRetries++;
   wetSocketLost();                              // the tail died with the socket; its debt must not eat the next one's finals
   // Whatever this socket was sent after its last final word, it never turned
   // into text -- up to 15 s of it when the server's connect to Soniox times out
   // (seen 2026-10-18 on a reopen). The next socket hears it first, and the audio
   // of the retry wait after it.
-  const unheard=sentRing.filter(f=>f.pos>=sxFinalEndMs);
-  prerollReset(true);
-  for(const f of unheard){ preroll.push({pcm:f.pcm, ms:f.ms, at:f.at}); prerollMs+=f.ms; }
-  prerollCapMs=Math.max(PREROLL_MS, prerollMs+500);
-  const delay=SONIOX_RETRY_BASE_MS*Math.pow(2, sonioxRetries-1);
-  log('warn','Soniox stream lost ('+why+') — reconnecting in '+(delay/1000)+'s ('+sonioxRetries+'/'+SONIOX_MAX_RETRIES+')');
-  statusEl.textContent='Reconnecting to Soniox… ('+sonioxRetries+'/'+SONIOX_MAX_RETRIES+')';
-  setStreamLight('reconnecting','Reconnecting to Soniox ('+sonioxRetries+'/'+SONIOX_MAX_RETRIES+')');
+  // When the last socket never opened, the kept audio already holds all that and
+  // the wait since: rebuilding it would throw the wait away (#151).
+  if(!prerollArmed){
+    const unheard=sentRing.filter(f=>f.pos>=sxFinalEndMs);
+    prerollReset(true);
+    for(const f of unheard){ preroll.push({pcm:f.pcm, ms:f.ms, at:f.at}); prerollMs+=f.ms; }
+    prerollCapMs=Math.max(PREROLL_MS, prerollMs+500);
+  }
+  const delay=Math.min(SONIOX_RETRY_MAX_MS, SONIOX_RETRY_BASE_MS*Math.pow(2, Math.min(sonioxRetries,4)-1));
+  if(sonioxRetries<=3 || sonioxRetries%12===0)           // about one line a minute in a long outage
+    log('warn','Soniox stream lost ('+why+') — reconnecting in '+(delay/1000)+'s (try '+sonioxRetries+')');
+  statusEl.textContent='Reconnecting to Soniox… (try '+sonioxRetries+')';
+  setStreamLight('reconnecting','Reconnecting to Soniox (try '+sonioxRetries+')');
   try{ if(sonioxWS){ sonioxWS.onclose=null; sonioxWS.onmessage=null; sonioxWS.onerror=null; sonioxWS.close(); } }catch(e){}
   sonioxWS=null;
-  setTimeout(()=>{ if(listening) connectSonioxSocket(); }, delay);
+  clearSonioxRetry();
+  sonioxRetryTimer=setTimeout(()=>{ sonioxRetryTimer=null; if(listening && !sonioxSuspended) connectSonioxSocket(); }, delay);
 }
 
 // ---- prayer detector (experimental) ------------------------------------------
@@ -5116,7 +5164,7 @@ function defill(t){
   out=out.replace(new RegExp('(^|[\\s,;])'+F+'(?=[\\s,.;!?]|$),?','giu'),(m,a)=>a.trim()?a:' ');
   out=out.replace(/\s+([,.;!?])/g,'$1').replace(/,\s*([.!?])/g,'$1').replace(/([,;])\s*,/g,'$1')
          .replace(/\s{2,}/g,' ').trim().replace(/^,\s*/,'');
-  if(out && (/^\p{Lu}/u.test(t) || new RegExp('^\\W*'+F,'iu').test(t)))
+  if(out && /^\P{L}*\p{Lu}/u.test(t))      // it keeps the case it began with
     out=out.replace(/^(\P{L}*)(\p{L})/u,(m,a,b)=>a+b.toUpperCase());
   return /[\p{L}\p{N}]/u.test(out) ? out : '';     // a caption that was only "Uh." shows nothing
 }
@@ -5611,7 +5659,7 @@ function flushSonioxThought(reason){
   const pend=fin+wet;
   const cut=sxCut(reason,pend);
   if(cut<=0) return;
-  const text=pend.slice(0,cut).trim();
+  const text=ownText(pend.slice(0,cut).trim());
   const spoken=spokenOf(pend,cut);    // read before the cursor moves: the tokens are pruned with it
   const conf=confOf(pend,cut);
   const span=spanOf(pend,cut);
@@ -5767,6 +5815,7 @@ function armSonioxIdle(){
 }
 function stopSonioxStream(){
   clearSonioxIdle();
+  clearSonioxRetry();   // a retry still waiting must not reopen after Stop (#151)
   mdReset();
   if(sonioxWS){ try{ if(sonioxWS.readyState===1) sonioxWS.send(JSON.stringify({type:'stop'})); }catch(e){}
     try{ sonioxWS.onclose=null; sonioxWS.close(); }catch(e){} sonioxWS=null; }
@@ -5852,8 +5901,9 @@ let nvSealed='', nvSealedSeq=0;   // the source text (and row) the last nvSealSo
 function nvSealSource(srcEnd){
   nvSealed=''; nvSealedSeq=0;
   const cut=Math.max(0, Math.min(srcEnd, sxFinal.length)-sxSent);
-  const text=sxFinal.slice(sxSent, sxSent+cut).trim();
+  const text=ownText(sxFinal.slice(sxSent, sxSent+cut).trim());
   sxSent+=cut; sxPrune();    // the assembler prunes on its own cuts; under "none" nothing else would
+  if(cut) unitFirstAt=sxPending().trim()?performance.now():0;   // what is left has waited since now (#173)
   if(!text) return null;
   nvSealed=text;
   const lang=majorityLang(sonioxLangs); sonioxLangs=[];
@@ -6357,7 +6407,7 @@ function clearWall(){
   netSegReset();                                     // no held delta may follow the clear
   netCap({action:'clear'});                          // …and any networked projector
   publishClear();
-  projectClear();
+  if(!caps.propresenter_follow_mic) projectClear();   // a box following the Mic stays up: its captions are the wall's (#167)
   resetLat();                                        // what the room reads starts here, so do its numbers
   log('info','wall cleared (transcript kept)');
 }
@@ -7399,7 +7449,9 @@ function natGap(slot){
   slot.lead=0;
 }
 function resetAudioTickets(){            // a new listening session starts clean
-  AUQ.next=0; AUQ.serving=0; AUQ.held.clear(); AUQ.lastText=null; AUQ.freeAt=0;
+  // The numbers go on: a voice request still open from before Stop keeps its old
+  // ticket, and must not land on (or close) a new session's caption (#156).
+  AUQ.serving=AUQ.next; AUQ.held.clear(); AUQ.lastText=null; AUQ.freeAt=0;
   clauseRate=1; natPace=1; natDropping=false; paceAt=null;
   if(AUQ.timer){ clearTimeout(AUQ.timer); AUQ.timer=0; }
   clearSpeaking();

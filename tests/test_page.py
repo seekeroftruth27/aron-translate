@@ -66,12 +66,23 @@ HARNESS = """
 (function(){
   var calls = [], ticks = [];
   var caps = {}, listening = false, mode = 'speaking', now = 0, lastSpeechAt = 0;
+  var answer = 'ok';          // how ProPresenter answers: 'ok', 'fail' (502), 'down' (no server) or 'none' (not yet)
   var performance = {now: function(){ return now; }};
   function translatingNow(){ return mode === 'speaking'; }
   function projectClear(){ calls.push('clear'); }
+  // Promises that settle at once, so a test sees the answer's effect on its next line.
+  function done(v){ return {then: function(f){ var r = f(v); return r && r.then ? r : done(r); },
+                            catch: function(){ return this; }}; }
+  function failed(e){ return {then: function(){ return this; }, catch: function(g){ return done(g(e)); }}; }
+  var waiting = {then: function(){ return waiting; }, catch: function(){ return waiting; }};
   function fetch(url, opts){
-    calls.push('show:' + JSON.parse(opts.body).action);
-    return {then: function(){ return {catch: function(){}}; }};
+    var action = JSON.parse(opts.body).action;
+    calls.push(action === 'clear' ? 'clear' : 'show:' + action);
+    if(answer === 'none') return waiting;
+    if(answer === 'down') return failed(new Error('Failed to fetch'));
+    var ok = answer === 'ok';
+    return done({ok: ok, status: ok ? 200 : 502,
+                 json: function(){ return done(ok ? {ok: true} : {error: 'ProPresenter did not answer'}); }});
   }
   function poolFetch(name, url, opts){ return fetch(url, opts); }   // the page's per-address queues
   function log(){}
@@ -84,6 +95,7 @@ HARNESS = """
       if('mode' in o) mode = o.mode;
       if('now' in o) now = o.now;
       if('speech' in o) lastSpeechAt = o.speech;
+      if('answer' in o) answer = o.answer;
     },
     follow: function(on){ ppFollowMic(on); },
     tick: function(){ ticks.forEach(function(f){ f(); }); },
@@ -220,6 +232,42 @@ class FollowTheMic(unittest.TestCase):
         self.set(listening=False, now=100000)
         self.tick()
         self.assertEqual(self.calls(), [])
+
+    # --- ProPresenter does not answer (#168) -----------------------------------
+    def test_a_show_that_fails_is_asked_again(self):
+        self.set(answer="fail")
+        self.listen()
+        self.tick()
+        self.assertEqual(self.calls(), ["show:show", "show:show"])
+        self.set(answer="ok")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.calls(), ["show:show"] * 3)   # answered: asked no more
+
+    def test_a_clear_that_fails_is_asked_again_after_stop(self):
+        self.listen()
+        self.set(listening=False, answer="down")
+        self.follow(False)
+        self.set(answer="ok")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.calls(), ["show:show", "clear", "clear"])
+
+    def test_a_request_still_waiting_is_not_sent_twice(self):
+        self.set(answer="none")
+        self.listen()
+        self.follow(True)
+        self.tick()
+        self.assertEqual(self.calls(), ["show:show"])
+
+    def test_a_failed_clear_is_dropped_when_the_box_should_be_up_again(self):
+        self.listen()
+        self.set(mode="singing", answer="fail")
+        self.follow(False)
+        self.set(mode="speaking", answer="ok")
+        self.follow(True)                                   # ProPresenter still shows it: nothing to send
+        self.tick()
+        self.assertEqual(self.calls(), ["show:show", "clear"])
 
 
 def prayer_source():
