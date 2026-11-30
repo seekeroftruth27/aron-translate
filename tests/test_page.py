@@ -754,6 +754,7 @@ HOLD_HARNESS = """
 (function(){
   var now = 0, queued = 0, curRate = 1, fallbackMode = false, clauseRate = 1, logged = [];
   var AUQ = {timer: 0, lastText: null, freeAt: 0}, AU = {el: null};
+  var steadyBox = {checked: false};                 // Settings › Voice › Steady delay
   function clauseMode(){ return true; }
   function applyDrift(){}
   function voiceDelayS(){ return 12; }
@@ -765,7 +766,8 @@ HOLD_HARNESS = """
   function jEvent(){}
   %SOURCE%
   return {
-    set: function(o){ now = o.now; queued = o.queued || 0; AUQ.lastText = o.last; AUQ.freeAt = o.freeAt || 0; AUQ.timer = 0; },
+    set: function(o){ now = o.now; queued = o.queued || 0; AUQ.lastText = o.last; AUQ.freeAt = o.freeAt || 0; AUQ.timer = 0;
+                      steadyBox.checked = !!o.steady; },
     hold: function(spokeMs, text){
       var slot = {spokeMs: spokeMs, text: text === undefined ? 'He spoke.' : text, slices: [['AAAA', false]]};
       var held = holdTicket(slot);
@@ -786,10 +788,13 @@ class _Hold(unittest.TestCase):
         self.js = MiniRacer()
         self.js.eval("var h = " + HOLD_HARNESS.replace("%SOURCE%", hold_source()))
 
+    steady = False
+
     def go(self, now, queued=0, last="Amen.", freeAt=0, text="He spoke."):
         """A clip whose first word he said at 10 s, offered at `now` ms with
         `queued` s of speech still ahead of it."""
-        self.js.eval("h.set(%s)" % json.dumps({"now": now, "queued": queued, "last": last, "freeAt": freeAt}))
+        self.js.eval("h.set(%s)" % json.dumps({"now": now, "queued": queued, "last": last, "freeAt": freeAt,
+                                                "steady": self.steady}))
         return json.loads(self.js.eval("h.hold(10000, %s)" % json.dumps(text)))
 
     def late_by(self, s, text="He spoke."):
@@ -822,6 +827,35 @@ class AFinishedSentenceGoesNow(_Hold):
     def test_early_it_reads_at_1x(self):
         self.go(12000)
         self.assertEqual(self.js.eval("h.pace()"), 1)
+
+
+@need_js
+class SteadyDelay(_Hold):
+    """Steady delay on: every sentence starts at its moment (his first word + the
+    Sentence wait), never sooner, finished or not; a piece carrying on the
+    sentence just spoken still follows straight on (2026-11-29)."""
+    steady = True
+
+    def test_a_finished_sentence_waits_for_its_moment(self):
+        self.assertTrue(self.go(15000)["held"])                  # 7 s before 22 000
+
+    def test_it_starts_at_its_moment_with_silence_in_front(self):
+        r = self.go(DUE - 1200)
+        self.assertFalse(r["held"])
+        self.assertAlmostEqual(r["lead"], 1.2, places=3)
+
+    def test_no_4_s_early_start_for_a_piece(self):
+        self.assertTrue(self.go(16600, text=PIECE)["held"])      # off, this one went 1.4 s ahead of 18 000
+
+    def test_a_piece_carrying_on_the_sentence_follows_straight_on(self):
+        r = self.go(15000, last="and so,", freeAt=14500, text=PIECE)
+        self.assertFalse(r["held"])
+        self.assertAlmostEqual(r["lead"], 0.08, places=3)
+
+    def test_late_it_goes_after_a_sentence_gap_as_before(self):
+        r = self.late_by(5)
+        self.assertFalse(r["held"])
+        self.assertAlmostEqual(r["lead"], 0.3, places=3)
 
 
 @need_js
