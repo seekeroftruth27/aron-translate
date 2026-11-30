@@ -1,5 +1,21 @@
 # Changelog
 
+## [v2.24.6] — 2026-11-29
+
+### Fixed
+- **Long sentences reach the room on time again (the clauses voice).** The voice cuts
+  an unfinished sentence at a comma once the room's voice is about to need the words.
+  It judged that partly by its own count of the speech it had sent, at 2.5 words a
+  second, and nothing checked that count against what the page had queued. With a
+  voice faster than that, or one left waiting, the count fell further behind with
+  every clip. On 2026-11-29 it reached 90 s while the page had about 4 s queued, no
+  comma was cut for twenty minutes, and sentences of 40-56 words reached the room
+  11-18 s after their moment, each followed by a rush. The count now follows what the
+  page reports queued, plus the clips still on their way to it. Replayed with that
+  morning's captions, clips are 40 words or fewer, and in the busiest stretch nine in
+  ten are cut within 2 s of their moment. Steady delay (v2.24.5) holds each sentence
+  to its moment; this gets the sentences there in time to be held.
+
 ## [v2.24.5] — 2026-11-29
 
 ### Added
