@@ -152,6 +152,27 @@ class ClauseVoiceTest(unittest.TestCase):
         self.v.push("is our life also a life of prayer?", KEY, 0.0, due=0.0)
         self.assertEqual(b.wait(), "beyond a life of obedience, is our life also a life of prayer?")
 
+    def test_a_fast_speaker_does_not_leave_the_voice_counted_behind(self):
+        """2026-11-29: he spoke about 3 English words a second for half an hour and the page's
+        voice kept up, but every clip cut added its words at 2.5 a second to the voice's backlog
+        as the cutter counted it. It reached 90 s, no comma was cut for twenty minutes, and long
+        sentences reached the room up to 18 s after their moment."""
+        for _ in range(100):                          # five minutes of short sentences
+            self.clock.t += 3.0
+            self.v.push("one two three four five six seven eight nine.", KEY, 1.0, due=6.0)
+        self.clock.t += 3.0
+        a = self.v.push("There are many things that attract us,", KEY, 1.0, due=5.4)
+        due = self.clock.t + 5.4
+        for words in ("perhaps also depending on age,", "generation and the concerns of those around us",
+                      "what our friends are engaged in", "so that we do the same as they do"):
+            for _ in range(8):                        # captions keep coming, two seconds apart
+                self.clock.t += 0.25
+                self.v.flush_idle()
+            self.v.push(words, KEY, 1.0, due=due - self.clock.t)
+        self.assertTrue(resolved(a))
+        self.assertEqual(a.wait(), "There are many things that attract us, perhaps also depending on age,")
+        self.assertEqual(self.v.cuts["comma"], 1)
+
     def test_a_queued_voice_counts_even_once_the_clip_is_due(self):
         a = self.v.push("Are we determined to follow Him,", KEY, 6.0, due=0.5)
         self.assertFalse(resolved(a))                 # 6 s of speech ahead of it

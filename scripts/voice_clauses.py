@@ -46,6 +46,9 @@ IDLE_S = 3.5            # words waiting this long with no new caption go as they
                         # the voice needs them (the same COMMA_LAG_S)
 SPEECH_WPS = 2.5        # the voice's pace (Brian on v4 read the voice lab passage at ~2.5
                         # words a second): a clip just cut keeps it busy words/2.5 s more
+MAKE_X = 1.2            # the voices make speech at least 1.2 times as fast as it plays (Soniox's
+                        # stream; ElevenLabs is faster): a clip's audio has all reached the page
+                        # within its length / 1.2 of its first audio
 STYLE_WAIT_S = 2.5      # the longest a clip waits for its styling, and only while it can: the
                         # room's voice still has that much speech queued, or the page would hold
                         # the clip that long anyway (its moment: his first word + the delay),
@@ -102,6 +105,7 @@ class ClauseVoice:
         self._last = 0.0
         self._lag = (0.0, 0.0)      # the latest voice_lag, and when it came
         self._busy_until = 0.0      # when the voice will have spoken the clips cut so far
+        self._coming = []           # clips whose audio may still be on its way: (all with the page by, seconds of speech)
         self.cuts = {"full stop": 0, "comma": 0, "pause": 0, "long": 0, "switch": 0}
         if ticker:
             threading.Thread(target=self._tick, daemon=True).start()
@@ -135,6 +139,7 @@ class ClauseVoice:
             self._pending.append(part)
             self._last = self.clock()
             self._lag = (lag, self._last)
+            self._reckon(lag)
             ends = bool(_END.search(text))
             self._open = not ends
             words = sum(len(p.text.split()) for p in self._pending)
@@ -146,6 +151,16 @@ class ClauseVoice:
                 elif words >= COMMA_WORDS and self._slack() < COMMA_LAG_S:
                     self._cut("comma")
         return part
+
+    def _reckon(self, lag):
+        """The page's voice_lag counts every clip whose audio it has, so the voice is busy no
+        longer than that plus the clips whose audio may still be on its way. The count at
+        SPEECH_WPS alone is a guess, and it fell further behind with every clip when the voice
+        was faster than that, or waiting: on 2026-11-29 it reached 90 s while the page had 4 s
+        queued, and no comma was cut for twenty minutes."""
+        now = self.clock()
+        self._coming = [(by, s) for by, s in self._coming if now < by]
+        self._busy_until = min(self._busy_until, now + lag + sum(s for _, s in self._coming))
 
     def _slack(self):
         """Seconds until the voice needs the waiting words: what the room's voice
@@ -221,7 +236,11 @@ class ClauseVoice:
         # The voice will be speaking this clip before it needs the next one, and
         # the page's voice_lag cannot count it until its audio has come back.
         now = self.clock()
-        self._busy_until = max(self._busy_until, now) + len(clip.split()) / SPEECH_WPS
+        speech = len(clip.split()) / SPEECH_WPS
+        self._busy_until = max(self._busy_until, now) + speech
+        # Its audio is all with the page once styled, begun and made.
+        ready = (STYLE_WAIT_S if style_key is not None else 0.0) + FIRST_AUDIO_S + speech / MAKE_X
+        self._coming.append((now + ready, speech))
         head._resolve(clip, tag_key, style_key)
         for p in parts[1:]:
             p._resolve(None)
