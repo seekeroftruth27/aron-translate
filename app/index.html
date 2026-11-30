@@ -694,6 +694,8 @@
       <div class="f" id="delayWrap" title="The longest the voice waits for the preacher to finish a sentence. A sentence he has finished is read straight away; one still going after this long is cut at a comma. A longer wait lets it read whole sentences instead of cutting them, at the cost of falling further behind on long ones. With Expression tags on it waits at least 8 s, so each clip has time to be styled. Applies from the next sentence."><span>Sentence wait <b class="v" id="delayV">12 s</b></span>
         <input type="range" id="voiceDelay" min="6" max="12" step="1" value="12" aria-label="Sentence wait">
         <p class="help" id="delayHelp"></p></div>
+      <label class="f" id="steadyWrap" title="Off: a sentence he has finished is read as soon as the voice is free, so the voice runs close behind him and then falls silent while a long sentence is still being translated. On: every sentence starts the Sentence wait after his first word, never sooner, so the voice keeps that much in hand and the waits for long sentences are spread out as his own pauses. Use it with a 12 s wait and the voice's Speed at 1.00-1.05x. Applies from the next sentence."><div>Steady delay<p class="help">Every sentence starts the Sentence wait after his first word.</p></div>
+        <input type="checkbox" class="sw" id="voiceSteady"></label>
       <label class="f" id="exprWrap" title="A model of its own (Claude Haiku 5.5, or Luna without an Anthropic key) reads what has been said and styles each clip for the voice: a delivery tag such as [earnestly] where a sentence begins, a word or two in capitals, a pause. It never changes a word. Off: the voice reads plainly. Applies from the next sentence."><div>Expression tags<p class="help">Tags, emphasis and pauses, from its own model.</p></div>
         <input type="checkbox" class="sw" id="exprTags"></label>
       <div id="cloneWrap" class="vrows">
@@ -758,7 +760,7 @@ const elWrap=$('elWrap');
 const webWrap=$('webWrap'), webStream=$('webStream');
 const ppWrap=$('ppWrap'), ppStream=$('ppStream');
 const elVoice=$('elVoice');
-const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags');
+const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags'), steadyBox=$('voiceSteady');
 // The Recognizer menu: Soniox realtime models the server offers (caps.soniox_models).
 // Measured 2026-11-03: validation/results/2026-11-03-soniox-v6/.
 const SX_MODEL_HELP={'stt-rt-v5':'Words on screen soonest.',
@@ -865,7 +867,7 @@ function reflectTtsProvider(){
   const accent=clone && (caps.voice_clone_accent||[]).includes(ttsProvider());
   // Expression tags: the clauses voice only (ElevenLabs or Soniox), and only with a model to choose them.
   const expr=clauseMode() && (caps.voice_director||'off')!=='off';
-  for(const [id,on] of [['elVoiceWrap',!sx],['speedWrap',sx],['delayWrap',clauseMode()],['sxVoiceWrap',sx],['exprWrap',expr],
+  for(const [id,on] of [['elVoiceWrap',!sx],['speedWrap',sx],['delayWrap',clauseMode()],['steadyWrap',clauseMode()],['sxVoiceWrap',sx],['exprWrap',expr],
                         ['cloneWrap',clone],
                         ['cloneAccentWrap',accent],['cloneStrengthWrap',accent&&cloneAccent.checked]]){
     const el=$(id); if(el) el.style.display = on ? '' : 'none';
@@ -1832,12 +1834,12 @@ function jConfig(){
     c['Voice model']=sx?sxModelId():elModelId();
     if(sx){ c['Speed']=(speedEl.value/100).toFixed(2)+'×'; c['Tighten pauses']=!!caps.sx_tighten;
             if(caps.sx_voice_mode){ c['Voice mode']=caps.sx_voice_mode; }
-            if(caps.sx_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s';
+            if(caps.sx_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
               c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
     else { c['Stability']=Math.round((caps.el_stability??0.5)*100)+'%';
            c['Expression tags']=!!caps.el_expression; c['Stream voice']=!!caps.el_stream;
            if(caps.el_voice_mode){ c['Voice mode']=caps.el_voice_mode; }
-           if(caps.el_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s';
+           if(caps.el_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
              c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
   }
   if(caps.record && caps.tts){ c['Record speech']=recBox.checked; c['Auto-save on exit']=recAutoBox.checked; }
@@ -3163,7 +3165,7 @@ function saveSettings(){
            speed:speedEl.value,voiceDelay:delayEl.dataset.saved?delayEl.value:null,
            elVoice:elVoice.value||elVoice.dataset.want||"",ttsOut:ttsOutSel.value||ttsOutSel.dataset.want||"",
            ears:earsWanted,
-           ttsProv:ttsProv.value,sxVoice:sxVoice.value||sxVoice.dataset.want||"",exprTags:exprTags.checked,
+           ttsProv:ttsProv.value,sxVoice:sxVoice.value||sxVoice.dataset.want||"",exprTags:exprTags.checked,voiceSteady:steadyBox.checked,
            cloneAccent:cloneAccent.checked,cloneStrength:cloneStrength.value,
            rec:recBox.checked,recAuto:recAutoBox.checked};
   localStorage.setItem('ct_settings',JSON.stringify(s));
@@ -3247,6 +3249,7 @@ function loadSettings(){
   if(s.ear2) earsWanted=['elevenlabs'];
   if(s.ttsOut!=null)ttsOutSel.dataset.want=s.ttsOut;
   if(s.exprTags!=null)exprTags.checked=!!s.exprTags;
+  if(s.voiceSteady!=null)steadyBox.checked=!!s.voiceSteady;
   // Stashed rather than applied: whether clips are kept is the SERVER's state,
   // and /caps reports it -- these say what this operator last chose, and are
   // pushed back there only if they disagree (see loadCaps).
@@ -3273,6 +3276,7 @@ function reflectKnobs(){
   $('delayV').textContent=wait+' s';
   $('delayHelp').textContent=voiceStyled()&&+delayEl.value<STYLED_MIN_S
     ? 'Expression tags need about 2 s to style each clip, so the voice waits '+wait+' s.'
+    : steadyBox.checked ? 'Each sentence starts '+wait+' s after his first word. 12 s rides out most long ones.'
     : 'Finished sentences are read at once. Longer: fewer cut at a comma.';
   placeMeterZones();                                   // move the threshold line/zone live as you drag
 }
@@ -3280,6 +3284,7 @@ function reflectKnobs(){
 [speedEl].forEach(el=>el.addEventListener('input',()=>{reflectKnobs();saveSettings();}));
 delayEl.addEventListener('input',()=>{ delayEl.dataset.saved='1'; reflectKnobs(); saveSettings(); });
 exprTags.addEventListener('change',reflectKnobs);
+steadyBox.addEventListener('change',()=>{ reflectKnobs(); saveSettings(); });
 // Pace as three stops; the hidden #pace keeps the stop's index into PACE. The
 // Soniox stop (0) left the menu 2026-10-29: the Decision Router follows Soniox's
 // own segments anyway (see syncCutLock).
@@ -7370,8 +7375,15 @@ function holdTicket(slot){
   const gap=cont?NAT_CLAUSE_GAP:(quietAt-due>NAT_SOFT*1000?NAT_MIN_GAP:NAT_SENT_GAP);
   // A finished sentence has nothing to wait for: it goes once the voice is quiet,
   // and the next sentence's moment counts from its own first word (2026-11-23).
+  // Steady delay (2026-11-29): every sentence waits for its moment, with no
+  // NAT_EARLY, so the voice keeps the Sentence wait in hand. Read straight away, it
+  // ran close behind him and then fell silent for as long as the next long
+  // sentence took to come; held to one delay, those waits become his own pauses
+  // (validation/scripts/voice_natural_sim.py, player `even`). A piece carrying on
+  // the sentence just spoken still follows straight on.
   const whole=slot.text!=null&&SENT_END.test(slot.text);
-  const start=(cont||whole)?quietAt+gap*1000:Math.max(quietAt+gap*1000,due-NAT_EARLY*1000);
+  const steady=steadyBox.checked;
+  const start=(cont||(whole&&!steady))?quietAt+gap*1000:Math.max(quietAt+gap*1000,due-(steady?0:NAT_EARLY)*1000);
   const lead=(start-quietAt)/1000;
   if(lead>NAT_HOLD_OVER){
     if(!AUQ.timer) AUQ.timer=setTimeout(()=>{ AUQ.timer=0; drainAudioTickets(); },Math.min(1000,(lead-NAT_HOLD_OVER)*1000+20));

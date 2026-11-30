@@ -1,5 +1,32 @@
 # Changelog
 
+## [v2.24.5] — 2026-11-29
+
+### Added
+- **Settings › Voice › Steady delay** (clauses voice, off by default). Off, a sentence
+  the preacher has finished is read as soon as the voice is free. The voice then runs
+  close behind him and falls silent while the next long sentence is still being
+  translated and voiced, which was heard on 2026-11-29 as long gaps and then a rush.
+  On, every sentence starts the Sentence wait after his first word, never sooner (no
+  4 s early start), so the voice keeps that much in hand and those waits become his
+  own pauses. A piece carrying on the sentence just spoken still follows straight on;
+  the pace and leave-out rules are unchanged. The session record's settings say
+  whether it was on.
+  - Replayed with the real clips of four services (`validation/scripts/voice_natural_sim.py`,
+    new player `even`; first audio 2.6 s after the sentence closed, as measured on
+    2026-11-29), at a 12 s wait, the voice's silences over 4 s go from 68 to 42
+    (29 Nov), 38 to 25 (27 Nov), 77 to 48 (22 Nov morning) and 63 to 60 (22 Nov
+    evening). It sits about 12.5 s behind him (was about 10.5 s).
+  - Most of the remaining silence is the voice speaking faster than the words come:
+    the English ran about 2.5 words a second. With the voice's Speed at 1.05x instead
+    of 1.10x (modelled as clips 5% longer), silences over 4 s fall to 32 (29 Nov) and
+    18 (27 Nov), 13 s behind him (p90 about 21 s), and the page never reads it faster
+    than 1.1x. Suggested: Steady delay on, Sentence wait 12 s, Speed 1.00-1.05x.
+- `voice_natural_sim.py`: `READY` (seconds from a sentence closing to its first audio)
+  and `SCALE` (clip lengths times this) to model a slower voice service or a slower
+  voice; `voice_services.json` gains 22 Nov evening, 27 Nov and 29 Nov morning, from
+  the website archive.
+
 ## [v2.24.4] — 2026-11-27
 
 Bugs found while building v3 that v2 has too (issues labelled `v2-backport`), fixed
