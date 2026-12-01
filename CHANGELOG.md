@@ -1,5 +1,149 @@
 # Changelog
 
+## [v3.0.0] — 2026-12-01
+
+**Áron 3: the server runs the service.** It holds the transcript, decides the captions, the
+Mic and the voice, and takes each caption to every output on a queue of its own. The operator
+page shows it all, captures the microphone and plays the voice, over one socket. For the
+operator almost nothing changes, except that **reloading the page is now safe**: what was on its
+way still reaches the wall, and the page takes the service up again. On the evening sermon of
+2026-11-29 (Romanian into English), judged blind against what the room saw that night on 2.24.6,
+v3 translated as well: of the 370 lines the two translated differently, 275 were as good either
+way, 47 better on v3 and 48 on 2.24.6.
+
+**Before you update:** Áron now answers only the computer it runs on. **If your projector or
+ProPresenter web object is on another computer, add `CT_LAN=1` to `.env`.** Keep the 2.24.6
+program for a few weeks, in case a service needs to go back to it.
+
+### Security
+- **Áron answers only the computer it runs on.** Before, any device on the network could read
+  the transcript and recording or spend the API keys, and a website open on the computer could
+  put text on the projector. Websites, other computers and unknown host names are now refused,
+  bodies are limited, and the pages carry a content security policy. No passwords or accounts.
+  It listens on this computer's own address alone. **If your projector or ProPresenter web
+  object is on another computer, set `CT_LAN=1`** (it opens the projector page and its
+  captions, nothing else).
+- **The pages run only Áron's own script files.** The operator page and the projector carry no
+  script of their own any more, so their content security policy no longer allows inline script
+  or script from anywhere else.
+- **No call to another service follows a redirect.** A host that redirected Soniox's stream, an
+  ElevenLabs call or a Claude call would have been given the key; now a redirect is a failed
+  call, and the error names the host it pointed to.
+- **The exe is built from exact packages, each checked against its hash**, and the files Áron
+  carries from elsewhere (the music detector's model and runtime) are checked too.
+
+### Changed
+- **The server decides the Mic.** The page's detectors only report what they hear, three readings
+  a second, and the server moves the Mic by the same rules as before. Every open window shows it
+  and may move it. Without the link the Mic stays where it is, but a mute by hand works at once:
+  no audio goes until the server has been told. The Mic's light says when a Gate's detector has
+  gone quiet.
+- **The server shows and clears ProPresenter's box** (`CT_PROPRESENTER_FOLLOW_MIC`), counts the
+  silence and asks for the Look. When ProPresenter does not answer it is asked again until it
+  does, or until the box should be as it is.
+- **The server keeps the session record.** The page sends what changed, about once a second,
+  instead of the whole record every 5 seconds. A page that crashed or was closed can be taken up
+  again at once, and the log before it is kept.
+- **Projectors read the wall from a socket of their own.** The operator's tab is no longer in
+  their path. Where the socket cannot open (a web object without one), the page polls as before,
+  by itself.
+- **The server takes each caption to every output.** The page commits a caption once, on its
+  socket; the projector, the website, ProPresenter and YouTube each have a queue and a worker
+  of their own, so a slow one delays no other. The website's text no longer waits behind its
+  audio, and its clips go in the order they were spoken. What the website does not take while it
+  is down or slow is kept until it does: it then gets every caption and clip, in order.
+- **The website's token no longer follows a redirect.** If your host redirects
+  `CT_PUBLISH_URL`, the Web light says where to: put that address in `.env`.
+- **The server keeps the settings.** Its copy is the one that counts: a change shows in every
+  window at once, a value out of range is refused and put back, and a change made while the
+  server is away is sent when it returns.
+- **The voice comes on the page's socket.** No request stays open for it: a caption's words go
+  up once, in order, and its audio comes down in slices. A translation's answer ends with its
+  text. A voice service that stalls now holds nothing but its own captions, and one that never
+  answers is passed over after 75 s.
+- **The server decides the captions**, under "none, fast", the Router and a translator alike. It
+  keeps Soniox's stream itself: the page sends only its audio, and its socket stays open through
+  a mute while the server holds the stream and keeps the last 3 seconds for the reopen. The server
+  cuts what was heard, checks each segment, asks the translator, commits the caption and takes it
+  to the wall, the voice and the record; an edit of a translator's caption is the server's to
+  make too. A hidden or reloaded operator tab no longer slows or stops the captions: what was on
+  its way still reaches the wall, and a page that opens while the server listens takes the
+  service up.
+- **The operator page keeps one socket to the server** (`/ws`) instead of polling: the lights,
+  the recording, the cost and the Attendant are pushed when they change. It reconnects and
+  resumes by itself, and a **Server** light shows while the link is down.
+- **The wall's default pace is 8 words a second** (was 3). At 3, with the hold of a second a line,
+  the projector fell behind a fast sermon: 12 s behind after two and a half minutes. A pace already
+  saved is kept.
+- **A service whose input is dead flat stops after 20 minutes**: nothing plugged in, or the desk
+  switched off, and the level has not moved 3 dB. One with sound coming in, held or not, still
+  stops after three hours with no speech.
+- **The room voice keeps up with a fast speaker (clauses voice).** Past 6 s over the Sentence wait
+  it reads a little faster, up to 1.1x at 12 s. Only past 20 s does it go toward 1.2x, at 26 s. It
+  changes by 0.02 a sentence and eases back once it has caught up. Before, it went only from 10 s,
+  up to 1.1x at 20 s. Replayed with the fix below, Sunday evening 2026-11-29 has 90% of its
+  sentences within 24 s of his first word (the room heard 36 s), none left out, and past 1.1x 2% of
+  the time. On seven other services it was past 1.1x 1% of the time (Discussion #236).
+### Removed
+- **The page's own ways of doing what the server now does**, and the `CT_V3_*` switches that
+  chose between them: its cutting, wet ink, Router flow, quotation marks, seams, direction
+  engine, translator queue and Mic verdicts, its posts to each output, its polls, the five-second
+  record upload and the connections it spread over 127.0.0.2 to 127.0.0.7. The routes only it
+  used are gone with them (`/translate`, `/route`, `/quote-check`, `/history`, `/speak-stream`,
+  `/publish`, `/publish-audio`, `/pipe-status`, `/verse-feed`, `/project`, `/settings`, `POST
+  /session`, `/cut-models`, `/sat`). `POST /caption` stays, for tools on this computer.
+- **Silero and per-segment transcription.** When the Soniox stream fails, the page no longer
+  drops to a slower path: it reconnects (after 1, 2, 4, then every 5 s) until the stream is
+  back, and the Soniox light and the status line say why captions stopped. `POST /stt` is gone,
+  and 24 MB of files with it.
+
+### Fixed
+- **The room voice speeds up when it falls behind (clauses voice).** A faster pace starts with
+  the sentence it was chosen for, but every sentence queued after it put the change off, so while
+  he kept talking it never came. On Sunday evening 2026-11-29 the voice sat 30 s or more behind
+  him for a quarter of an hour and left out 20 sentences. Each sentence's pace now starts with it
+  (#238).
+- **Communal prayer no longer comes through when one voice leads it aloud (Gate prayer).** A
+  hold ended whenever a voice rose over the room, and the person leading a prayer aloud does: on
+  2026-11-29 lines of prayer reached the wall until the gate held again. It now lets go on a clear
+  voice. A speaker on their own has a clean pitch; a voice over a praying room has the room under
+  it. Over both 2026-11-29 services and two earlier ones, it showed 62 s of prayer where it had
+  shown 151 s, held nowhere new, and let a speaker in at most about 3 s later (#233).
+- A long service no longer slows the operator's page. The transcript panel shows the newest 1,000
+  rows, about an hour; the session record and its export keep them all. Kept whole, the panel
+  stalled the page for 200-300 ms at a time after about two hours.
+- A quick mute for music gave the median of the last nine windows as its reason, which could read
+  "music 2%"; it now says "music — 4 music windows".
+- A prayer heard before Stop no longer mutes the Mic a second after the next Start.
+- After Stop and Start the Mic's Auto chip shows Auto again, as it is.
+- Clear wall leaves ProPresenter's box up when it follows the Mic; the captions in it go. It took
+  the box down, which then stayed down while he spoke.
+- A mute or Stop no longer writes "Soniox stream socket error" in the log.
+- Clear captions in mid-sentence no longer loses that sentence's original words.
+- After Stop, Diagnostics' Assembler hold no longer shows the whole session under the Router or
+  "none, fast".
+- Soniox's own captions: one that goes on in mid-sentence after "uh", or starts with a word like
+  "umblă", keeps its small letter.
+- Changing a setting before the menus had filled no longer loses the saved microphone or voice.
+- After Stop and Start, a voice clip still on its way no longer plays in the new session, nor
+  costs the new caption its voice.
+- Changing an ear, the languages or Soniox's translation while the Mic is muted no longer opens
+  Soniox's stream in mid-song. The change is taken when the Mic unmutes.
+- A retry waiting its turn is cancelled by Stop and by a mute. It could open a second stream
+  after Stop and Start, or stream a song while the Mic was muted.
+- The retry count starts again when Soniox answers, not when this server does: with Soniox down
+  the page retried every second and the light flashed green. The reason Soniox gives for
+  refusing (a bad key, no credit) is shown.
+- A long outage keeps the newest audio for the reconnect, not the oldest.
+
+### Added
+- **A journal beside the session record** (`journal.jsonl.gz`): Soniox's messages and the
+  pipeline's requests and answers, with their times and no audio, so a service can be
+  replayed. It only records. `CT_JOURNAL=0` turns it off; files are deleted after
+  `CT_JOURNAL_DAYS` (30).
+- **The session record counts requests by endpoint** (`server.requests`) and the page's
+  stalls over 200 ms (`long_tasks`).
+
 ## [v2.24.6] — 2026-11-29
 
 ### Fixed
