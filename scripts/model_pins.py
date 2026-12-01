@@ -37,6 +37,8 @@ import os
 import re
 import sys
 
+import outbound
+
 _CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config")
 PINS_FILE = os.path.join(_CONFIG, "model_pins.json")
 
@@ -85,15 +87,14 @@ def _get_json(url, key_env, extra_headers=None):
     if not key:
         return None
     try:
-        import requests
         headers = {"Authorization": f"Bearer {key}"}
         headers.update(extra_headers or {})
         # A provider can DROP a default header by mapping it to None, not just
         # override it: Google rejects the request outright (401) if a Bearer
         # Authorization header rides along with its own x-goog-api-key.
         headers = {k: v for k, v in headers.items() if v is not None}
-        r = requests.get(url, headers=headers,
-                         timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
+        with outbound.session() as s:
+            r = s.get(url, headers=headers, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
         return r.json() if r.status_code == 200 else None
     except Exception:
         return None

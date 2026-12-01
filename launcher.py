@@ -346,7 +346,7 @@ def main():
 
         server_thread = threading.Thread(
             target=server_module.app.run,
-            kwargs={'host': '0.0.0.0', 'port': server_module.PORT, 'threaded': True},
+            kwargs={'host': '0.0.0.0' if server_module.CT_LAN else '127.0.0.1', 'port': server_module.PORT, 'threaded': True},
             daemon=True,
         )
         server_thread.start()

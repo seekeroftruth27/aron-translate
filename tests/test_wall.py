@@ -1,0 +1,529 @@
+"""Captions on the server: the wall and its outputs (aron/outputs/)."""
+import json
+import os
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from aron import engine as eng, hub, voice                           # noqa: E402
+from aron.clock import FakeClock                                     # noqa: E402
+from aron.outputs import propresenter, wall, web, worker, youtube    # noqa: E402
+from support import FakeProPresenter, load_server, need_flask        # noqa: E402
+
+quiet = lambda *a, **k: None                                         # noqa: E731
+
+
+def until(cond, timeout=4):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class Heard:
+    def __init__(self):
+        self.got = []
+
+    def caption(self, c, a):
+        self.got.append((c["cap"], c["text"], c["kind"]))
+
+    def clear(self):
+        self.got.append("clear")
+
+
+class WallRules(unittest.TestCase):
+    def setUp(self):
+        self.clock, self.out, self.stored = FakeClock(), Heard(), []
+        self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s), log=quiet)
+        self.w = wall.Wall(self.e, 60, [self.out], lambda: self.stored.append(1))
+
+    def put(self, n, text, kind="final", **kw):
+        self.w.put({"cap": f"s{n}", "text": text, "kind": kind, **kw})
+
+    def shown(self):
+        return [(s["id"], s["text"], s["done"]) for s in self.w.feed(-1).get("segs", [])]
+
+    def test_growing_then_final(self):
+        self.put(1, "Peace ", "partial")
+        self.put(1, "Peace to you.")
+        self.put(1, "Peace ", "partial")                     # never back
+        self.assertEqual(self.shown(), [("s1", "Peace to you.", True)])
+        self.assertEqual(self.out.got, [("s1", "Peace to you.", "final")])     # a partial is the projector's alone
+
+    def test_a_fix_replaces_in_place(self):
+        self.put(1, "One.")
+        self.put(2, "two.")
+        self.put(1, "One", "fix")
+        self.assertEqual([t for _, t, _ in self.shown()], ["One", "two."])
+
+    def test_clear(self):
+        self.put(1, "a")
+        self.w.clear(5)
+        self.put(3, "in flight when it was cleared")
+        self.put(1, "a corrected", "edit")
+        self.put(6, "new")
+        self.assertEqual(self.shown(), [("s6", "new", True)])
+        self.assertEqual(self.out.got, [("s1", "a", "final"), "clear", ("s6", "new", "final")])
+
+    def test_clear_changes_the_epoch_even_twice_in_a_second(self):
+        a = self.w.epoch
+        self.w.clear()
+        b = self.w.epoch
+        self.w.clear()
+        self.assertLess(a, b)
+        self.assertLess(b, self.w.epoch)
+
+    def test_stale_lines_go(self):
+        self.put(1, "a")
+        rev = self.w.rev
+        self.clock.advance(61)
+        self.assertEqual(self.w.feed(rev)["changed"], True)
+        self.assertEqual(self.shown(), [])
+
+    def test_the_feed_says_when_nothing_moved(self):
+        self.put(1, "a")
+        self.assertEqual(self.w.feed(self.w.rev), {"changed": False, "rev": self.w.rev, "epoch": self.w.epoch})
+
+    def test_only_the_newest_are_kept(self):
+        for i in range(100):
+            self.put(i + 1, "x")
+        self.assertEqual(len(self.shown()), wall.SEGS)
+        for i in range(1000):
+            self.put(i + 1000, "x", lang="en")
+        self.assertLessEqual(len(self.w._meta), wall.REMEMBER)
+
+    def test_language_source_and_time_stay_with_a_fix(self):
+        got = []
+        self.out.caption = lambda c, a: got.append(c)
+        self.put(1, "a", lang="EN", src="sursa", t=5.4)
+        self.put(1, "b", "fix", src="other", t=9)
+        self.assertEqual({k: got[1][k] for k in ("lang", "src", "t")}, {"lang": "en", "src": "sursa", "t": 5})
+
+    def test_refused(self):
+        for a in ({}, {"cap": "1", "kind": "final", "text": "x"}, {"cap": "s", "kind": "final", "text": "x"},
+                  {"cap": "s1x", "kind": "final", "text": "x"}, {"cap": "s1", "kind": "x", "text": "x"},
+                  {"cap": "s1", "kind": "final", "text": " "}, {"cap": "s1", "kind": "final", "text": 3},
+                  {"cap": "s" + "1" * 40, "kind": "final", "text": "x"}, {"cap": "s١", "kind": "final", "text": "x"}):
+            with self.assertRaises(ValueError, msg=a):
+                self.w.put(a)
+        for u in (-1, "5", True, 2 ** 60):
+            with self.assertRaises(ValueError):
+                self.w.clear(u)
+        for a in ({"wps": "x"}, {"font": float("nan")}, {"dwell": True}):
+            with self.assertRaises(ValueError):
+                self.w.set_pace(a)
+
+    def test_a_page_without_the_socket(self):
+        for d in ({"id": "s1", "text": "a", "done": False}, {"id": "s1", "text": "ab", "done": True},
+                  {"id": "s1", "text": "a", "done": False}, {"type": "pace", "wps": 5}, {"id": "tool", "text": "x", "done": True}):
+            self.w._old(d)
+        self.assertEqual(self.shown(), [("s1", "ab", True), ("tool", "x", True)])
+        self.assertEqual(self.w.pace["wps"], 5)
+        self.assertEqual(self.out.got, [])                   # it sends the rest itself
+        self.w._old({"action": "clear"})
+        self.assertEqual(self.shown(), [])
+
+
+class Views(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock()
+        self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s), log=quiet)
+        self.w = wall.Wall(self.e, 60)
+
+    def join(self, local, view=True, topics=("wall", "settings", "status"), since=None, name="v"):
+        c = hub.Client("operator" if local else "view")
+        self.e.post("hello", client=c, hello={"protocol": 1, "client": name, "topics": list(topics), "since": since, "view": view})
+        while self.e.step():
+            pass
+        return c
+
+    def got(self, c):
+        while self.e.step():
+            pass
+        out = []
+        while True:
+            t = c.take(0)
+            if t is None:
+                return out
+            out.append(json.loads(t))
+
+    def test_a_projector_gets_the_wall_then_each_change(self):
+        self.w.put({"cap": "s1", "text": "one", "kind": "final"})
+        v = self.join(False)
+        self.w.put({"cap": "s2", "text": "two", "kind": "final"})
+        self.w.clear(2)
+        m = self.got(v)
+        self.assertEqual([x["type"] for x in m], ["welcome", "snapshot", "wall.caption", "wall.clear"])
+        self.assertEqual([s["text"] for s in m[1]["data"]["segs"]], ["one"])
+        self.assertEqual(m[3]["data"]["epoch"], self.w.epoch)
+
+    def test_a_view_hears_nothing_but_the_wall_and_commands_nothing(self):
+        for local in (True, False):
+            v = self.join(local, name=f"v{local}")
+            self.assertEqual((v.role, v.topics), ("view", ("wall",)))
+            self.e.post("cmd", client=v, cid="1", name="wall.clear", args={})
+            self.assertFalse([m for m in self.got(v) if m["type"] == "ack"][0]["ok"])
+        remote = self.join(False, view=False, name="liar")
+        self.assertEqual((remote.role, remote.topics), ("view", ("wall",)))
+
+    def test_views_cannot_crowd_the_operator_out(self):
+        for i in range(40):
+            self.join(False, name=f"v{i}")
+        self.assertEqual(len(self.e.hub.clients), hub.VIEWS_MAX)
+        self.assertEqual(self.join(True, view=False, name="op").role, "operator")
+        self.assertEqual(len(self.e.hub.clients), hub.VIEWS_MAX + 1)
+
+    def test_drawn_words_are_reported_by_projectors_here_only(self):
+        op = self.join(True, view=False, name="op")
+        self.got(op)
+        for c, n in ((self.join(True, name="here"), 1), (self.join(False, name="there"), 1)):
+            self.e.post("sensor", client=c, name="reveal", data={"at": 5, "segs": [["s1", 0], "x", ["s1", "y"]]})
+            self.assertEqual([m["data"] for m in self.got(op) if m["type"] == "status.reveal"],
+                             [{"at": 5, "segs": [["s1", 0]]}] if c.local else [])
+
+
+class Workers(unittest.TestCase):
+    def test_in_order_and_one_slow_holds_only_itself(self):
+        gate, a, b = threading.Event(), [], []
+        slow = worker.Output("slow", lambda x: (gate.wait(5), a.append(x), True)[2], log=quiet)
+        fast = worker.Output("fast", lambda x: (b.append(x), True)[1], log=quiet)
+        t = time.time()
+        for i in range(20):
+            slow.put(i)
+            fast.put(i)
+        self.assertLess(time.time() - t, 0.5)
+        self.assertTrue(until(lambda: b == list(range(20))))
+        self.assertEqual(a, [])
+        self.assertEqual(slow.state()["waiting"], 20)
+        gate.set()
+        self.assertTrue(until(lambda: a == list(range(20))))
+
+    def test_coalesce_keeps_the_place_and_the_newest(self):
+        gate, got = threading.Event(), []
+        o = worker.Output("x", lambda x: (gate.wait(5), got.append(x), True)[2], coalesce=True, log=quiet)
+        o.put("first", key="0")
+        until(lambda: o.state()["waiting"] == 1 and not o._q)
+        for k, v in (("a", 1), ("b", 1), ("a", 2)):
+            o.put((k, v), key=k)
+        gate.set()
+        self.assertTrue(until(lambda: len(got) == 3))
+        self.assertEqual(got, ["first", ("a", 2), ("b", 1)])
+
+    def test_latest(self):
+        gate, got = threading.Event(), []
+        o = worker.Output("x", lambda x: (gate.wait(5), got.append(x), True)[2], latest=True, log=quiet)
+        o.put(0)
+        until(lambda: not o._q)
+        for i in range(1, 6):
+            o.put(i)
+        gate.set()
+        self.assertTrue(until(lambda: len(got) == 2))
+        self.assertEqual(got, [0, 5])
+
+    def test_full_drops_the_oldest_and_counts(self):
+        gate, got = threading.Event(), []
+        o = worker.Output("x", lambda x: (gate.wait(5), got.append(x), True)[2], maxlen=3, log=quiet)
+        o.put(0)
+        until(lambda: not o._q)
+        for i in range(1, 8):
+            o.put(i)
+        gate.set()
+        self.assertTrue(until(lambda: len(got) == 4))
+        self.assertEqual((got, o.state()["dropped"]), ([0, 5, 6, 7], 4))
+
+    def test_no_answer_is_tried_again_in_order_a_refusal_is_not(self):
+        answers, got = [None, None, True, False, True], []
+        o = worker.Output("x", lambda x: (got.append(x), answers.pop(0))[1], retry_s=5, wait_s=0.01, log=quiet)
+        for i in range(3):
+            o.put(i)
+        self.assertTrue(until(lambda: len(got) == 5))
+        self.assertEqual(got, [0, 0, 0, 1, 2])
+        self.assertTrue(until(lambda: (o.state()["sent"], o.state()["failed"]) == (2, 1)))
+
+    def test_it_is_not_tried_for_ever(self):
+        got = []
+        o = worker.Output("x", lambda x: (got.append(x), None)[1], retry_s=0.1, wait_s=0.02, log=quiet)
+        o.put(1)
+        self.assertTrue(until(lambda: o.state()["failed"] == 1))
+        self.assertLess(len(got), 12)
+
+    def test_the_newest_is_tried_until_it_is_taken_and_gives_way_at_once(self):
+        got, up = [], []
+        o = worker.Output("x", lambda x: (got.append(x), True if up else None)[1], latest=True, retry_s=60, wait_s=0.02, log=quiet)
+        o.put("show")
+        self.assertTrue(until(lambda: got.count("show") > 2))
+        o._wait_s = 30                                       # however long it would wait
+        o.put("hide")
+        self.assertTrue(until(lambda: "hide" in got, 2))
+        n = len(got)
+        up.append(1)
+        o.put("show")
+        self.assertTrue(until(lambda: o.state()["sent"] == 1))
+        self.assertEqual(got[n:], ["show"])
+
+    def test_it_is_tried_ever_more_rarely(self):
+        waits, o = [], worker.Output("x", lambda x: None, latest=True, retry_s=0.5, wait_s=0.01, log=quiet)
+        real = o._cond.wait_for
+        o._cond.wait_for = lambda f, t=None: (waits.append(t), real(f, t))[1]
+        o.put(1)
+        self.assertTrue(until(lambda: o.state()["failed"] == 1))
+        self.assertEqual(waits[:4], [0.01, 0.02, 0.04, 0.08])
+
+    def test_a_clear_gives_up_what_it_made_moot(self):
+        got = []
+        o = worker.Output("x", lambda x: (got.append(x), True if x == "clear" else None)[1], retry_s=60, wait_s=0.02, log=quiet)
+        o.put("old")
+        until(lambda: got)
+        o.put("older")
+        o.drop_waiting()
+        o.put("clear")
+        self.assertTrue(until(lambda: "clear" in got))
+        self.assertNotIn("older", got)
+
+    def test_a_crash_is_one_item(self):
+        got = []
+
+        def send(x):
+            got.append(x)
+            if x == 1:
+                raise RuntimeError("x")
+            return True
+        o = worker.Output("x", send, log=quiet)
+        for i in range(3):
+            o.put(i)
+        self.assertTrue(until(lambda: got == [0, 1, 2]))
+
+
+class Each(unittest.TestCase):
+    def test_web_text_only_when_on(self):
+        got = []
+        w = web.WebText(lambda p: (got.append(p), True)[1], log=quiet)
+        w.caption({"cap": "s1", "text": "a", "kind": "final", "lang": "en"}, {"web": True})
+        w.caption({"cap": "s2", "text": "b", "kind": "final"}, {})
+        w.clear()
+        self.assertTrue(until(lambda: {"action": "clear"} in got))
+        self.assertNotIn("s2", [p.get("id") for p in got])
+
+    def test_the_website_gets_every_caption_after_it_was_down(self):
+        """Drill D2: however long the host was away, it catches up in order."""
+        up, got, now = [], [], [0.0]
+        w = web.WebText(lambda p: (got.append(p["id"]), True)[1] if up else None, log=quiet)
+        w.out._clock, w.out._wait_s = (lambda: now[0]), 0.01
+        for i in range(1, 6):
+            w.caption({"cap": f"s{i}", "text": f"line {i}", "kind": "final"}, {"web": True})
+            now[0] += 30                                 # two and a half minutes with no answer
+        time.sleep(0.1)
+        up.append(1)
+        self.assertTrue(until(lambda: got == ["s1", "s2", "s3", "s4", "s5"]), got)
+
+    def test_propresenter_takes_lines_and_edits_not_fixes(self):
+        got = []
+        p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (got.append("hide"), (True, None))[1], log=quiet)
+        for kind, text, a in (("final", "one", {"project": True}), ("fix", "one!", {"project": True}), ("final", "no", {}),
+                              ("final", "one", {"project": True}), ("edit", "ONE", {"project": True})):
+            p.caption({"cap": "s1", "text": text, "kind": kind}, a)
+            until(lambda: p.out.state()["waiting"] == 0)
+        p.clear()
+        self.assertTrue(until(lambda: got == ["one", "ONE", "hide"]), got)
+
+    def test_following_the_mic_it_takes_no_text(self):
+        got = []
+        p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), follow_mic=True, log=quiet)
+        p.caption({"cap": "s1", "text": "x", "kind": "final"}, {"project": True})
+        time.sleep(0.05)
+        self.assertEqual(got, [])
+
+    def test_following_the_mic_a_clear_leaves_the_box_up(self):
+        """Issue 167: the captions in it are wiped by the wall's own clear; the box stayed down."""
+        got = []
+        p = propresenter.ProPresenter(lambda t: (True, None), lambda: (got.append("hide"), (True, None))[1], follow_mic=True, log=quiet)
+        p.clear()
+        time.sleep(0.05)
+        self.assertEqual((got, p.out.state()["waiting"]), ([], 0))
+
+    def test_the_typewriter_is_handed_each_line(self):
+        class T:
+            got = []
+
+            def commit(self, t):
+                self.got.append(t)
+
+            def clear(self):
+                self.got.append("clear")
+        p = propresenter.ProPresenter(lambda t: (True, None), lambda: (True, None), T(), log=quiet)
+        p.caption({"cap": "s1", "text": "a", "kind": "final"}, {"project": True})
+        p.caption({"cap": "s2", "text": "b", "kind": "final"}, {"project": True})
+        p.clear()
+        self.assertEqual(T.got, ["a", "b", "clear"])
+
+    def test_youtube_is_given_everything(self):
+        got = []
+        youtube.YouTube(lambda *a: got.append(a)).caption({"cap": "s1", "text": "a", "kind": "fix", "lang": "en", "t": 5}, {})
+        self.assertEqual(got, [("s1", "a", "en", 5)])
+
+
+class Audio(unittest.TestCase):
+    def setUp(self):
+        self.clock, self.got = FakeClock(), []
+        self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s), log=quiet)
+        self.w = web.WebAudio(self.e, lambda x: (self.got.append(x), True)[1], lambda b: b, 100, log=quiet)
+        self.v = voice.Voice(self.e, lambda job, at: iter(()), log=quiet, web=self.w)
+
+    def drain(self):
+        while self.e.step():
+            pass
+
+    def speak(self, out, *data):
+        for d in data:
+            out.put(json.dumps({"type": "audio_chunk", "data": __import__("base64").b64encode(d).decode()}))
+
+    def test_in_the_order_they_were_spoken(self):
+        a, b = self.v.out("a", "s1"), self.v.out("b", "s2")
+        self.speak(b, b"BB")
+        b.put(None)
+        self.drain()
+        time.sleep(0.05)
+        self.assertEqual(self.got, [])
+        self.speak(a, b"A", b"A")
+        a.put(None)
+        self.drain()
+        self.assertTrue(until(lambda: self.got == [("s1", b"AA"), ("s2", b"BB")]), self.got)
+
+    def test_a_clip_the_website_did_not_take_is_kept_until_it_does(self):
+        up, got = [], []
+        w = web.WebAudio(self.e, lambda x: (got.append(x), True)[1] if up else None, lambda b: b, 100, log=quiet)
+        w.out._wait_s = 0.01
+        v = voice.Voice(self.e, lambda job, at: iter(()), log=quiet, web=w)
+        for cap, seg, data in (("a", "s1", b"A"), ("b", "s2", b"B")):
+            o = v.out(cap, seg)
+            self.speak(o, data)
+            o.put(None)
+            self.drain()
+        time.sleep(0.1)
+        up.append(1)
+        self.assertTrue(until(lambda: got == [("s1", b"A"), ("s2", b"B")]), got)
+
+    def test_one_that_is_not_ready_holds_the_rest_only_so_long(self):
+        a, b = self.v.out("a", "s1"), self.v.out("b", "s2")
+        self.speak(b, b"B")
+        b.put(None)
+        self.drain()
+        self.clock.advance(web.WebAudio.HOLD_S + 1)
+        self.drain()
+        self.assertTrue(until(lambda: self.got == [("s2", b"B")]))
+        self.speak(a, b"A")
+        a.put(None)
+        self.drain()
+        self.assertTrue(until(lambda: self.got[-1] == ("s1", b"A")))
+
+    def test_nothing_spoken_too_big_or_not_for_the_web(self):
+        for cap, seg, data in (("a", "s1", b""), ("b", "s2", b"x" * 200), ("c", None, b"C"), ("d", "s4", b"D")):
+            o = self.v.out(cap, seg)
+            if data:
+                self.speak(o, data)
+            o.put(None)
+        self.drain()
+        self.assertTrue(until(lambda: self.got))
+        time.sleep(0.05)
+        self.assertEqual(self.got, [("s4", b"D")])
+        self.assertEqual(self.w._line, [])
+
+
+class Host:
+    """A stand-in for the website's host."""
+
+    def __init__(self, delay=0.0, status=200, location=None):
+        self.delay, self.status, self.got, self.tokens = delay, status, [], []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                time.sleep(outer.delay)
+                outer.got.append(body)
+                outer.tokens.append(self.headers.get("X-Publish-Token"))
+                self.send_response(outer.status)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *a):
+                pass
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+
+@need_flask
+class Served(unittest.TestCase):
+    def server(self, **env):
+        srv = load_server(**env)
+        self.client = hub.Client("operator")
+        srv.ENGINE.post("hello", client=self.client, hello={"protocol": 1, "client": "p", "topics": [], "since": None})
+        return srv
+
+    def put(self, srv, n, text, kind="final", **kw):
+        srv.ENGINE.post("cmd", client=self.client, cid=f"{n}{kind}{text}", name="caption.put",
+                        args={"cap": f"s{n}", "kind": kind, "text": text, **kw})
+
+    def test_one_command_reaches_every_output(self):
+        host = Host()
+        with FakeProPresenter() as pp:
+            srv = self.server(CT_PUBLISH_URL=host.url + "/publish.php", CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url,
+                              CT_PROPRESENTER_MESSAGE="M")
+            self.put(srv, 1, "Peace.", lang="en", src="Pace.", t=int(time.time() * 1000) - 2000, web=True, project=True)
+            self.assertTrue(until(lambda: host.got and pp.requests and srv._YT_LOG))
+            self.assertEqual({k: host.got[0][k] for k in ("id", "text", "done", "lang", "src")},
+                             {"id": "s1", "text": "Peace.", "done": True, "lang": "en", "src": "Pace."})
+            self.assertEqual(pp.requests[0][2], [{"name": "Caption", "text": {"text": "Peace."}}])
+            self.assertEqual(srv._YT_LOG["s1"]["text"], "Peace.")
+            feed = srv.app.test_client().get("/caption-feed").get_json()
+            self.assertEqual([s["text"] for s in feed["segs"]], ["Peace."])
+
+    def test_a_slow_website_delays_nothing_else(self):
+        host = Host(delay=3)
+        with FakeProPresenter() as pp:
+            srv = self.server(CT_PUBLISH_URL=host.url, CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url, CT_PROPRESENTER_MESSAGE="M")
+            t = time.time()
+            for i in range(1, 9):
+                self.put(srv, i, f"line {i}", web=True, project=True)
+            self.assertTrue(until(lambda: srv.WALL.rev >= 8 and pp.requests and pp.requests[-1][2][0]["text"]["text"] == "line 8"))
+            self.assertLess(time.time() - t, 2)
+            self.assertEqual(host.got, [])
+            q = srv.parts.channel._pipe_status()["queues"]["web_text"]
+            self.assertGreaterEqual(q["waiting"], 7)
+
+    def test_what_the_website_does_not_answer_is_tried_again(self):
+        """Its captions and its clips alike (#226): no answer is not a refusal."""
+        srv = load_server(CT_PUBLISH_URL="http://127.0.0.1:9/publish.php", CT_PUBLISH_TOKEN="t")
+        outs = srv.parts.channel.OUTPUTS
+        self.assertIsNone(outs["web_text"].out._send({"id": "s1", "text": "x"}))
+        self.assertIsNone(outs["web_audio"].out._send(("s1", b"\xff\xf3" + bytes(100))))
+
+    def test_the_token_never_follows_a_redirect(self):
+        other = Host()
+        host = Host(status=307, location=other.url)
+        srv = load_server(CT_PUBLISH_URL=host.url, CT_PUBLISH_TOKEN="secret")
+        self.assertFalse(srv.parts.web._relay_post(host.url, {"id": "s1"}, "publish", 3))
+        self.assertEqual(other.got, [])
+        self.assertIn("redirects to 127.0.0.1", srv.parts.web._RELAY_HEALTH["publish"]["err"])
+
+    def test_errors_do_not_carry_addresses(self):
+        srv = load_server(CT_YOUTUBE_CAPTION_URL="http://127.0.0.1:9/cc?cid=SECRETCID", CT_YOUTUBE_LANG="en")
+        ok, err = srv.parts.youtube._yt_post(0, "x")
+        self.assertFalse(ok)
+        self.assertNotIn("SECRET", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

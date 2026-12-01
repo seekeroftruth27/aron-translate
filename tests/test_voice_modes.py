@@ -12,7 +12,7 @@ from support import load_server, need_flask
 class VoiceModeTest(unittest.TestCase):
     def wanted(self, srv, provider, model=None, lag=2.5):
         opts = {"provider": provider, "el_model": model}
-        return srv._clauses_wanted({"voice_lag": lag}, opts)
+        return srv.parts.tts._clauses_wanted({"voice_lag": lag}, opts)
 
     def test_clauses_by_default_for_both_voices(self):
         srv = load_server()
@@ -28,7 +28,7 @@ class VoiceModeTest(unittest.TestCase):
         srv = load_server(CT_EL_VOICE_MODE="stream", CT_SX_VOICE_MODE="clips")
         self.assertIsNone(self.wanted(srv, "elevenlabs", "eleven_v4"))
         self.assertIsNone(self.wanted(srv, "soniox"))
-        self.assertTrue(srv.EL_STREAM)
+        self.assertTrue(srv.parts.tts.EL_STREAM)
 
     def test_the_old_stream_switch_still_means_clips(self):
         srv = load_server(CT_EL_STREAM="0")
@@ -37,7 +37,7 @@ class VoiceModeTest(unittest.TestCase):
 
     def test_a_bad_lag_reads_as_none_queued(self):
         srv = load_server()
-        self.assertEqual(srv._clauses_wanted({"voice_lag": "?"}, {"provider": "soniox"}), 0.0)
+        self.assertEqual(srv.parts.tts._clauses_wanted({"voice_lag": "?"}, {"provider": "soniox"}), 0.0)
 
     def test_the_page_is_told(self):
         srv = load_server(CT_VOICE_DELAY_S="7")

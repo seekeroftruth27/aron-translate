@@ -118,9 +118,9 @@ def build_exe(version):
         print("   Creating virtual environment...")
         run(f"{sys.executable} -m venv venv")
     
-    # Install deps
+    # Install deps: the exact packages CI builds with, each checked against its hash
     print("   Installing dependencies...")
-    run(f"{venv_py} -m pip install -q -r requirements.txt pyinstaller")
+    run(f"{venv_py} -m pip install -q --require-hashes -r requirements.lock")
     
     # Build a one-file self-contained executable. This bundles the Python runtime
     # and all imported Python packages into the exe so it can run without a
@@ -195,7 +195,7 @@ CT_PORT=5000                        # Port (default 5000; auto-finds free port i
 - **No Python required on target machine** — runtime and dependencies are bundled
 - **Self-contained deployment** — all required DLLs and Python packages are included in the build
 - **Audio input:** Any WASAPI device (microphone, line-in, loopback recording)
-- **Cloud-only:** All processing (Soniox STT, Claude MT, ElevenLabs TTS) happens in cloud; locally runs only Flask broker + in-browser Silero VAD
+- **Cloud-only:** All processing (Soniox STT, Claude MT, ElevenLabs TTS) happens in cloud; locally runs only Flask broker + the in-browser music detector
 
 ## Deployment Methods
 

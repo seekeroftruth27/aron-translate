@@ -1,0 +1,570 @@
+"""The channel (V3-DESIGN.md §5-6): the engine and what the server builds on it, made as
+this module is imported (_channel_start). And what needs them: the push watchdog, the projectors
+showing the wall, the record's files, the page that went away, the way down, and the readings
+the lights are sampled from.
+"""
+import atexit
+import base64
+import json
+import os
+import queue
+import signal
+import sys
+import threading
+import time
+from collections import deque
+
+import costs
+import ears as extra_ears
+import router_gate
+from aron import (engine as aron_engine, hub as aron_hub, mic as aron_mic, record as aron_record,
+                  settings as aron_settings, transcript as aron_transcript, voice as aron_voice)
+from aron.clock import Clock
+from aron.outputs import propresenter as aron_pp, wall as aron_wall, web as aron_web, youtube as aron_youtube
+from aron.recorder import bare_frames
+from translate_claude import DEFAULT_MODEL
+from aron.config import _pp_int_env, APP_VERSION, HAS_OPENAI_KEY, HERE
+from aron.session import (_req_summary, _settings_q, _settings_saver, _warnings_lock, _write_files, JOURNAL,
+                          OP_SETTINGS, RECORDING, SERVER_WARNINGS, SESSION_SAVE, SESSION_TEMPLATE)
+from aron.usage import _bump_usage, _usage, _usage_lock, _usage_now
+from aron.outputs.web import (_RELAY_HEALTH, _relay_post, CT_PUBLISH_CLIP_MAX, CT_PUBLISH_CLIP_URL,
+                              CT_PUBLISH_URL, PUBLISH_CAPABLE)
+from aron.outputs.youtube import _youtube_put
+from aron.outputs.propresenter import (_pp_clear, _pp_look_state, _pp_send_text, _pp_show, _projector_typer,
+                                       CT_PROPRESENTER_FOLLOW_MIC, CT_PROPRESENTER_LOOK,
+                                       CT_PROPRESENTER_QUIET_S, PROJECT_CAPABLE)
+from aron.outputs.wall import CT_PROJECTOR_LINES, CT_PROJECTOR_STALE_S
+from aron.tts import _speak_lines, _speak_push, _tts_opts, _voice_can, DEFAULT_TTS_PROVIDER, TTS_CAPABLE
+from aron.hearing import (_EAR_LANG, _ear_lang_latch, _open_tap, _start_packet_ears, EAR_WAIT_MS,
+                          EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL)
+from aron.translate import (_mt_p50, _pin_status, HEARS_FALLBACK, history_add, MT_LATENCY, quote_check,
+                            route_check, ROUTER_TIMEOUT_MS, translate_lines)
+from aron.attendant import _verse_status, _VerseChunker, VERSE_WATCHERS
+from aron.status import _pipeline_env
+
+
+# Push watchdog. Speech can keep arriving from Soniox while nothing reaches the room:
+# the engine stalled, a translator stopped answering, a gate swallowed it. The server
+# sees both ends -- the words Soniox finalizes on a stream (_Hears) and the captions the
+# wall takes (aron/outputs/wall.py) -- so it keeps the gap between them. When at least
+# CT_PUSH_WATCH_WORDS words have been finalized since the last caption and
+# CT_PUSH_WATCH_S seconds have passed with none, that is an episode: logged on the
+# console, in the outputs' status (_pipe_status: the page logs it and adds it to the
+# session record), and closed with its length when a caption finally arrives. The wait is well
+# past normal (Soniox's last word to a stored caption took 0.3 s at the median and
+# 3.7 s at the worst on 2026-11-22). Only reports; it changes nothing. Where speech was
+# dropped on purpose (tongues gate, prayer gate) it can fire too; a closed stream, a
+# muted or held pipeline ends the watch, because no words arrive then.
+#   CT_PUSH_WATCH_S      seconds without a stored caption to call it an episode (12; 0 = off)
+#   CT_PUSH_WATCH_WORDS  finalized words that must be waiting (6)
+CT_PUSH_WATCH_S = _pp_int_env("CT_PUSH_WATCH_S", 12, 0, 600)
+CT_PUSH_WATCH_WORDS = _pp_int_env("CT_PUSH_WATCH_WORDS", 6, 1, 1000)
+_WD_LOCK = threading.Lock()
+_WD = {"since": None, "words": 0, "open": None, "episodes": [], "seq": 0, "thread": False}
+_WD_KEEP = 20
+
+
+def _wd_speech(tokens, now=None):
+    """Called by the /stt-stream reader with each batch of Soniox tokens: counts the
+    finalized words of the original speech (not Soniox's own translation, not its
+    <end>/<fin> markers) that have no stored caption yet."""
+    if not CT_PUSH_WATCH_S:
+        return
+    n = 0
+    for t in tokens or ():
+        if not isinstance(t, dict) or not t.get("is_final") or t.get("translation_status") == "translation":
+            continue
+        txt = t.get("text") or ""
+        if txt.startswith("<") or not any(ch.isalnum() for ch in txt):
+            continue
+        n += 1
+    if not n:
+        return
+    now = time.monotonic() if now is None else now
+    with _WD_LOCK:
+        if _WD["since"] is None:
+            _WD["since"] = now
+            _WD["words"] = 0
+        _WD["words"] += n
+        if not _WD["thread"]:
+            _WD["thread"] = True
+            threading.Thread(target=_wd_loop, daemon=True).start()
+
+
+def _wd_caption(now=None):
+    """A caption was stored: the gap is over (and an open episode is closed)."""
+    now = time.monotonic() if now is None else now
+    with _WD_LOCK:
+        ep = _WD["open"]
+        if ep is not None:
+            ep["secs"] = round(now - ep["start"], 1)
+            ep["recovered"] = True
+            _WD["open"] = None
+            print("[watch] captions are being stored again after %.0f s" % ep["secs"], flush=True)
+        _WD["since"] = None
+        _WD["words"] = 0
+
+
+def _wd_stream_closed(now=None):
+    """The speech stream ended (Stop, mute/hold, the page went): nothing is owed."""
+    now = time.monotonic() if now is None else now
+    with _WD_LOCK:
+        _WD["since"] = None
+        _WD["words"] = 0
+        ep = _WD["open"]
+        if ep is not None:
+            ep["secs"] = round(now - ep["start"], 1)
+            ep["recovered"] = False
+            ep["ended"] = "the speech stream closed"
+            _WD["open"] = None
+
+
+def _wd_check(now=None):
+    """Opens an episode when speech has waited too long for a stored caption."""
+    if not CT_PUSH_WATCH_S:
+        return
+    now = time.monotonic() if now is None else now
+    with _WD_LOCK:
+        since = _WD["since"]
+        if since is None or _WD["open"] is not None:
+            return
+        if _WD["words"] < CT_PUSH_WATCH_WORDS or now - since < CT_PUSH_WATCH_S:
+            return
+        _WD["seq"] += 1
+        pages = _projectors()
+        ep = {"n": _WD["seq"], "at": int(time.time() * 1000) - int((now - since) * 1000),
+              "start": since, "secs": None, "recovered": None, "words": _WD["words"],
+              "projectors": pages}
+        _WD["open"] = ep
+        _WD["episodes"].append(ep)
+        del _WD["episodes"][:-_WD_KEEP]
+        print("[watch] %d words spoken and no caption stored for %.0f s (%d projector page%s polling)"
+              % (ep["words"], now - since, pages, "" if pages == 1 else "s"), flush=True)
+
+
+def _wd_loop():
+    while True:
+        time.sleep(2)
+        try:
+            _wd_check()
+        except Exception:
+            pass
+
+
+def _wd_report(now=None):
+    """For the outputs' status: the open episode's current length and the recent episodes."""
+    now = time.monotonic() if now is None else now
+    with _WD_LOCK:
+        eps = []
+        for e in _WD["episodes"]:
+            secs = e["secs"] if e["secs"] is not None else round(now - e["start"], 1)
+            eps.append({"n": e["n"], "at": e["at"], "secs": secs, "words": e["words"],
+                        "projectors": e["projectors"], "recovered": e["recovered"],
+                        **({"ended": e["ended"]} if e.get("ended") else {})})
+        return {"gap_s": round(now - _WD["open"]["start"], 1) if _WD["open"] else None,
+                "episodes": eps}
+
+
+def _cut_weights():
+    """app/cut_models.json, for the server's pipeline as the page fetches it; None without it."""
+    try:
+        with open(os.path.join(HERE, "cut_models.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+class _Hears:
+    """What hears one of Soniox's streams besides its captions: the audio tap (for a translator
+    that hears, and the ears' packets), the extra ears, and the meters its messages count in."""
+
+    def __init__(self, sample_rate, hints, ears):
+        tap = self._tap = _open_tap(sample_rate)
+        self.tap = tap.id
+        # The ears' language. One hint names it. Otherwise (any -> target, or a
+        # pair) it is latched from Soniox's own per-word language: an ear left to
+        # guess (ElevenLabs) heard Romanian as Cyrillic. Starts from the last
+        # stream's, so a restart does not begin by guessing.
+        ear_lang = hints[0] if len(hints) == 1 else _EAR_LANG[0]
+        # No relay: the page shows each ear's reading of a packet once it is final
+        # (packet_ear, from _start_packet_ears), never the ear's running text.
+        tap.ears = extra_ears.open_ears(ears, sample_rate, ear_lang, None)
+        self._latch = _ear_lang_latch(tap, ear_lang) if tap.ears and len(hints) != 1 else None
+        self._verse = _VerseChunker()            # hands words on only while the Attendant is on
+        self._proc = 0.0
+
+    def feed(self, pcm):
+        self._tap.feed(pcm)                      # for a translator that hears
+        for ear in self._tap.ears.values():
+            ear.feed(pcm)                        # the extra ears (scripts/ears.py)
+
+    def said(self, j):
+        """One of its messages, and the credit meter."""
+        tokens = j.get("tokens") or ()
+        if self._latch is not None:
+            self._latch(tokens)
+        self._verse.tokens(tokens)
+        _wd_speech(j.get("tokens"))
+        if FOLLOW is not None and any(t.get("text") != "<fin>" for t in tokens):
+            ENGINE.post("speech")
+        proc = float(j.get("total_audio_proc_ms") or 0)
+        if proc > self._proc:
+            _bump_usage(stt_secs=(proc - self._proc) / 1000.0)
+            costs.stt_seconds((proc - self._proc) / 1000.0)
+            self._proc = proc
+        xl = sum(1 for t in tokens if t.get("is_final") and t.get("translation_status") == "translation")
+        if xl:
+            costs.soniox_text_tokens(xl)
+
+    def packet(self, seq, text, prev, send):
+        """A sealed row: each ear's reading of it, to send(raw) once it is final."""
+        _start_packet_ears(self._tap, int(seq), str(text or "")[:600], str(prev or "")[:600] or None, send)
+
+    def close(self):
+        _wd_stream_closed()
+        for ear in self._tap.ears.values():
+            ear.close()
+
+
+# Projector pages seen polling /caption-feed: page id (or address) -> when.
+_PROJ_SEEN = {}
+
+
+def _projectors():
+    """Projector pages showing the wall: on the socket, or polling."""
+    now = time.monotonic()
+    return sum(1 for t in list(_PROJ_SEEN.values()) if now - t < 15) + \
+        sum(1 for c in list(ENGINE.hub.clients) if c.role == "view")
+
+
+def _pipe_status():
+    now = time.monotonic()
+    for k, t in list(_PROJ_SEEN.items()):
+        if now - t > 30:
+            _PROJ_SEEN.pop(k, None)
+    return dict(projectors=_projectors(),
+                   web=_RELAY_HEALTH.get("publish"),
+                   watch=_wd_report(),
+                   **({"queues": {k: o.out.state() for k, o in OUTPUTS.items() if hasattr(o, "out")}} if OUTPUTS else {}))
+
+# Made at the end of this module (_channel_start).
+MIC = None                  # the Mic (aron/mic.py)
+FOLLOW = None               # ProPresenter's box, with that Mic
+TRANSCRIPT = None           # the engine's transcript: every stream is its to decide (aron/transcript.py)
+RECORD = None               # the session record (aron/record.py)
+WALL = None                 # the wall (aron/outputs/wall.py)
+OUTPUTS = {}                # its outputs, by name
+SETTINGS = None             # the operator's settings (aron/settings.py)
+VOICE = None                # the voice on the channel (aron/voice.py), with a voice to speak in
+ENGINE = None               # the engine (aron/engine.py), and the page's one socket (/ws)
+
+
+# ---- the operator page went away ---------------------------------------------
+# A page closing cleanly saves the recording itself (its pagehide beacon); its
+# record is the server's already. A browser that crashes, is
+# force-quit, or a laptop that sleeps sends nothing -- but its audio stream
+# (/stt-stream) drops without the "stop" the Stop button sends. If no stream has
+# reconnected PAGE_GONE_S later (the page's own reconnect, or a reload and
+# Start, cancels it), save the recording and mark the session closed.
+PAGE_GONE_S = 30
+_stream_gen = [0]             # bumped by every /stt-stream connection
+_stream_gen_lock = threading.Lock()
+
+
+def _stream_opened():
+    with _stream_gen_lock:
+        _stream_gen[0] += 1
+        return _stream_gen[0]
+
+
+def _page_gone_later(gen):
+    t = threading.Timer(PAGE_GONE_S, _page_gone, args=(gen,))
+    t.daemon = True
+    t.start()
+
+
+def _page_gone(gen):
+    with _stream_gen_lock:
+        if _stream_gen[0] != gen:
+            return                         # a stream reconnected: the page is back
+    print(f"[stream] the operator page's audio stream dropped and did not come back"
+          f" in {PAGE_GONE_S}s -- saving the recording and the session record", flush=True)
+    _autosave("page gone")
+    sid = RECORD.last
+    rec = RECORD.get(sid)
+    if rec is None or rec.get("closed"):
+        return
+    RECORD.mark(sid, closed=int(time.time() * 1000))
+    rec = RECORD.get(sid)
+    if SESSION_SAVE:
+        try:
+            _write_files(os.path.join(RECORDING.save_dir(), sid), _session_files(rec))
+        except Exception as exc:           # noqa: BLE001 -- the record is still in memory
+            print(f"[session] ERROR writing {sid}: {exc}", flush=True)
+
+
+def _session_server_info(since=0):
+    with _usage_lock:
+        u = dict(_usage)
+    with _warnings_lock:
+        warnings = [w for w in SERVER_WARNINGS if w["at"] >= since]
+    avail = {n for n, _ in extra_ears.available()} if EARS_ENABLED else set()
+    return {
+        "version": APP_VERSION,
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "stt": {"provider": "Soniox", "model": SONIOX_RT_MODEL, "choices": SONIOX_RT_CHOICES},
+        "ears": [{"name": n, "label": label, "model": model, "configured": n in avail}
+                 for n, (label, model) in extra_ears.models().items()],
+        "ears_enabled": EARS_ENABLED,
+        "ear_wait_ms_default": EAR_WAIT_MS,
+        "router": {"model": router_gate.MODEL, "available": HAS_OPENAI_KEY,
+                   "timeout_ms": ROUTER_TIMEOUT_MS,
+                   "context": {"gate": router_gate.GATE_CTX, "soundalike": router_gate.SL_CTX}},
+        "translator_default": DEFAULT_MODEL,
+        "hearing_fallback": HEARS_FALLBACK,
+        "tts_default": DEFAULT_TTS_PROVIDER,
+        "model_p50_s": {m: _mt_p50(m) for m in sorted(MT_LATENCY)},
+        "model_pins": _pin_status(),
+        "usage": {"stt_min": round(u["stt_secs"] / 60.0, 1), "tts_chars": u["tts_chars"],
+                  "llm_calls": u["claude_calls"]},
+        "cost": costs.snapshot(),
+        "requests": _req_summary(since),
+        "cut_classifier": bool(_cut_weights()),         # the cut rule's weights loaded: clf0 cuts, else punctuation alone
+        "mic_moves": [m for m in MIC.moves if m["at"] >= since],
+        "warnings": warnings,
+    }
+
+
+def _session_files(rec):
+    """{filename: bytes} for one record: session.json and session.html."""
+    opened = rec.get("opened")
+    doc = dict(rec, server=_session_server_info(opened if isinstance(opened, (int, float)) else 0))
+    data = json.dumps(doc, ensure_ascii=False, indent=1)
+    with open(SESSION_TEMPLATE, encoding="utf-8") as f:
+        tpl = f.read()
+    # Inside <script type="application/json">: only "</" could end it early.
+    html = tpl.replace("__SESSION_JSON__", data.replace("</", "<\\/"))
+    return {"session.json": data.encode("utf-8"), "session.html": html.encode("utf-8")}
+
+
+def _session_rec(sid=None):
+    """A session's record, the newest by default, or None."""
+    return RECORD.get(sid or RECORD.last)
+
+
+def _session_write(rec):
+    try:
+        _write_files(os.path.join(RECORDING.save_dir(), rec["id"]), _session_files(rec))
+    except Exception as exc:                   # noqa: BLE001 -- the record is still in memory
+        print(f"[session] ERROR writing {rec['id']}: {exc}", flush=True)
+
+
+_record_q = queue.Queue()
+
+
+def _record_writer():
+    """The newest record to disk, off the engine's thread."""
+    while True:
+        rec = _record_q.get()
+        while not _record_q.empty():
+            rec = _record_q.get()
+            _record_q.task_done()
+        _session_write(rec)
+        _record_q.task_done()
+
+
+def _record_exit():
+    rec = _session_rec()
+    if rec is not None and SESSION_SAVE:
+        _session_write(rec)
+
+
+def _latest_session_files():
+    """The newest record's files, for a speech recording's save and .zip."""
+    rec = _session_rec()
+    return _session_files(rec) if rec else {}
+
+
+RECORDING.extras = _latest_session_files
+
+
+def _autosave(reason):
+    """Write the buffer out on the way down, so closing the window is a save.
+    Idempotent and quiet: nothing recorded means nothing written, and a failure
+    here must not stop the process exiting."""
+    try:
+        if RECORDING.autosave and not RECORDING.empty():
+            RECORDING.save(reason=reason)
+    except Exception as exc:
+        print(f"[rec] ERROR autosaving: {exc}", flush=True)
+
+
+atexit.register(_autosave, "exit")
+if JOURNAL is not None:
+    atexit.register(JOURNAL.close)
+
+
+def _autosave_signal(signum, _frame):
+    _autosave(f"signal {signum}")
+    # Dying by the signal skips atexit: what the record and the journal hold is written now.
+    for done in (_record_exit, JOURNAL.close if JOURNAL is not None else None):
+        try:
+            if done:
+                done()
+        except Exception as exc:                          # noqa: BLE001 -- it dies anyway
+            print(f"[exit] {str(exc)[:160]}", flush=True)
+    # Restore the default and re-raise, so Ctrl-C still reads as Ctrl-C to
+    # whatever started us and we do not change how the process dies.
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+for _sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+    if _sig is not None:
+        try:
+            signal.signal(_sig, _autosave_signal)
+        except (ValueError, OSError):
+            pass      # not the main thread (frozen launcher): atexit still covers us
+
+
+# ---- the channel (/ws; aron/, V3-DESIGN.md §5-6) --------------------------------
+# One socket a page: the lights, the recording, the cost and the Attendant are pushed
+# when they change, as is everything the engine decides.
+_sample_wake = threading.Event()
+
+
+def _sample_now():
+    _sample_wake.set()
+
+
+def _sample():
+    """Reads what changes without telling anyone, about once a second, off the engine's
+    thread (the recording's lock can be held while it saves)."""
+    while True:
+        for name, read in (("outputs", _pipe_status), ("record", RECORDING.status), ("cost", _usage_now),
+                           ("engine", _engine_status)):
+            try:
+                ENGINE.post("part", name=name, value=read())
+            except Exception as exc:                       # noqa: BLE001 -- one light, not the sampler
+                print(f"[status] {name}: {str(exc)[:120]}", flush=True)
+        ENGINE.post("attendant_status", value=_verse_status())
+        _sample_wake.wait(1.0)
+        _sample_wake.clear()
+
+
+def _engine_status():
+    return {"errors": ENGINE.errors, "slow": ENGINE.slow, "lost": ENGINE.lost,
+            "stuck": round(ENGINE.stuck_s()), "waiting": ENGINE.depth() if ENGINE.depth() > 50 else 0,
+            "clients": len(ENGINE.hub.clients), "resyncs": ENGINE.hub.resyncs,
+            "longest_queue": max([c.depth() for c in list(ENGINE.hub.clients)] or [0]) // 100 * 100}
+
+
+def _channel_start():
+    global ENGINE, VOICE, SETTINGS, WALL, RECORD, MIC, FOLLOW, TRANSCRIPT
+    e = aron_engine.Engine(Clock(), lambda snap: aron_hub.Hub(Clock(), snap, APP_VERSION),
+                           journal=(lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None)
+    status = aron_engine.Parts(e, "status")
+    att = {"status": _verse_status(), "events": deque(maxlen=20)}
+
+    def attendant(ev):
+        att["events"].append(ev)
+        e.hub.publish("attendant", "attendant.event", ev)
+
+    def attendant_status(value):
+        if value != att["status"]:
+            att["status"] = value
+            if not value["on"]:
+                att["events"].clear()
+            e.hub.publish("attendant", "attendant.state", value)
+
+    e.on("part", status.set)
+    e.on("attendant", attendant)
+    e.on("attendant_status", attendant_status)
+    e.snapshot("attendant", lambda: {"status": att["status"], "events": list(att["events"])})
+    web_audio = pp = None
+    if PROJECT_CAPABLE:
+        pp = aron_pp.ProPresenter(_pp_send_text, _pp_clear, _projector_typer, CT_PROPRESENTER_FOLLOW_MIC,
+                                  show=lambda: FOLLOW.show())
+    if PUBLISH_CAPABLE:
+        OUTPUTS["web_text"] = aron_web.WebText(lambda p: _relay_post(CT_PUBLISH_URL, p, "publish", 8))
+    if PUBLISH_CAPABLE and CT_PUBLISH_CLIP_URL:
+        OUTPUTS["web_audio"] = web_audio = aron_web.WebAudio(
+            e, lambda x: _relay_post(CT_PUBLISH_CLIP_URL, {"id": x[0], "audio_b64": base64.b64encode(x[1]).decode("ascii")},
+                                     "publish-audio", 15),
+            lambda b: bare_frames(b) or b, CT_PUBLISH_CLIP_MAX)
+    if pp is not None:
+        OUTPUTS["propresenter"] = pp
+    OUTPUTS["youtube"] = aron_youtube.YouTube(_youtube_put)
+    WALL = aron_wall.Wall(e, CT_PROJECTOR_STALE_S, list(OUTPUTS.values()), _wd_caption, CT_PROJECTOR_LINES)
+    if TTS_CAPABLE:
+        VOICE = aron_voice.Voice(e, lambda job, at: _speak_lines(_speak_push(job, at)), web=web_audio)
+        e.command("voice.say", VOICE.say)
+        VOICE.start()
+    RECORD = aron_record.Record(e, _record_q.put if SESSION_SAVE else None,
+                                JOURNAL.session if JOURNAL is not None else lambda sid: None)
+    threading.Thread(target=_record_writer, daemon=True, name="record").start()
+    atexit.register(_record_exit)
+    SETTINGS = aron_settings.Settings(e, OP_SETTINGS, _settings_q.put)
+    threading.Thread(target=_settings_saver, daemon=True, name="settings").start()
+    gates = lambda v: (v.get("autoMode") is True, v.get("autoPrayer") is True)      # noqa: E731
+    MIC = aron_mic.Mic(e, lambda m, p: SETTINGS.set({"autoMode": m, "autoPrayer": p}), gates(SETTINGS.values))
+    SETTINGS.watchers.append(lambda v: MIC.set_gates(*gates(v)))
+    if pp is not None and CT_PROPRESENTER_FOLLOW_MIC:
+        FOLLOW = aron_pp.Follow(e, pp.out, _pp_show, _pp_look_state if CT_PROPRESENTER_LOOK else None,
+                                CT_PROPRESENTER_QUIET_S, MIC.moved)
+        MIC.watchers.append(FOLLOW.mic)
+    if pp is not None:
+        sent = [SETTINGS.values.get("ppstream") is True]
+
+        def pp_switch(v):
+            """ProPresenter switched off: its last line is not left on the screen."""
+            if sent[0] and v.get("ppstream") is not True:
+                pp.clear()                               # following the Mic, the box is the Mic's
+            sent[0] = v.get("ppstream") is True
+        SETTINGS.watchers.append(pp_switch)
+    TRANSCRIPT = aron_transcript.Transcript(
+        e, WALL, RECORD, VOICE, MIC, _engine_providers(), _pipeline_env,
+        lambda params, lang: _voice_can(_tts_opts(params, lang), lang),
+        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights())
+    ENGINE = e
+    VERSE_WATCHERS.append(lambda ev: e.post("attendant", ev=ev))
+    e.start()
+    threading.Thread(target=_sample, daemon=True, name="status").start()
+
+
+def _engine_providers():
+    """What the engine's pipeline asks of the Router, the translators, the quotation judge
+    and the translators' context (aron/transcript.py)."""
+    def translate(body, dropped):
+        lines = translate_lines(body, time.monotonic(), VOICE)
+        try:
+            for line in lines:
+                if dropped.is_set():
+                    return None
+                m = json.loads(line)
+                if m.get("type") == "final":
+                    return {k: m[k] for k in ("text", "ears", "cache", "clue_cut", "clue_dropped") if k in m}
+                if m.get("type") == "error":
+                    return {"error": m.get("error") or ""}
+            return None
+        finally:
+            lines.close()                          # a model still writing is no longer read
+    def translate_stream(body, dropped):
+        """A translator's answer as translate_lines gives it, line by line. Closed when it
+        is no longer read: a model still writing stops, and a voice not yet handed on ends."""
+        lines = translate_lines(body, time.monotonic(), VOICE)
+
+        def read():
+            try:
+                for line in lines:
+                    if dropped.is_set():
+                        return
+                    yield json.loads(line)
+            finally:
+                lines.close()
+        return read()
+    return {"route": lambda body, dropped: route_check(body), "quote": lambda body, dropped: quote_check(body),
+            "translate": translate, "translate_stream": translate_stream, "history": history_add}
+
+
+_channel_start()

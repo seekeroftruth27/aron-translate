@@ -38,6 +38,8 @@ import re
 import threading
 import time
 
+import outbound
+
 URL = "wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"
 MODELS = ("eleven_v4", "eleven_v4_turbo")   # what the socket accepts that the app offers
 FLUSH_LAG_S = 2.5      # voice this close behind the captions: flush at sentence ends
@@ -46,7 +48,7 @@ KEEPALIVE_S = 10       # the socket closes after 20 s without a client message
 IDLE_CLOSE_S = 300     # no captions for this long: the service is over, hang up
 STALL_S = 12           # a clip waiting this long for any audio has been lost
 
-# a caption's own closing quotation mark (” “ » 」, app/index.html Q_STYLE) or 。！？
+# a caption's own closing quotation mark (” “ » 」, aron/pipeline/quotes.py) or 。！？
 _SENTENCE_END = re.compile(r"[.!?…。！？][\"'’”“»」)\]]?\s*$")
 
 
@@ -153,10 +155,9 @@ class _Conn:
     chunk belongs to the oldest clip that cursor has not finished."""
 
     def __init__(self, key, voice, model, api_key):
-        from websockets.sync.client import connect
         self.key = key
         url = f"{URL}?model_id={model}&output_format=mp3_44100_128&sync_alignment=true"
-        self.ws = connect(url, additional_headers={"xi-api-key": api_key},
+        self.ws = outbound.socket(url, additional_headers={"xi-api-key": api_key},
                           open_timeout=5, max_size=None)
         self.voice = voice
         self.ws.send(json.dumps({"voices": [voice]}))

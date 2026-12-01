@@ -23,6 +23,7 @@ a = Analysis(
     datas=[
         ('app', 'app'),
         ('scripts', 'scripts'),
+        ('aron', 'aron'),
         ('config', 'config'),
         ('.env.example', '.'),
         ('version.txt', '.'),
@@ -47,6 +48,11 @@ a = Analysis(
         # Imported only by files under scripts/ (shipped as data, never analysed):
         # witness_align.py lines an extra ear's text up with a caption.
         'difflib',
+        'gzip',
+        'heapq',
+        'ipaddress',
+        'secrets',
+        'queue',
         'unicodedata',
     ],
     hookspath=[],

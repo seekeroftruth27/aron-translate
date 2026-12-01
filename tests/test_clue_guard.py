@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -186,20 +187,16 @@ class ClueAt(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("flask"), "needs the app's Python (Flask)")
 class TranslateEndpoint(unittest.TestCase):
-    """POST /translate with a stand-in translator that copies the clue: the
-    stream, the final, the history and the session record."""
+    """A translator's answer as the engine reads it (server.py translate_lines), with a
+    stand-in translator that copies the clue: the stream, the final, the history and the
+    session record."""
 
     @classmethod
     def setUpClass(cls):
         # No keys, so nothing is warmed or billed; no browser, no files.
-        env = {k: "" for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
-                               "GEMINI_API_KEY", "SONIOX_API_KEY", "ELEVENLABS_API_KEY")}
-        env.update(CT_OPEN="0", CT_SESSION_SAVE="0")
-        with mock.patch.dict(os.environ, env):
-            sys.path.insert(0, os.path.join(ROOT, "app"))
-            import server
-        cls.server = server
-        cls.client = server.app.test_client()
+        from support import load_server
+        cls.server = load_server()
+        cls.client = cls.server.app.test_client()
 
     def post(self, case, reply, chunk=3, flagged=True):
         target = case.get("target", "en")
@@ -211,21 +208,21 @@ class TranslateEndpoint(unittest.TestCase):
                 yield reply[i:i + chunk]
 
         s = self.server
-        s.HISTORY.clear()
-        with mock.patch.object(s, "_provider_for", lambda m: model), \
-                mock.patch.object(s, "HAS_OPENAI_KEY", True):
-            r = self.client.post("/translate", json={
-                "text": case["text"], "target_lang": target, "model": "gpt-6.1-terra-fast",
-                "tts": False, **({"flagged": case["flagged"]} if flagged else {}),
-                **({"pair": case["pair"]} if case.get("pair") else {})})
-            lines = [json.loads(x) for x in r.get_data(as_text=True).splitlines() if x.strip()]
+        s.parts.translate.HISTORY.clear()
+        with mock.patch.object(s.parts.translate, "_provider_for", lambda m: model), \
+                mock.patch.object(s.parts.translate, "HAS_OPENAI_KEY", True):
+            body = {"text": case["text"], "target_lang": target, "model": "gpt-6.1-terra-fast",
+                    "tts": False, **({"flagged": case["flagged"]} if flagged else {}),
+                    **({"pair": case["pair"]} if case.get("pair") else {})}
+            lines = [json.loads(x) for chunk in s.parts.translate.translate_lines(body, time.monotonic())
+                     for x in chunk.splitlines() if x.strip()]
         return lines, sent
 
     def test_the_clue_never_reaches_the_caption(self):
         s = self.server
         for case in (LIVE, REPRO):
             for chunk in (1, 3, 7):
-                n0 = len(s.SERVER_WARNINGS)
+                n0 = len(s.parts.session.SERVER_WARNINGS)
                 lines, sent = self.post(case, case["reply"], chunk)
                 self.assertEqual(sent["draft"]["en"], case["flagged"]["en"])   # the clue went out
                 deltas = "".join(m["text"] for m in lines if m["type"] == "delta")
@@ -233,10 +230,10 @@ class TranslateEndpoint(unittest.TestCase):
                 self.assertEqual(deltas.rstrip(), case["caption"])   # at most the space before it
                 self.assertEqual(final["text"], case["caption"])
                 self.assertEqual(final["clue_cut"], len(case["reply"].split()) - len(case["caption"].split()))
-                (_, src, tgt, lang), = s.HISTORY["en"]
+                (_, src, tgt, lang), = s.parts.translate.HISTORY["en"]
                 self.assertEqual((src, tgt, lang), (case["text"], case["caption"], "en"))
-                self.assertEqual(len(s.SERVER_WARNINGS), n0 + 1)
-                w = s.SERVER_WARNINGS[-1]
+                self.assertEqual(len(s.parts.session.SERVER_WARNINGS), n0 + 1)
+                w = s.parts.session.SERVER_WARNINGS[-1]
                 self.assertEqual((w["level"], w["kind"]), ("warn", "clue"))
                 self.assertIn("gpt-6.1-terra-fast", w["msg"])
 
@@ -245,14 +242,14 @@ class TranslateEndpoint(unittest.TestCase):
         # history and the warning must hold the caption alone.
         s = self.server
         for chunk in (1, 4, 9):
-            n0 = len(s.SERVER_WARNINGS)
+            n0 = len(s.parts.session.SERVER_WARNINGS)
             lines, _ = self.post(SUNDAY, SUNDAY["reply"], chunk)
             final = [m for m in lines if m["type"] == "final"][-1]
             self.assertEqual(final["text"], SUNDAY["caption"])
             self.assertEqual(final["clue_cut"], len(SUNDAY["reply"].split()) - len(SUNDAY["caption"].split()))
-            (_, src, tgt, lang), = s.HISTORY["en-ro"]
+            (_, src, tgt, lang), = s.parts.translate.HISTORY["en-ro"]
             self.assertEqual((src, tgt, lang), (SUNDAY["text"], SUNDAY["caption"], "ro"))
-            self.assertEqual(len(s.SERVER_WARNINGS), n0 + 1)
+            self.assertEqual(len(s.parts.session.SERVER_WARNINGS), n0 + 1)
 
     def test_a_short_fragment_drops_the_final(self):
         s = self.server
@@ -261,16 +258,16 @@ class TranslateEndpoint(unittest.TestCase):
         final = [m for m in lines if m["type"] == "final"][-1]
         self.assertEqual(final["text"], "")
         self.assertTrue(final["clue_dropped"])
-        self.assertEqual(len(s.HISTORY["en"]), 0)               # nothing kept as context
-        self.assertEqual(s.SERVER_WARNINGS[-1]["kind"], "clue")
+        self.assertEqual(len(s.parts.translate.HISTORY["en"]), 0)               # nothing kept as context
+        self.assertEqual(s.parts.session.SERVER_WARNINGS[-1]["kind"], "clue")
 
     def test_the_session_record_carries_the_warning(self):
         s = self.server
         lines, _ = self.post(LIVE, LIVE["reply"])
-        at = s.SERVER_WARNINGS[-1]["at"]
+        at = s.parts.session.SERVER_WARNINGS[-1]["at"]
         doc = json.loads(s._session_files({"id": "session-2026-10-29_00-00-00",
                                            "opened": at - 1})["session.json"])
-        self.assertIn(s.SERVER_WARNINGS[-1], doc["server"]["warnings"])
+        self.assertIn(s.parts.session.SERVER_WARNINGS[-1], doc["server"]["warnings"])
         later = json.loads(s._session_files({"opened": at + 1})["session.json"])
         self.assertEqual(later["server"]["warnings"], [])         # an earlier page's cut
 

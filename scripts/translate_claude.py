@@ -39,6 +39,7 @@ import time
 import unicodedata
 
 import languages
+import outbound
 
 DEFAULT_MODEL = "claude-haiku-4-5"
 DEFAULT_TARGET_LANG = "en"
@@ -1025,12 +1026,6 @@ def _get_client():
     """One shared client (connection reuse) with live-caption timeouts."""
     global _client, _http_client
     if _client is None:
-        try:
-            import anthropic
-        except ImportError:
-            raise RuntimeError(
-                "anthropic package not installed -- run: pip install anthropic"
-            )
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             raise RuntimeError("ANTHROPIC_API_KEY environment variable is not set")
@@ -1040,12 +1035,12 @@ def _get_client():
             # the caption server maps it to a readable error line for the browser.
             raise RuntimeError(problem)
         import httpx
-        _http_client = httpx.Client(
+        _http_client = outbound.http(
             timeout=httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10,
                                 keepalive_expiry=KEEPALIVE_EXPIRY_S),
         )
-        _client = anthropic.Anthropic(
+        _client = outbound.claude(
             http_client=_http_client,
             timeout=httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
             max_retries=MAX_RETRIES,

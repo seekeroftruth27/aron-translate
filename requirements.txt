@@ -1,6 +1,8 @@
 # Dependencies for the cloud pipeline (Soniox STT, Claude translation,
 # ElevenLabs TTS). Needs Python 3.9+ (on Windows install from python.org).
 # Nothing runs locally, so this is the whole footprint.
+# CI and the builds install requirements.lock instead: these, exact and hashed.
+# After a change here, make it again with the command at its top.
 Flask>=3.0,<4
 requests>=2.31
 numpy>=1.26

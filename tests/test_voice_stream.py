@@ -109,12 +109,12 @@ if __name__ == "__main__":
 
 class BareFrames(unittest.TestCase):
     """What the website gets: a segment's sentence clips joined, as plain frames
-    (app/recorder.py bare_frames), without each sentence's tag and length header."""
+    (aron/recorder.py bare_frames), without each sentence's tag and length header."""
 
     def setUp(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location(
-            "recorder_bf", os.path.join(os.path.dirname(__file__), "..", "app", "recorder.py"))
+            "recorder_bf", os.path.join(os.path.dirname(__file__), "..", "aron", "recorder.py"))
         self.rec = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.rec)
 

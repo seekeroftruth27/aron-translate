@@ -1,0 +1,144 @@
+"""The operator's settings: one schema, one copy (V3-DESIGN.md §11). Pure: the server
+loads and saves; this says what is valid and holds what is current.
+
+A setting never chosen is absent, and the page's own default stands (some defaults
+come from .env by way of /caps).
+"""
+import re
+
+LANGS = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?(,[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?")
+FLAGS = {"router": "ct_router", "webstream": "ct_webstream", "ppstream": "ct_ppstream"}   # in the file's `keys`
+
+
+def _bool(v):
+    if isinstance(v, bool):
+        return v
+    raise ValueError("on or off")
+
+
+def _num(lo, hi, choices=None):
+    def check(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError("a number")
+        try:
+            n = float(v)
+        except ValueError:
+            raise ValueError("a number") from None
+        if not lo <= n <= hi or (choices and n not in choices):      # NaN fails too
+            raise ValueError(f"one of {sorted(choices)}" if choices else f"{lo} to {hi}")
+        return int(n) if n == int(n) else n
+    return check
+
+
+def _text(limit=200, pattern=None, choices=None):
+    def check(v):
+        if not isinstance(v, str) or len(v) > limit or (v and not v.isprintable()):
+            raise ValueError("text")
+        if (choices and v not in choices) or (pattern and not pattern.fullmatch(v)):
+            raise ValueError("not one of the choices")
+        return v
+    return check
+
+
+def _names(v):
+    if not isinstance(v, list) or len(v) > 8:
+        raise ValueError("a list")
+    return [_text(32)(x) for x in v]
+
+
+SCHEMA = {
+    "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
+    "wallWps": _num(0, 1000), "wallDwell": _num(0, 10000), "wallHighlight": _num(1, 12),
+    "wallLines": _num(1, 12),
+    "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
+    "langs": _text(32, LANGS), "autoFlip": _bool, "autoMode": _bool, "autoPrayer": _bool,
+    "attendant": _bool, "tts": _bool, "ttsProv": _text(64), "elVoice": _text(), "sxVoice": _text(),
+    "speed": _num(70, 120), "voiceDelay": _num(6, 12), "exprTags": _bool, "voiceSteady": _bool, "ears": _names,
+    "cloneAccent": _bool, "cloneStrength": _text(16, choices={"light", "medium", "strong"}),
+    "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool, "ppstream": _bool,
+}
+NULLABLE = {"voiceDelay"}          # null: back to the server's own
+
+
+def check(changes):
+    """{key: value} as it will be kept, or ValueError naming what is wrong. All or none."""
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("no changes")
+    out = {}
+    for k, v in changes.items():
+        if k not in SCHEMA:
+            raise ValueError(f"{str(k)[:32]}: no such setting")
+        if v is None and k in NULLABLE:
+            out[k] = None
+            continue
+        try:
+            out[k] = SCHEMA[k](v)
+        except ValueError as exc:
+            raise ValueError(f"{k}: {exc}") from None
+    return out
+
+
+def migrate(settings, keys=None):
+    """What an older page saved -> settings of this schema. What it cannot use is left out."""
+    s = dict(settings) if isinstance(settings, dict) else {}
+    if s.get("pace") is not None and s.get("paceV") != 2:      # the Soniox stop went in at 0
+        try:
+            s["pace"] = float(s["pace"]) + 1
+        except (TypeError, ValueError):
+            s.pop("pace")
+    elif s.get("pace") is None and s.get("sent") is not None:  # the Sentence pause slider, in ms
+        try:
+            ms = float(s["sent"])
+            s["pace"] = 3 if ms >= 1800 else 1 if ms <= 900 else 2
+        except (TypeError, ValueError):
+            pass
+    if s.get("pace") in (0, "0"):                              # that stop left the menu; it cut like Pronto
+        s["pace"] = 1
+    model = s.get("model")
+    if isinstance(model, str) and model.endswith("+hears"):
+        model = model[:-6]
+    s["model"] = {"none": "none-fast", "claude-sonnet-5": "claude-sonnet-5-5", "gpt-5.2": "gpt-6-luna"}.get(model, model)
+    if s.get("ear2"):
+        s["ears"] = ["elevenlabs"]
+    if s.get("ttsProv") == "elevenlabs":
+        s["ttsProv"] = "eleven_v4" if s.get("elModel") == "eleven_v4" else "eleven_v4_turbo"
+    for k, old in FLAGS.items():
+        if isinstance(keys, dict) and keys.get(old) is not None:
+            s[k] = str(keys[old]) == "1"
+    out = {}
+    for k, v in s.items():
+        try:
+            out.update(check({k: v}))
+        except ValueError:
+            pass
+    return out
+
+
+def to_file(values, at):
+    """The file's shape, which an older version reads too."""
+    s = {k: v for k, v in values.items() if k not in FLAGS}
+    return {"at": at, "settings": {**s, "paceV": 2},
+            "keys": {old: "1" if values[k] else "0" for k, old in FLAGS.items() if k in values}}
+
+
+class Settings:
+    """The copy that counts. set() is the engine thread's alone; `values` is replaced,
+    never changed, so any thread may read it."""
+
+    def __init__(self, engine, saved, save):
+        self._engine, self._save, self.watchers = engine, save, []
+        saved = saved if isinstance(saved, dict) else {}
+        self.values = migrate(saved.get("settings"), saved.get("keys"))
+        self.at = saved.get("at") or 0
+        engine.command("settings.set", lambda args: self.set(check(args.get("changes"))))
+        engine.snapshot("settings", lambda: {"values": self.values})
+
+    def set(self, changes):
+        new = {k: v for k, v in changes.items() if k not in self.values or self.values[k] != v}
+        if not new:
+            return
+        self.values, self.at = {**self.values, **new}, self._engine.clock.wall_ms()
+        self._engine.hub.publish("settings", "settings.changed", {"changes": new, "by": self._engine.by})
+        self._save(to_file(self.values, self.at))
+        for fn in self.watchers:
+            fn(self.values)

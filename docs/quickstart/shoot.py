@@ -24,9 +24,14 @@ BASE = r"""
 (async () => {
   await new Promise(r => setTimeout(r, 2500));
   if (document.documentElement.dataset.theme !== 'light') document.getElementById('themeToggle').click();
-  ROWS.forEach(([ro, en], i) => {
-    addSrcRow(9000 + i); setSrcLine(9000 + i, ro, '', null, 'ro');
-    const t = srcRows.get(9000 + i).tgtEl; t.className = 'line tgt'; t.textContent = en;
+  // Rows as the page draws the server's (static/operator/transcript.js), newest at the top.
+  const grid = document.getElementById('transcript');
+  ROWS.forEach(([ro, en]) => {
+    const src = document.createElement('div'), tgt = document.createElement('div');
+    src.className = 'line src heard'; src.textContent = ro;
+    const badge = aron.transcript.langBadge('ro'); if (badge) src.appendChild(badge);
+    tgt.className = 'line tgt'; tgt.textContent = en;
+    grid.insertBefore(tgt, grid.firstChild); grid.insertBefore(src, tgt);
   });
   return 'ok';
 })()
@@ -39,7 +44,7 @@ OPEN = r"""
 
 # Speak on, so the Voice section and its light read as in use.
 SPEAK = r"""
-(() => { if (!ttsBox.checked) document.getElementById('speakBtn').click(); return 'speak'; })()
+(() => { if (!document.getElementById('tts').checked) document.getElementById('speakBtn').click(); return 'speak'; })()
 """
 
 # Where the overview's numbered pins go: each target's centre as a percentage
@@ -53,14 +58,15 @@ PINS = r"""
 
 TICK = r"""
 (() => {
-  modelSel.value = 'gpt-6.1-terra-fast'; modelSel.dispatchEvent(new Event('change'));
-  routerBox.checked = true; routerBox.dispatchEvent(new Event('change'));
+  const model = document.getElementById('model'), router = document.getElementById('routerBox');
+  model.value = 'gpt-6.1-terra-fast'; model.dispatchEvent(new Event('change'));
+  router.checked = true; router.dispatchEvent(new Event('change'));
   return 'ticked';
 })()
 """
 
 EAR = r"""
-(() => { const ear = [...earsBox.querySelectorAll('input')].find(i => i.value === 'gemini-live');
+(() => { const ear = [...document.getElementById('earsBox').querySelectorAll('input')].find(i => i.value === 'gemini-live');
   if (ear && !ear.checked) { ear.checked = true; ear.dispatchEvent(new Event('change')); } return 'ear'; })()
 """
 

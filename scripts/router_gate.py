@@ -31,10 +31,9 @@ import re
 import time
 import concurrent.futures as cf
 
-import requests
-
 import costs
 import languages
+import outbound
 
 MODEL = os.environ.get("CT_ROUTER_MODEL", "gpt-6-luna")
 URL = "https://api.openai.com/v1/decisions"
@@ -171,7 +170,7 @@ QIN_Q = {"type": "predicate", "name": "qin", "instructions":
          "mark the recogniser typed is only its guess: judge the words."}
 QUOTE_IN_BAR = 0.3
 
-_SES = requests.Session()
+_SES = outbound.session()
 _POOL = cf.ThreadPoolExecutor(8)
 
 

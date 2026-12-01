@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
@@ -30,14 +31,20 @@ _PINNED = {k: "" for k in (
     "CT_PROPRESENTER_URL", "CT_PROPRESENTER_MESSAGE", "CT_PROPRESENTER_TOKEN",
     "CT_PROPRESENTER_TYPE", "CT_PROPRESENTER_FOLLOW_MIC", "CT_PROPRESENTER_QUIET_S",
     "CT_PROPRESENTER_LOOK", "CT_YOUTUBE_CAPTION_URL", "CT_YOUTUBE_LANG")}
-_PINNED.update(CT_OPEN="0", CT_SESSION_SAVE="0")
+_PINNED.update(CT_OPEN="0", CT_SESSION_SAVE="0", CT_LAN="")
 
 _n = itertools.count()
 _tmp = tempfile.TemporaryDirectory(prefix="aron-tests-")
 
+# The parts of aron/ that app/server.py is made of: they read their settings and make the
+# server's state as they are imported, so each copy of the server has its own.
+PARTS = ("config", "session", "usage", "outputs.web", "outputs.youtube", "outputs.propresenter", "outputs.wall",
+         "tts", "hearing", "translate", "voices", "attendant", "status", "channel")
+
 
 def load_server(**env):
-    """A new copy of app/server.py, imported under `_PINNED` plus `env`.
+    """A new copy of app/server.py, imported under `_PINNED` plus `env`, with its own copy
+    of each of its parts: `server.parts.channel` is aron/channel.py as that copy runs it.
 
     The server reads most of its configuration when it is imported, so a test that
     needs a different setting needs a different copy. Recordings and saved settings
@@ -47,8 +54,11 @@ def load_server(**env):
     spec = importlib.util.spec_from_file_location(name, os.path.join(APP, "server.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
+    for part in PARTS:
+        sys.modules.pop("aron." + part, None)
     with mock.patch.dict(os.environ, full), mock.patch.object(sys, "path", [APP] + sys.path):
         spec.loader.exec_module(mod)
+    mod.parts = types.SimpleNamespace(**{p.split(".")[-1]: sys.modules["aron." + p] for p in PARTS})
     return mod
 
 
