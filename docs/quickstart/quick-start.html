@@ -231,7 +231,8 @@ get much better translations.</div>
 <p class="muted">Also possible, set up once in <code>.env</code>: captions on your church website for phones
 (<code>CT_PUBLISH_URL</code>), or inside ProPresenter (<code>CT_PROPRESENTER_URL</code>). The comments in
 <code>.env.example</code> walk through both; once set up, each gets a switch under <b>Settings → 3 Wall</b>, and the
-website a <b>Web</b> light that turns red if captions stop reaching it.</p>
+website a <b>Web</b> light that turns red if captions stop reaching it. A projector page or ProPresenter web object on
+another computer needs <code>CT_LAN=1</code> in <code>.env</code>: Áron answers only its own computer otherwise.</p>
 
 <!-- ============================================================ -->
 <h2><span class="part">4</span>Spoken translation</h2>
@@ -386,7 +387,8 @@ $0.002. Gate music and the idle stop keep you from paying for silence or songs.<
   <tr><td>A model is greyed out</td><td>Its provider's key is missing from <code>.env</code> (Part 5), or it cannot write one of the languages you picked.</td></tr>
   <tr><td>Speak does nothing</td><td>Check its light at the top. With only a Soniox key it speaks straight away. If it is silent, an <b>ElevenLabs</b> choice is selected under <b>Speech</b> without its key — switch <b>Speech</b> to <b>Soniox v2</b>, or add the ElevenLabs key.</td></tr>
   <tr><td>Captions split sentences oddly / lag</td><td>Move <b>Pace</b> right / left (Part 7).</td></tr>
-  <tr><td>The Áron page was closed mid-service</td><td>Translation stops while it is closed; the black window keeps running. Open <code>http://localhost:5000</code> again and press <b>Start</b>. Within 20 minutes the transcript comes back (click <b>Start fresh</b> to begin anew instead); your settings, the recording and, within 5 minutes, the translator's thread carry on.</td></tr>
+  <tr><td>The Áron page was reloaded or closed mid-service</td><td>Reloading is safe: what was on its way still reaches the screen, and the page takes the service up again by itself and listens on. Closed, nothing is heard until a page is open again (this page is the microphone); the black window keeps running. Open <code>http://localhost:5000</code> again: while Áron is still listening it carries on by itself, else press <b>Start</b>. Within 20 minutes the transcript comes back (click <b>Start fresh</b> to begin anew instead); your settings, the recording and, within 5 minutes, the translator's thread carry on.</td></tr>
+  <tr><td>The projector or ProPresenter on another computer shows nothing</td><td>Áron answers only the computer it runs on. Add <code>CT_LAN=1</code> to <code>.env</code> and restart Áron: other computers may then show the projector page and its captions, nothing else.</td></tr>
   <tr><td>“Address already in use”</td><td>Áron is already running in another console window. Close it, or use that one.</td></tr>
   <tr><td>Something else</td><td>A red light says where. Click <b>Diagnostics</b> (the pulse button at the top right) for the event log, and <b>Copy</b> it to whoever helps you.</td></tr>
 </table>

@@ -1,8 +1,10 @@
-"""ProPresenter: /project (show, clear, caption text) and the /caps flags that tell
-the page how to drive the Message.
+"""ProPresenter: what the server asks of its API (show, clear, a caption's text, the Look),
+as its output makes those calls (aron/outputs/propresenter.py), and the /caps flags.
 
     python -m unittest discover -s tests -v
 """
+import itertools
+import time
 import unittest
 
 from support import FakeProPresenter, load_server, need_flask
@@ -11,8 +13,40 @@ MESSAGE = "LIVE Translation"
 QUOTED = "LIVE%20Translation"
 
 
+class Answer:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+
+    def get_json(self):
+        return self._body
+
+
 def post(server, **body):
-    return server.app.test_client().post("/project", json=body)
+    """One of the calls the server's ProPresenter output makes, through the functions it is
+    given (app/server.py): show (only on the chosen Look), clear, or a line of text."""
+    if not server.PROJECT_CAPABLE:
+        return Answer(503, {"error": "ProPresenter not configured"})
+    action = body.get("action") or "seg"
+    if action == "clear":
+        ok, err = server.parts.propresenter._pp_clear()
+    elif action == "show":
+        active, look, err = server.parts.propresenter._pp_look_state()
+        if err:
+            return Answer(502, {"error": err})
+        if not active:
+            return Answer(200, {"ok": True, "held": "look", "look": look})
+        ok, err = server.parts.propresenter._pp_show()
+    else:
+        text = (body.get("text") or "")[:1000]
+        if not text:
+            return Answer(400, {"error": "missing text"})
+        ok, err = server.parts.propresenter._pp_send_text(text)
+    return Answer(200, {"ok": True}) if ok else Answer(502, {"error": err})
+
+
+def look_state(server):
+    active, look, err = server.parts.propresenter._pp_look_state()
+    return {"error": err} if err else {"active": active, "look": look}
 
 
 @need_flask
@@ -163,8 +197,7 @@ class LookGate(unittest.TestCase):
 
     def test_look_endpoint_reports_the_live_look(self):
         s, _ = self.server(self.look("Worship"))
-        self.assertEqual(s.app.test_client().get("/project/look").get_json(),
-                         {"active": False, "look": "Worship"})
+        self.assertEqual(look_state(s), {"active": False, "look": "Worship"})
 
     def test_clear_never_asks_for_the_look(self):
         s, pp = self.server(self.look("Worship"))
@@ -185,8 +218,7 @@ class LookGate(unittest.TestCase):
                             CT_PROPRESENTER_FOLLOW_MIC=1)
             post(s, action="show")
             self.assertEqual([q[1] for q in pp.requests], [f"/v1/message/{QUOTED}/trigger"])
-            self.assertEqual(s.app.test_client().get("/project/look").get_json(),
-                             {"active": True, "look": ""})
+            self.assertEqual(look_state(s), {"active": True, "look": ""})
 
     def test_an_unreachable_look_query_is_a_502_and_shows_nothing(self):
         with FakeProPresenter(status=404) as pp:   # an older ProPresenter: no /v1/look/current
@@ -243,6 +275,137 @@ class QuietSetting(unittest.TestCase):
     def test_it_is_clamped(self):
         self.assertEqual(self.quiet(CT_PROPRESENTER_QUIET_S=-5), 0)
         self.assertEqual(self.quiet(CT_PROPRESENTER_QUIET_S=999999), 3600)
+
+
+@need_flask
+class TheServerFollows(unittest.TestCase):
+    """The server shows and clears the box itself, with the Mic it decides."""
+
+    SHOW = ("POST", f"/v1/message/{QUOTED}/trigger", [])
+    CLEAR = ("GET", f"/v1/message/{QUOTED}/clear", None)
+
+    def server(self, look=None, status=204, **env):
+        self.pp = FakeProPresenter(status=status, look=look).__enter__()
+        self.addCleanup(self.pp.__exit__)
+        self.s = load_server(CT_PROPRESENTER_URL=self.pp.url, CT_PROPRESENTER_MESSAGE=MESSAGE,
+                             CT_PROPRESENTER_FOLLOW_MIC=1, **env)
+        from aron import hub
+        self.page, self.cids = hub.Client("operator"), itertools.count()
+        self.s.ENGINE.post("hello", client=self.page, hello={"protocol": 1, "client": "p", "topics": ["log", "mic"], "since": None})
+
+    def cmd(self, name, **args):
+        self.s.ENGINE.post("cmd", client=self.page, cid=str(next(self.cids)), name=name, args=args)
+
+    def until(self, cond, timeout=4):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def asked(self):
+        return [r for r in self.pp.requests if "/message/" in r[1]]
+
+    def said(self):
+        import json
+        out = []
+        while (text := self.page.take(0)) is not None:
+            out.append(json.loads(text))
+        return [m["data"]["msg"] for m in out if m["type"] == "log"]
+
+    def test_start_mute_unmute_stop(self):
+        self.server()
+        for (name, args), want in ((("listen.start", {}), self.SHOW), (("mic.set", {"mode": "singing"}), self.CLEAR),
+                                   (("mic.set", {"mode": "speaking"}), self.SHOW), (("listen.stop", {}), self.CLEAR)):
+            n = len(self.asked())
+            self.cmd(name, **args)
+            self.assertTrue(self.until(lambda: len(self.asked()) == n + 1), name)
+            self.assertEqual(self.asked()[-1], want)
+        self.assertTrue(self.until(lambda: self.s.parts.channel.MIC.moves[-1]["kind"] == "box"))
+        self.assertEqual([(m["on"], m["why"]) for m in self.s.parts.channel.MIC.moves if m["kind"] == "box"],
+                         [(True, "mic on"), (False, "mic off"), (True, "mic on"), (False, "mic off")])
+        self.assertIn("ProPresenter box on (mic on)", said := self.said())
+        self.assertIn("ProPresenter box off (mic off)", said)
+
+    def test_silence_by_sonioxs_words(self):
+        self.server(CT_PROPRESENTER_QUIET_S=1)
+        self.s.parts.channel.FOLLOW.TICK_S = 0.05
+        self.cmd("listen.start")
+        for _ in range(30):                              # 1.5 s of words: it stays
+            self.s.ENGINE.post("speech")
+            time.sleep(0.05)
+        self.assertEqual(self.asked(), [self.SHOW])
+        self.assertTrue(self.until(lambda: len(self.asked()) == 2))
+        self.assertEqual(self.asked()[-1], self.CLEAR)
+        self.s.ENGINE.post("speech")
+        self.assertTrue(self.until(lambda: len(self.asked()) == 3))
+        self.assertEqual(self.asked()[-1], self.SHOW)
+
+    def test_the_look_is_asked_for_and_followed(self):
+        self.server(look=LookGate.look("Worship"), CT_PROPRESENTER_LOOK="Translation")
+        self.s.parts.channel.FOLLOW.LOOK_S = 0.05
+        self.cmd("listen.start")
+        self.assertTrue(self.until(lambda: "ProPresenter box held: look \"Worship\" is not the translation look" in self.said()))
+        self.assertEqual(self.asked(), [])
+        self.pp.look = LookGate.look("Translation")
+        self.assertTrue(self.until(lambda: self.asked() == [self.SHOW]))
+        self.pp.look = LookGate.look("Worship")
+        self.assertTrue(self.until(lambda: self.asked() == [self.SHOW, self.CLEAR]))
+        self.cmd("listen.stop")
+        self.until(lambda: self.s.parts.channel.MIC.page is None)
+        time.sleep(0.2)
+        n = len(self.pp.requests)
+        time.sleep(0.3)
+        self.assertEqual(len(self.pp.requests), n)       # stopped: the Look is asked for no more
+
+    def test_one_that_does_not_answer_is_asked_again(self):
+        self.server(status=500)
+        self.s.parts.channel.FOLLOW._out._wait_s = 0.05
+        self.cmd("listen.start")
+        self.assertTrue(self.until(lambda: len(self.asked()) >= 3))
+        self.pp.status = 204
+        self.assertTrue(self.until(lambda: self.s.parts.channel.FOLLOW._out.state()["sent"] == 1))
+        n = len(self.asked())
+        time.sleep(0.4)
+        self.assertEqual(len(self.asked()), n)           # and once it has, no more
+        said = self.said()
+        self.assertEqual([x for x in said if "500" in x], ["ProPresenter: ProPresenter HTTP 500"])      # said once
+        self.assertIn("ProPresenter box on (mic on)", said)
+
+    def test_a_mute_overtakes_a_show_still_being_tried(self):
+        self.server(status=500)
+        self.s.parts.channel.FOLLOW._out._wait_s = 0.2
+        self.cmd("listen.start")
+        self.assertTrue(self.until(lambda: self.asked()))
+        self.cmd("mic.set", mode="singing")
+        self.assertTrue(self.until(lambda: self.asked()[-1] == self.CLEAR, 1))
+        self.pp.status = 204
+        self.assertTrue(self.until(lambda: self.s.parts.channel.FOLLOW._out.state()["sent"] == 1))
+        self.assertEqual(self.asked()[-1], self.CLEAR)
+
+    def test_a_page_that_is_gone_leaves_the_box_as_it_is(self):
+        self.server()
+        self.cmd("listen.start")
+        self.assertTrue(self.until(lambda: self.asked() == [self.SHOW]))
+        self.s.ENGINE.post("bye", client=self.page)
+        self.s.ENGINE.post("bye", client=self.page)
+        self.assertTrue(self.until(lambda: "mic page" in self.s.ENGINE._live))
+        self.s.ENGINE.on("now", self.s.parts.channel.MIC._away)
+        self.s.ENGINE.post("now")
+        self.assertTrue(self.until(lambda: self.s.parts.channel.MIC.page is None))
+        time.sleep(0.2)
+        self.assertEqual(self.asked(), [self.SHOW])
+
+    def test_the_record_holds_what_it_did(self):
+        self.server()
+        self.cmd("listen.start", gates={"music": True, "prayer": False})
+        self.cmd("gates.set", music=True, prayer=False)
+        self.cmd("mic.set", mode="singing")
+        self.assertTrue(self.until(lambda: any(m["kind"] == "mode" for m in self.s.parts.channel.MIC.moves)))
+        info = self.s.parts.channel._session_server_info()
+        self.assertEqual([m["kind"] for m in info["mic_moves"] if m["kind"] != "box"], ["manual", "mode"])
+        self.assertEqual(self.s.parts.channel._session_server_info(time.time() * 1000 + 5)["mic_moves"], [])
 
 
 if __name__ == "__main__":

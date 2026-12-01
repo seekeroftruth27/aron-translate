@@ -1,0 +1,158 @@
+"""Quotation marks across captions.
+
+Captions are cut mid-thought, so a quotation opens in one and closes, or doesn't, several
+later, and its writers disagree on style. Here: one style a language; a closer with nothing
+open is dropped; an opener still waiting after MAX_WORDS, longer than any verse quoted in one
+breath, is taken back out of the line that opened it. Only marks ever move, never a word.
+"""
+import re
+
+from .. import js
+
+MAX_WORDS = 60
+# Opener then closer; any other language takes English “…”. After a low „ a “ closes.
+STYLE = {"ro": "„”", "pl": "„”", "hu": "„”", "de": "„“", "cs": "„“", "sk": "„“", "bg": "„“",
+         "fr": "«»", "es": "«»", "it": "«»", "ca": "«»", "ru": "«»", "uk": "«»", "el": "«»", "no": "«»",
+         "ja": "「」", "zh-hant": "「」"}
+MARKS = "\"“”„«»「」"
+_GAP = js.SPACES + ".,;:!?"                              # after a closing mark
+_BEFORE = js.SPACES + "([—–:"                            # before an opening straight one
+_CLOSED = re.compile("[”“»」\"]" + js.S + "*\\Z")
+
+
+def style(lang):
+    return STYLE.get(lang, "“”")
+
+
+def _opens(text, j, open_now, low):
+    """Whether the mark at j opens, with a quotation open before it or not."""
+    c, before, after = text[j], text[j - 1] if j else " ", text[j + 1:j + 2] or " "
+    if c in "„«「":
+        return True
+    if c == "“":                                         # after a word, before a gap: German „…“'s closer
+        return not (before not in js.SPACES and after in _GAP) and not (open_now and (low or after in _GAP))
+    return c == "\"" and before in _BEFORE and after not in _GAP
+
+
+def without(text, mark, n):
+    """Its n-th `mark` (from 0) taken out."""
+    at = -1
+    for _ in range(n + 1):
+        at = text.find(mark, at + 1)
+        if at < 0:
+            return text
+    return text[:at] + text[at + 1:] if at >= 0 else text
+
+
+def ends(text, low):
+    """Where a caption's marks reach past it: (the first opener it leaves open, the first closer
+    with nothing before it to close), -1 for none."""
+    stack, close = [], -1
+    for j, c in enumerate(text):
+        if c not in MARKS:
+            continue
+        if _opens(text, j, bool(stack), low):
+            stack.append(j)
+        elif stack:
+            stack.pop()
+        elif close < 0:
+            close = j
+    return stack[0] if stack else -1, close
+
+
+def follow_source(text, src, lang):
+    """A translator places marks by meaning and cannot see the next caption, so one that
+    reaches past this must be one the source has: one it lacks is taken out, and its closer at
+    the end of the line is put back. A quotation opened and closed inside stays."""
+    if not text or src is None:
+        return text
+    s, t, out = ends(src, False), ends(text, style(lang)[0] == "„"), text
+    for i in sorted((t[k] for k in (0, 1) if t[k] >= 0 and s[k] < 0), reverse=True):
+        out = out[:i] + out[i + 1:]
+    if s[1] >= 0 and t[1] < 0 and not js.has_letnum(src[s[1] + 1:]) and not _CLOSED.search(out):
+        out = out.rstrip(js.SPACES) + "”"                # fix() turns it into the language's own
+    return js.one_space(out)
+
+
+class Open:
+    """The n-th opener of a caption, waiting for its closer, and the words since."""
+    __slots__ = ("cap", "n", "words")
+
+    def __init__(self, cap, n, words):
+        self.cap, self.n, self.words = cap, n, words
+
+
+class Quotes:
+    """edit(cap, fn): a caption already on the wall, changed in place; whether anything was."""
+
+    def __init__(self, edit, log):
+        self._edit, self._log = edit, log
+        self.open, self._waiting, self.shut = None, -1, False
+
+    def take_back(self, o):
+        mark = style(o.cap.lang)[0]
+        if self._edit(o.cap, lambda t: without(t, mark, o.n)):
+            self._log("info", "quote: took back an opening mark that was never closed")
+
+    def _forget(self):
+        self.take_back(self.open)
+        self.open = None
+
+    def fix(self, text, lang):
+        """The caption as it should be shown. An opener it leaves waiting is bound to it by
+        bind(), once there is a caption; `shut`, whether its first closer closed the quotation
+        an earlier one left open."""
+        self._waiting, self.shut = -1, False
+        if not text:
+            return text
+        if self.open and self.open.cap.lang != lang:     # the direction flipped mid-quote
+            self._forget()
+        opener, closer = style(lang)
+        out, opened, here = "", 0, -1                    # here: which of this caption's openers is open
+        for j, c in enumerate(text):
+            if c not in MARKS:
+                out += c
+            elif _opens(text, j, bool(self.open) or here >= 0, opener == "„"):
+                if here >= 0:
+                    out, opened, here = without(out, opener, here), opened - 1, -1
+                elif self.open:
+                    self._forget()
+                here, opened, out = opened, opened + 1, out + opener
+            else:
+                if here >= 0:
+                    here = -1
+                elif self.open:
+                    self.open, self.shut = None, True
+                else:
+                    continue                             # nothing to close
+                out += closer
+        out = js.one_space(out)
+        if self.open:
+            self.open.words += len(js.words(out))
+            if self.open.words > MAX_WORDS:
+                self._forget()
+        if here >= 0:
+            self._waiting = here
+        return out
+
+    def bind(self, cap):
+        if self._waiting < 0:
+            return
+        pieces = cap.text.split(style(cap.lang)[0])
+        at = len("x".join(pieces[:self._waiting + 1]))
+        self.open, self._waiting = Open(cap, self._waiting, len(js.words(cap.text[at:]))), -1
+        if self.open.words > MAX_WORDS:
+            self._forget()
+
+    def close_back(self, o, before, cap, shut, qin):
+        """The quotation ended with the caption before: the mark moves there."""
+        opener, closer = style(o.cap.lang)
+        if before and js.trim(before.text).endswith(opener):
+            self.take_back(o)                            # it only opened there: nothing quoted yet
+        elif before:
+            self._edit(before, lambda t: t if js.trim(t).endswith(closer) else t.rstrip(js.SPACES) + closer)
+        if shut:
+            self._edit(cap, lambda t: without(t, closer, 0))
+        if self.open is o:
+            self.open = None
+        self._log("info", f"quote: closed on the caption before -- the newest is the preacher's own words ({qin})")

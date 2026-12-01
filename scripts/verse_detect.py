@@ -94,6 +94,8 @@ import threading
 import time
 import unicodedata
 
+import outbound
+
 BOOKS_EN = ["Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy", "Joshua", "Judges", "Ruth",
             "1 Samuel", "2 Samuel", "1 Kings", "2 Kings", "1 Chronicles", "2 Chronicles", "Ezra", "Nehemiah",
             "Esther", "Job", "Psalms", "Proverbs", "Ecclesiastes", "Song of Songs", "Isaiah", "Jeremiah",
@@ -290,16 +292,14 @@ _oa_session = None
 def _anthropic():
     global _client
     if _client is None:
-        import anthropic
-        _client = anthropic.Anthropic(timeout=8.0, max_retries=1)
+        _client = outbound.claude(timeout=8.0, max_retries=1)
     return _client
 
 
 def _openai():
     global _oa_session
     if _oa_session is None:
-        import requests
-        _oa_session = requests.Session()
+        _oa_session = outbound.session()
     return _oa_session
 
 

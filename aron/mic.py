@@ -1,0 +1,476 @@
+"""The Mic (V3-DESIGN.md §9): on or muted, in the Gates' hands or the operator's, and why.
+
+The page's detectors report one reading a window, and the page what its operator did;
+this decides. Ported from the page (validation/v2/index.html), thresholds, guard and all: the reasons
+for its numbers are there, in the music and prayer detectors' notes.
+
+    speaking   on: the whole pipeline runs
+    singing    muted for music, by Gate music or by the operator
+    prayer     muted for communal prayer, by Gate prayer
+
+With a Gate on, the Mic is on Auto (the Gates move it) or Manual (only the operator
+does, until Auto hands it back). With none on there is nothing to hand it to.
+
+Times are `now`, in ms, on the clock the readings carry: the listening page's. A verdict
+waits on time between readings, so the link's delays must not stretch it.
+"""
+import math
+
+from .js import js_round, to_fixed
+
+MODES = ("speaking", "singing", "prayer")
+GUARD_MS = 5000                    # the least time between two moves by a Gate
+# Music, a reading every half second. Its share of music is a vote; the median of the
+# newest votes moves the Mic after a while, and four sure ones in a row at once: a song
+# left late costs the speaker's first words, one seen late puts its first line on the wall.
+MIN_CONF = 0.05                    # a window with neither music nor speech is no vote
+MD_ON, MD_OFF = 0.60, 0.40
+MD_MEDIAN_N, MD_ON_MS, MD_OFF_MS = 9, 2500, 1500
+MD_OFF_FAST_N = 4
+MD_FAST_ON_N, MD_FAST_ON_AT = 4, 0.8
+# Communal prayer, a reading every second: how deep the loudness dips between syllables,
+# and how clean the pitch is. Both low is a room. A few words of prayer on the wall are
+# fine, a speaker held back is not: one clear window blocks a hold, and a speaker coming
+# back over the room's level ends one at once. Clear is the pitch alone (#233): a speaker on
+# their own has a clean one, and a voice leading the prayer, however loud, has the room under
+# it (2026-11-29: 0.24-0.55 over a praying room, 0.56-0.75 for a speaker back).
+PG_AVG_N, PG_FAST_N = 6, 3
+PG_ON, PG_ON_MS = 0.95, 2000
+PG_OFF, PG_OFF_N = 1.15, 2
+PG_RISE_DB, PG_ROOM_N = 6, 12
+SPEAKER_N = 3                      # windows of one voice: somebody is speaking
+# The feed's level, from the same readings: one that stays this close to where it was has
+# nothing coming in (no microphone, the desk off). A service has sound, held or not.
+FLAT_DB = 3
+
+
+class Music:
+    """What the music detector has heard."""
+
+    def __init__(self):
+        self.raw, self.score, self.on_since, self.off_since = [], 0, 0, 0
+
+    def read(self, music, speech):
+        if max(music, speech) >= MIN_CONF:
+            self.raw = (self.raw + [music / (music + speech)])[-MD_MEDIAN_N:]
+            self.score = sorted(self.raw)[len(self.raw) >> 1]
+
+    def heard(self):
+        return len(self.raw) >= 3 and self.score >= MD_ON
+
+
+class Prayer:
+    """What the prayer detector has heard. A window too quiet to judge has no features."""
+
+    def __init__(self):
+        self.hist, self.levels = [], []
+        self.score = self.fast = None
+        self.voice = self.clear = self.back = self.speaker = False
+        self.on_since = self.off_n = self.voice_n = 0
+
+    def read(self, depth, harm, db):
+        self.hist = (self.hist + [None if depth is None else (depth, harm)])[-PG_AVG_N:]
+        self.score = _score(self.hist) if len(self.hist) >= PG_AVG_N else None
+        self.fast = _pitch(self.hist[-PG_FAST_N:])
+        room = sorted(self.levels)
+        self.voice = depth is not None and max(depth / 0.6, harm / 0.5) > PG_OFF   # loud or clear: somebody
+        self.clear = depth is not None and harm / 0.5 > PG_OFF                    # on their own: lets a hold go
+        self.back = self.clear and len(room) >= PG_ROOM_N / 2 and db >= room[len(room) >> 1] + PG_RISE_DB
+        self.levels = (self.levels + [db])[-PG_ROOM_N:]
+
+    def heard(self):
+        return self.score is not None and self.score < PG_ON
+
+
+def _pitch(windows):
+    """The pitch's clarity alone, as the score has it; None when most windows were too quiet."""
+    g = [w for w in windows if w]
+    if len(g) < math.ceil(len(windows) / 2):
+        return None
+    h = 0.0
+    for _, harm in g:                                    # in order, as the page adds them: not sum()
+        h += harm
+    return h / len(g) / 0.5
+
+
+def _score(windows):
+    """Under 1 means both features are low; None when most windows were too quiet."""
+    g = [w for w in windows if w]
+    if len(g) < math.ceil(len(windows) / 2):
+        return None
+    d = h = 0.0
+    for depth, harm in g:
+        d += depth
+        h += harm
+    return max(d / len(g) / 0.6, h / len(g) / 0.5)
+
+
+class Decider:
+    """The state machine alone: no clock, no engine. What a call did is added to `did`."""
+
+    def __init__(self):
+        self.mode, self.by, self.manual = "speaking", "operator", False
+        self.gates = {"music": False, "prayer": False}
+        self.last_at = 0
+        self.listening = False
+        self.music, self.prayer = Music(), Prayer()
+        self.nudge = self.held_back = False
+        self.did = []
+
+    def resume(self, mode, by, manual, since):
+        """A page goes on with what it had while the server was away. What it heard then is
+        not known: the detectors start again."""
+        gates = self.gates
+        self.__init__()
+        self.gates, self.mode, self.by, self.manual, self.last_at, self.listening = gates, mode, by, manual, since, True
+
+    def shift(self, ms):
+        """Another page's clock from here: what was stamped keeps its age."""
+        self.last_at += ms
+        for part, names in ((self.music, ("on_since", "off_since")), (self.prayer, ("on_since",))):
+            for k in names:
+                if getattr(part, k):
+                    setattr(part, k, getattr(part, k) + ms)
+
+    # ---- what the operator does --------------------------------------------------
+    def start(self):
+        """A listening session: what was heard before it is not this one's, and the
+        Gates are in charge. The mode stays: it may be started muted."""
+        self.music, self.prayer = Music(), Prayer()
+        self.manual = False
+        self.listening = True
+        self._remind()
+
+    def stop(self):
+        self.listening = False
+        self.music = Music()
+        self._remind()
+
+    def set(self, mode, why, now):
+        """The Mic by hand: it is the operator's from here."""
+        self._take(mode)
+        if mode != self.mode:
+            self._move(mode, why, now, "operator")
+        self._remind()
+
+    def to_manual(self):
+        self._take(self.mode)
+        self._remind()
+
+    def _take(self, mode):
+        if any(self.gates.values()) and not self.manual:
+            self.manual = True
+            self.did.append(("manual", {"mode": mode}))
+
+    def to_auto(self, now):
+        """The Gates take it back, acting on what they hear now. A mute by hand becomes
+        Gate music's, to end with speech; with Gate music off nothing would ever end it."""
+        if not self.manual:
+            return
+        self.manual = False
+        self.did.append(("auto", {}))
+        if self.mode == "singing":
+            if self.gates["music"]:
+                self.by = "music"
+            else:
+                self._move("speaking", "back to Auto", now, "operator")
+        self._remind()
+
+    def set_gates(self, music, prayer, now):
+        """One switch at a time, as the page's two are. A Gate coming on starts from what it
+        hears from now; going off, it lets go of a mute it placed, since nothing else would."""
+        if music != self.gates["music"]:
+            self.gates["music"] = music
+            if music:
+                self.music.on_since = self.music.off_since = 0
+                self.last_at = now
+            elif self.mode != "speaking" and self.by == "music":
+                self._move("speaking", "gate music switched off", now, "operator")
+            self._gates_changed()
+        if prayer != self.gates["prayer"]:
+            self.gates["prayer"] = prayer
+            if prayer:
+                self.prayer.on_since = self.prayer.off_n = 0
+                self.last_at = now
+            elif self.mode == "prayer" and self.by == "prayer":
+                self._move("speaking", "gate prayer switched off", now, "operator")
+            self._gates_changed()
+
+    def _gates_changed(self):
+        if not any(self.gates.values()):
+            self.manual = False                          # no Auto left to hand it back to
+        self._remind()
+
+    # ---- what the detectors hear ---------------------------------------------------
+    def hear_music(self, music, speech, now):
+        self.music.read(music, speech)
+        self.decide_music(now)
+
+    def hear_prayer(self, depth, harm, db, now):
+        self.prayer.read(depth, harm, db)
+        self.decide_prayer(now)
+
+    def decide_music(self, now):
+        m = self.music
+        self._remind()
+        if len(m.raw) < 3:
+            return                                       # no verdict off one or two windows
+        if m.score >= MD_ON:
+            m.off_since, m.on_since = 0, m.on_since or now
+        if m.score <= MD_OFF:
+            m.on_since, m.off_since = 0, m.off_since or now
+        if self.manual or 0 <= now - self.last_at < GUARD_MS:
+            return
+        pct = f"{js_round(m.score * 100)}%"
+        if self.mode != "singing":
+            if len(m.raw) >= MD_FAST_ON_N and all(v >= MD_FAST_ON_AT for v in m.raw[-MD_FAST_ON_N:]):
+                self._move("singing", f"music — {MD_FAST_ON_N} music windows", now, "music")   # the median may still be speech's (#220)
+            elif m.on_since and now - m.on_since >= MD_ON_MS:
+                self._move("singing", "music " + pct, now, "music")
+        elif len(m.raw) >= MD_OFF_FAST_N and all(v <= MD_OFF for v in m.raw[-MD_OFF_FAST_N:]):
+            self._move("speaking", f"music ended — {MD_OFF_FAST_N} speech windows", now, "music")
+        elif m.off_since and now - m.off_since >= MD_OFF_MS:
+            self._move("speaking", "music ended " + pct, now, "music")
+
+    def decide_prayer(self, now):
+        """It holds only from speaking, and never over music: a song scores as prayer too.
+        Its release comes before the guard, which only spaces out the holds."""
+        p = self.prayer
+        p.voice_n = min(SPEAKER_N, p.voice_n + 1) if p.voice and not self.music.heard() else max(0, p.voice_n - 1)
+        if p.voice_n >= SPEAKER_N:
+            p.speaker = True
+        elif not p.voice_n:
+            p.speaker = False
+        self._remind()
+        p.on_since = (p.on_since or now) if p.heard() and not p.clear else 0
+        p.off_n = p.off_n + 1 if p.fast is not None and p.fast > PG_OFF else 0
+        if self.mode == "prayer" and self.by == "prayer" and (p.back or p.off_n >= PG_OFF_N):
+            return self._move("speaking", ("speaker back" if p.back else "prayer ended") + ", score "
+                              + to_fixed(p.fast or 0, 2), now, "prayer")
+        if self.manual or 0 <= now - self.last_at < GUARD_MS:
+            return
+        if self.mode == "speaking" and p.on_since and now - p.on_since >= PG_ON_MS and not self.music.heard():
+            self._move("prayer", "communal prayer, score " + to_fixed(p.score, 2), now, "prayer")
+
+    # ---- -----------------------------------------------------------------------------
+    def _move(self, mode, why, now, by):
+        """by: "operator", or the detector that guesses: refused while its Gate is off, and
+        on Manual."""
+        if mode == self.mode or (by != "operator" and (self.manual or not self.gates[by])):
+            return
+        self.mode, self.by, self.last_at = mode, by, now
+        self.did.append(("mode", {"mode": mode, "why": why, "by": by}))
+        self._remind()
+
+    def hears(self):
+        return "music" if self.music.heard() else "prayer" if self.prayer.heard() else ""
+
+    def _remind(self):
+        """nudge: on Manual and on, while a Gate hears what it would mute for. held_back:
+        muted by hand, and somebody is speaking. A Gate's own mute lets go by itself."""
+        heard = self.hears()
+        nudge = self.listening and self.manual and self.mode == "speaking" and bool(heard) and self.gates[heard]
+        held = self.listening and self.mode != "speaking" and self.by == "operator" and self.prayer.speaker
+        if nudge and not self.nudge:
+            self.did.append(("nudge", {"hears": heard}))
+        if held and not self.held_back:
+            self.did.append(("held_back", {}))
+        self.nudge, self.held_back = nudge, held
+
+
+GONE_S = 30.0                      # a listening page away this long has stopped
+DEAF_S = 5.0                       # no reading for this long is said
+MOVES_KEEP = 2000
+
+
+class Mic:
+    """The Decider on the engine: commands and readings in, `mic.changed` out.
+
+    listen.start {t, gates?, mic?}  a page listens: its readings are the ones that count.
+                                    `mic` is what it had while this server was away
+    listen.stop
+    mic.set {mode, why?} · mic.auto · mic.manual · gates.set {music, prayer}
+    sensor music {music, speech} · prayer {depth, harm, db}
+
+    Each carries the page's `t`. What it did is in `moves` too. Every method but `moves` is
+    the engine thread's alone.
+    """
+
+    def __init__(self, engine, keep=None, gates=(False, False)):
+        """keep(music, prayer): the Gates were switched here (the settings hold them)."""
+        self._engine, self._keep = engine, keep
+        self.d, self.page = Decider(), None
+        self.d.gates = dict(zip(("music", "prayer"), gates))
+        self.moves = []                                  # replaced, never changed: any thread may read it
+        self.watchers, self.did = [], []                 # fn(state, gone); what led to it
+        self._base, self._t = None, (0.0, engine.clock.mono())   # whose clock, and what it said when
+        self._read_at, self._deaf = {}, []
+        self.flat_db, self.sound_at = None, 0.0           # the level, and when it last moved
+        self._said = self.state()
+        for name, fn in (("listen.start", self._start), ("listen.stop", self._stop), ("mic.set", self._set),
+                         ("mic.auto", self._auto), ("mic.manual", self._manual), ("gates.set", self._gates)):
+            engine.command(name, self._then_tell(fn))
+        engine.sensor("music", self._then_tell(self._music))
+        engine.sensor("prayer", self._then_tell(self._prayer))
+        engine.snapshot("mic", self.state)
+        engine.coming(self._coming)
+        engine.gone(self._gone)
+
+    def state(self):
+        d = self.d
+        return {"page": self.page, "mode": d.mode, "by": d.by, "manual": d.manual, "gates": dict(d.gates),
+                "hears": d.hears() if d.listening else "", "nudge": d.nudge, "held_back": d.held_back,
+                "deaf": list(self._deaf)}
+
+    def moved(self, kind, **data):
+        self.moves = (self.moves + [{"at": self._engine.clock.wall_ms(), "kind": kind, **data}])[-MOVES_KEEP:]
+
+    def set_gates(self, music, prayer):
+        """The settings changed, whoever changed them."""
+        self.d.set_gates(music, prayer, self._now(None))
+        self._tell()
+
+    # ---- commands --------------------------------------------------------------------
+    def _start(self, a):
+        gates, had = a.get("gates"), a.get("mic")
+        if gates is not None and not (isinstance(gates, dict) and all(isinstance(gates.get(k), bool) for k in ("music", "prayer"))):
+            raise ValueError("gates")
+        if had is not None and not (isinstance(had, dict) and had.get("mode") in MODES and had.get("by") in ("operator", "music", "prayer")
+                                    and isinstance(had.get("manual"), bool) and _num(had.get("since"))):
+            raise ValueError("mic")
+        self.page = self._engine.by
+        self._engine.cancel("mic page")
+        now = self._now(a.get("t"))
+        if gates is not None and self._keep is None:     # else the settings have them
+            self.d.set_gates(gates["music"], gates["prayer"], now)
+        if had is None:
+            self.d.start()
+        else:
+            self.d.resume(had["mode"], had["by"], had["manual"], had["since"])
+            self.moved("resume", mode=had["mode"], by=had["by"], manual=had["manual"])
+        mono = self._engine.clock.mono()
+        self._read_at, self._deaf = {"music": mono, "prayer": mono}, []
+        self.flat_db = None
+        self._engine.timer("mic deaf", DEAF_S, self._listen_for)
+
+    def _stop(self, a):
+        if self._engine.by == self.page:
+            self._now(a.get("t"))
+            self._stopped()
+
+    def _stopped(self):
+        self.page, self._deaf, self.flat_db = None, [], None
+        self._engine.cancel("mic deaf")
+        self._engine.cancel("mic page")
+        self.d.stop()
+
+    def _set(self, a):
+        if a.get("mode") not in MODES:
+            raise ValueError("mode")
+        if a.get("why", "operator") not in ("operator", "key"):
+            raise ValueError("why")
+        self.d.set(a["mode"], a.get("why", "operator"), self._now(a.get("t")))
+
+    def _auto(self, a):
+        self.d.to_auto(self._now(a.get("t")))
+
+    def _manual(self, a):
+        self._now(a.get("t"))
+        self.d.to_manual()
+
+    def _gates(self, a):
+        music, prayer = a.get("music"), a.get("prayer")
+        if not (isinstance(music, bool) and isinstance(prayer, bool)):
+            raise ValueError("gates")
+        self.d.set_gates(music, prayer, self._now(a.get("t")))
+        if self._keep is not None:
+            self._keep(music, prayer)
+
+    # ---- readings: the listening page's ------------------------------------------------
+    def _music(self, r, t=None):
+        if self._engine.by == self.page and _num(r.get("music"), 0, 1) and _num(r.get("speech"), 0, 1):
+            self._read_at["music"] = self._engine.clock.mono()
+            self.d.hear_music(r["music"], r["speech"], self._now(t))
+
+    def _prayer(self, r, t=None):
+        depth, harm, db = r.get("depth"), r.get("harm"), r.get("db")
+        fits = (depth is None and harm is None) or (_num(depth, 0, 100) and _num(harm, -10, 10))
+        if self._engine.by == self.page and _num(db, -300, 100) and fits:
+            self._read_at["prayer"] = self._engine.clock.mono()
+            if self.flat_db is None or abs(db - self.flat_db) > FLAT_DB:
+                self.flat_db, self.sound_at = db, self._read_at["prayer"]
+            self.d.hear_prayer(depth, harm, db, self._now(t))
+
+    def flat_for(self):
+        """Seconds the listening page's level has stayed within FLAT_DB of where it was: 0 with no
+        readings to tell."""
+        if self.flat_db is None or "prayer" in self._deaf:
+            return 0.0
+        return self._engine.clock.mono() - self.sound_at
+
+    def _listen_for(self):
+        """Without readings the Mic stays where it is, and says so."""
+        mono = self._engine.clock.mono()
+        self._deaf = [k for k, at in self._read_at.items() if mono - at >= DEAF_S]
+        self._engine.timer("mic deaf", 1.0, self._listen_for)
+        self._tell()
+
+    # ---- pages that come and go ----------------------------------------------------------
+    def _coming(self, client, hello):
+        """The Mic is on when a page opens, unless another is open: a mute nobody can see
+        would take the sermon off the wall and look like a crash."""
+        if hello["client"] == self.page:
+            self._engine.cancel("mic page")
+        elif hello["since"] is None and client.role == "operator" and not hello.get("view") and \
+                not any(c.role == "operator" for c in self._engine.hub.clients):
+            gates = self.d.gates
+            self._stopped()
+            self.d = Decider()
+            self.d.gates = gates
+            self._base, self._t = None, (0.0, self._engine.clock.mono())
+            self._tell(gone=True)
+
+    def _gone(self, client):
+        if client.name == self.page:
+            self._engine.timer("mic page", GONE_S, self._away)
+
+    def _away(self):
+        self._stopped()
+        self._tell(gone=True)
+
+    # ---- -----------------------------------------------------------------------------------
+    def _now(self, t):
+        """When an input happened, on the listening page's clock: its own inputs say so.
+        Another's, or one without a time, is put by how long ago that page last spoke."""
+        mono, who = self._engine.clock.mono(), self._engine.by
+        now = self._t[0] + (mono - self._t[1]) * 1000
+        if _num(t) and who is not None and who == (self.page or who):
+            if who != self._base:
+                self.d.shift(t - now)
+                self._base = who
+            now = t
+            self._t = (now, mono)
+        return now
+
+    def _then_tell(self, fn):
+        def run(*a):
+            fn(*a)
+            self._tell()
+        return run
+
+    def _tell(self, gone=False):
+        did, self.d.did = self.d.did, []
+        self.did = did                                   # what the watchers are told of was done so
+        for kind, data in did:
+            self.moved(kind, **data)
+        state = self.state()
+        if state == self._said and not did:
+            return
+        self._said = state
+        self._engine.hub.publish("mic", "mic.changed", {**state, "did": [{"kind": k, **data} for k, data in did]})
+        for fn in self.watchers:
+            fn(state, gone)
+
+
+def _num(x, lo=-1e15, hi=1e15):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and lo <= x <= hi       # NaN fails too

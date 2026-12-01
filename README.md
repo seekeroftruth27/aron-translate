@@ -26,7 +26,7 @@ Everything runs in the **cloud** — there are no local models to install and no
 special hardware. You need Python and a couple of API keys.
 
 ```
-speech ─► VAD chunk / Soniox stream ─► [STT] ──► text ─► [translate] ─► captions
+speech ───────────► Soniox stream ─► [STT] ──► text ─► [translate] ─► captions
          (browser)                     Soniox         Claude              (chosen target)
                                         (cloud, any                        (+ TTS: ElevenLabs
                                          source language)                   or Soniox)
@@ -44,48 +44,71 @@ in what language.
 
 | Stage | Service | Notes |
 |---|---|---|
-| Speech-to-text | **Soniox** (realtime) | Multilingual — auto-detects any of 60+ languages, or pin a source-language hint for slightly better accuracy. Streams continuously and does its own phrase endpointing (the low-latency default); falls back automatically to per-segment (Silero VAD) POSTs if the streaming socket fails. Returns punctuation. Needs `SONIOX_API_KEY`. |
+| Speech-to-text | **Soniox** (realtime) | Multilingual — auto-detects any of 60+ languages, or pin a source-language hint for slightly better accuracy. Streams continuously and does its own phrase endpointing (the low-latency default); if the streaming socket fails it reconnects until it is back. Returns punctuation. Needs `SONIOX_API_KEY`. |
 | Translation | **`claude-haiku-4-5`** (default) / **`claude-sonnet-5-5`**, and optional **OpenAI**, **xAI**, **Google Gemini** models — every model is named in the app exactly as its API spells it | Selectable per request from the UI's **Model** dropdown: Haiku for speed, Sonnet 5.5 for stronger contextual inference (homophones, word-boundary mistakes, proper-name recovery, who an ambiguous "sunt"/"am" refers to) at higher cost, with its thinking turned off (`"between_tools"`; it rejects `"disabled"`) — at adaptive `low` it scored no better, was no faster, and now and then reasoned into the caption itself (`validation/results/2026-10-19-sonnet-no-thinking/`). Three more backends join behind the **same system prompt and caption-safety hardening**, each shown only when its key is set (a saved pick with no key bounces back to the Claude default): **OpenAI** `gpt-6-luna` (`OPENAI_API_KEY`), **xAI** `grok-4.20-non-reasoning` and `grok-4.3` with its reasoning pinned off (`XAI_API_KEY`), and **Google Gemini** — `gemini-3.5-flash-lite` (default; ~0.54 s to first word, the tighter latency tail a congregation notices) or `gemini-3.8-flash` (slower but better at rebuilding the hyphens Romanian STT drops, e.g. `va dat`→`v-a dat`), both pinned to their lowest reasoning level (`GEMINI_API_KEY`; optional prompt caching via `CT_GEMINI_CACHE`). One Church/Scripture-aware system prompt works for any target language; each segment carries a `→Language:` tag (e.g. `→Spanish:`) and a rolling window of recent segments — kept per target language — as context. Claude needs `ANTHROPIC_API_KEY` (billed per-token, separate from a Claude.ai Pro subscription); every LLM key is optional — with none, the app captions with **none, fast**. One picker entry calls no model at all: **`none, fast`** makes Soniox's own live translation the caption (see *Soniox's own translation* below). |
 | Text-to-speech | **ElevenLabs** or **Soniox** | Optional (the **Speak** button), and interchangeable — the **Speech** dropdown switches backend and model live, and only backends with a key behind them are offered. Both return 24 kHz PCM directly and speak whichever target language is active, so neither needs per-language voice mapping.<br>**ElevenLabs** — one multilingual voice (`CT_EL_VOICE`) speaks whatever language the text is in. Bills **per character** ($0.04–0.08/1k). The **Speech** menu offers **ElevenLabs v4** and **ElevenLabs v4 Turbo** (the default, and faster) beside **Soniox v2**; the older ElevenLabs models are no longer offered. Stability is `CT_EL_STABILITY` (default 0.65); v4 takes no other knob. **Expression** (`CT_EL_EXPRESSION=1`, off by default; v3 and v4 models) lets the translator lead a reply with a delivery tag for the voice (`[gently]`, `[solemnly]`, `[joyfully]`…), taken off before the caption is shown. Each clip carries a **running context** — the text and request ids of the clips the voice said just before — so a caption cut mid-sentence is read as the continuation it is, not as a fresh opening (all but v3, which refuses it; ~10 ms of first byte). With v4 or v4 Turbo the voice reads **clauses** by default (`CT_EL_VOICE_MODE=clauses`, `scripts/voice_clauses.py`): captions are cut for reading, the voice for speaking, so each clip ends at a full stop (at a comma only once the clip is due and no full stop has come), is stitched to the three before it, and is played a steady `CT_VOICE_DELAY_S` (12 s) behind the preacher; with **Expression tags** on (Settings › Voice, off by default) a model of its own styles each clip for the speech model, a tag where a sentence begins, a word or two in capitals, a pause, without changing a word (`scripts/voice_director.py`: Claude Haiku 5.5, or Luna without an Anthropic key). `CT_EL_VOICE_MODE=stream` is the earlier **Stream**: every caption goes into one open connection (ElevenLabs' Text to Dialogue WebSocket) and the whole service is read as one continuous speech instead of a clip per caption, at about 0.3 s more delay (`scripts/voice_stream.py`). While the voice runs behind, sentences are held for the next caption so it reads them with what follows in hand. Stability does not apply there. Supports **soundcheck voice capture**, and is the only backend that can remix the speaker's native accent out of the clone — see below.<br>**Soniox** — reuses `SONIOX_API_KEY` from speech-to-text, so if STT works, spoken output needs nothing further; 70 built-in voices, 63 languages. Bills **per generated hour** (~$0.70/hr, roughly 4–8× cheaper at normal speaking rates, and insensitive to how verbose a translation runs). Knob: speed; "Tighten pauses" (`reduce_silence`, ~8–15% shorter audio, which also trims drift) is on by default (`CT_SX_TIGHTEN=0` turns it off). Unlike ElevenLabs it does not infer language from the text, so the app sends the active target language with each request. It reads **clauses** too (`CT_SX_VOICE_MODE=clauses`, the default): the same cut rule, delay and Expression tags as ElevenLabs, without stitching (Soniox takes no context). Also supports **soundcheck voice capture**, though its clones keep the speaker's accent — see below. |
 
 ## Architecture
 
-The **browser** captures audio and runs in-browser voice-activity detection
-(self-hosted Silero, fully offline) or streams continuously to Soniox. The
-**server** is a thin Flask broker that forwards each segment to Soniox, the
-text to Claude, and the translation to whichever TTS backend is selected — it
-loads no models and runs on just Flask + requests + numpy + soundfile.
+Áron is one server process and the browser pages it serves, on one computer. **The server**
+holds the service's state, makes every decision and feeds every output. **The operator page**
+shows that state, sends commands, captures the microphone, plays the voice and runs the audio
+detectors. **Other views**, such as the projector, only show. The design is
+[V3-DESIGN.md](V3-DESIGN.md), the reasons for it [docs/v3-notes.md](docs/v3-notes.md).
 
-- `app/server.py` — Flask. `POST /stt` (audio → source text, `?source=` is an
-  accuracy hint), `POST /translate` (text → translation into `target_lang`,
-  optional TTS), a Soniox streaming socket at `/stt-stream`, the projector
-  page and its feed (`/projector`, `/caption-feed`, `POST /caption`), the
-  optional relays (`POST /publish` for the website, `POST /project` for
-  ProPresenter), `/cut-models` (classifier weights the Pace parser uses;
-  `POST /sat` only if `wtpsplit` is installed), `POST /route` (the Decision
-  Router's check), and `/caps` · `/status` · `/usage` (with the cost estimate) ·
-  `/pipe-status` (projector pages open, the web relay) for the UI. Loads `.env` for the keys.
-- `app/index.html` — live-caption UI. Across the top, a **light** for each link
-  in the pipe — Mic, Soniox, the Decision Router, the translator (its hollow
-  second light is the prompt cache), the voice, the projector, and the web relay
-  while it is on — then the estimated spend, Download, Diagnostics, Help and
-  light/dark. Under it a **ribbon** of what a service needs (Start/Stop, the
-  languages, Mic, Speak, Project, Clear wall, and **Settings** last), a strip
-  with the input level and the current Pace, Voice and Wall, and the
-  Original/Translation transcript. Everything else is in the Settings drawer.
-  Settings persist in the browser and on the server (`operator-settings.json`
-  beside the recordings), so a new browser opens on them, not on defaults.
-  The page drives the pipeline, so closing it stops the translation. On the way
-  out it saves the recording and sends the session record's last rows by
-  beacon; if the browser dies without that, the server sees the audio stream
-  drop without a Stop and saves both itself after 30 s with no page back.
-  Reopening within 20 min resumes the service: the transcript is refilled and the
-  same session record carries on (with a Start fresh option), and the settings,
-  the recording and (within 5 min) the translator's context carry on too — see QUICKSTART, *If the page closes mid-service*.
-- `Start Church Translate.bat` — one-click Windows launcher: builds a small
-  Python env on first run, prompts for the API keys, and opens the browser.
+```
+ operator page                                      projector, other views
+ screen · buttons · mic · voice player · detectors          (read only)
+    │ audio          │ commands,   ▲ events                     ▲ events
+    │                │ readings    │                            │
+════╪════════════════╪═════════════╪════════════════════════════╪═══ server
+    ▼                ▼             │                            │
+/stt-stream         /ws ───────────┴────────────────────────────┘
+    │                │                       ▲
+    ▼                ▼                       │
+ Soniox ─► input queue ─► ENGINE ─ events ─► HUB ─► outputs: wall · web text ·
+               │            │  ▲                    web audio · ProPresenter ·
+               ▼    effects ▼  │ answers            YouTube · session record
+            journal        workers: translators · Router · TTS · ears · Attendant
+```
+
+- **The engine** (`aron/engine.py`) is one thread with one input queue. Soniox's words, the
+  page's commands and detector readings, and the workers' answers all pass through it, one
+  at a time. Its decisions do no I/O and read no clock of their own: cutting, the Router flow,
+  quotation marks, seams, direction and the translator pump (`aron/pipeline/`), and the Mic
+  and its Gates (`aron/mic.py`). So any service can be replayed exactly from its journal.
+- **The channel** (`/ws`, `aron/channel.py`) is one socket a page. The server numbers every
+  change, and a page that reconnects catches up from where it was. The page sends small,
+  named commands; each is acknowledged.
+- **Each output** (`aron/outputs/`: the wall, the website's text and clips, ProPresenter,
+  YouTube) has its own queue, worker and health, so a slow one delays no other. The projector
+  reads the wall from a socket of its own.
+- **The voice**: the server cuts the translation into clips (`scripts/voice_clauses.py`),
+  their audio comes down the page's socket, and the page's player paces them in the room
+  (`app/static/operator/player.js`).
+- **The session record, its journal and the settings** are kept by the server, beside the
+  recordings (`aron/record.py`, `aron/journal.py`, `aron/settings.py`). A settings change
+  shows in every window at once.
+- **Only this computer commands.** Áron answers the computer it runs on; with `CT_LAN=1` other
+  computers may show the projector page and its captions, nothing else (`aron/guard.py`).
+- `app/server.py` starts it all and holds the routes. `app/index.html` with
+  `app/static/operator/` is the operator page, as ES modules with no build step;
+  `app/projector.html` with `app/static/projector/` is the projector.
+- `Start Church Translate.bat` — one-click Windows launcher: builds a small Python env on
+  first run, prompts for the API keys, and opens the browser.
+
+Because the server holds the service, reloading the operator page is safe: what was on its
+way still reaches the wall, and a page that opens while the server is listening takes the
+service up again. The page is still the microphone, so nothing is heard while no page is open.
 
 ## Design principles
+
+The design's rules ([V3-DESIGN.md](V3-DESIGN.md) §2), in short: one model, on the server;
+views read, and no view delivers to another; controllers send intent; one ordered channel a
+client; one writer, the engine thread; decisions are functions of their inputs and the time;
+every service can be replayed; outputs are independent, and their queues are visible;
+sensors report and the model decides; presentation timing belongs to the view; a bad input is
+dropped and logged, and the engine goes on; only this computer commands. And, from v2:
 
 **Translation quality outranks latency.** This is a *captioning* system, not a
 chat box — a faithful, whole-sentence translation a beat late beats a fast but
@@ -93,7 +116,7 @@ fractured one. Wherever the two trade off, the pipeline waits for the better
 result, and the latency cost is made explicit (a knob, a default, a comment)
 rather than silently spent:
 
-- The **sentence assembler** (`app/index.html`, `sxCut`) decides where Soniox's
+- The **sentence assembler** (`aron/pipeline/cut.py`, the `Cutter`) decides where Soniox's
   running transcript is cut into packets for the translator. It prefers a whole
   sentence; failing that, a clause mark the speaker actually paused after; and a
   run-on that Soniox never punctuates is cut anyway at a word count. The **Pace**
@@ -480,14 +503,21 @@ window, and dimmed older sentences**, none of which the alternative below (a
 plain-text ProPresenter Message) can show, since a Message can only ever hold
 a flat string.
 
+Áron answers only the computer it runs on. If ProPresenter or the projector is on
+**another** computer, set `CT_LAN=1` in `.env` and restart: that opens the projector page
+and its captions to your network, and nothing else. Allow Áron through the Windows firewall
+for **Private networks only**, and never forward its port from your router. If that computer
+reaches Áron by a name other than this one's own, add it to `CT_ALLOWED_HOSTS`. The operator
+page works only on this computer.
+
 The app serves a standalone page at **`http://<operator-ip>:5000/projector`**
 — point a ProPresenter **web object** at it (or just open it in a browser on any
 machine on the LAN, e.g. the ProPresenter PC). It shows **one flowing paragraph**
 that fills each line before starting the next, bottom-anchored so the reading line
 stays put, and a word-level diff so a correction moves only the words that
 differ. It's fed live from
-the server (a `/caption-feed` poll, so it works cross-machine with no ProPresenter
-API and no BroadcastChannel), and the in-app **Project** button opens the same page.
+the server (its own socket, or a `/caption-feed` poll where that cannot open, so it works
+cross-machine with no ProPresenter API), and the in-app **Project** button opens the same page.
 
 Size and place it for a lower-third with these knobs (all optional, `0` = off):
 
@@ -522,7 +552,7 @@ seconds, never the sound check from before the service; **Clear wall** in the ri
 (key W) wipes the wall on demand, transcript kept. The
 typewriter is cosmetic -- the text exists the moment the translation lands, and
 every word not yet shown is latency on top of it: on the wet-ink replay
-(`validation/scripts/projector_motion.js`) the last word of a sentence reaches the
+(`validation/scripts/projector_motion.py`) the last word of a sentence reaches the
 wall a median 2.0 s after its final at the defaults, 1.0 s with the hold off, 0.5 s at
 20 words/s, and at once with "sentence at once". The choice persists on the operator's
 machine and is kept in the server's caption store, so a projector opened later, or on
@@ -577,7 +607,8 @@ listening) and clears it when it turns off (**Muted**, by you or by Gate music, 
 **Stop**), so the box is up while someone speaks and gone for songs. After
 `CT_PROPRESENTER_QUIET_S` seconds (default 10) without speech while the Mic is on it
 clears too, and the next speech brings it back; set it to `0` to keep the box up
-through any silence. Once per change, never per caption.
+through any silence. Once per change, never per caption; if ProPresenter does not answer, it is asked
+again until it does. **Clear wall** wipes the captions in the box and leaves it up.
 
 To tie the box to ProPresenter **Looks** as well, name them, separated by
 semicolons:
@@ -833,9 +864,8 @@ How the cloud stages fit together and why, with the credit, latency, and
 deployment considerations behind them.
 
 **Credits — how we avoid draining them.** STT bills per **minute of audio**,
-TTS per **character**. The VAD is the credit firewall: only detected *speech*
-segments (or Soniox's own endpointing) get billed, so silence and pauses cost
-nothing. **Idle stop** auto-stops after N minutes of no speech as a safety net
+TTS per **character**. The stream runs, and bills, while listening with the Mic
+on; muting it (or Gate music) closes it. **Idle stop** auto-stops after N minutes of no speech as a safety net
 for songs/announcements. **TTS only when Speak is on**, cached per line for
 Replay so replays don't re-synthesize. Retries are capped on the paid stages
 so a flaky network can't loop on billed calls. The **Diagnostics** panel's usage
@@ -890,8 +920,8 @@ but a conscious decision.
 Áron is [MIT licensed](LICENSE) — use it, adapt it, run it in your own
 congregation. If it helps your church, that's the point.
 
-The voice-activity-detection files vendored in `app/vad/` are third-party
-(ONNX Runtime Web, `@ricky0123/vad-web`, Silero VAD — all MIT) and keep their
+The music detector's runtime vendored in `app/vad/` is third-party
+(ONNX Runtime Web, MIT) keep their
 own notices; see [app/vad/NOTICE](app/vad/NOTICE). The cloud services the app
 calls are governed by their own terms, and you bring your own API keys, so
 usage of those is billed to you.

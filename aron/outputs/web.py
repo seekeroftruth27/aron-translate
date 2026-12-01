@@ -1,0 +1,129 @@
+"""The website: text and audio, each with its own queue, so neither waits for the other."""
+from .worker import Output
+
+import os
+import re
+import time
+
+from outbound import Redirected
+from synthesize import get_session as _get_http_session
+
+# Optional external caption relay (e.g. a PHP endpoint on the church's own web
+# host): when configured, the browser asks THIS server to forward each finalized
+# caption there, so people can read the translation on their phones anywhere.
+# Server-to-server so the token never reaches a browser and there is no CORS.
+CT_PUBLISH_URL = (os.environ.get("CT_PUBLISH_URL") or "").strip()
+CT_PUBLISH_TOKEN = (os.environ.get("CT_PUBLISH_TOKEN") or "").strip()
+PUBLISH_CAPABLE = bool(CT_PUBLISH_URL and CT_PUBLISH_TOKEN)
+# Spoken-audio companion to the caption relay: the browser sends each finalized
+# sentence's mp3, and we forward it to clip.php beside publish.php on the same
+# host, so phone viewers can hear the service live and past services archive with
+# their audio. Derived from CT_PUBLISH_URL (one setting configures both); override
+# with CT_PUBLISH_CLIP_URL only if that endpoint lives elsewhere.
+CT_PUBLISH_CLIP_URL = (os.environ.get("CT_PUBLISH_CLIP_URL") or "").strip()
+if not CT_PUBLISH_CLIP_URL and CT_PUBLISH_URL:
+    CT_PUBLISH_CLIP_URL = re.sub(r"/[^/]*$", "/clip.php", CT_PUBLISH_URL)
+# One sentence of mp3 is tens of KB; anything past a few hundred is not a clip.
+try:
+    CT_PUBLISH_CLIP_MAX = int(float(os.environ.get("CT_PUBLISH_CLIP_MAX_MB") or 4) * 1024 * 1024)
+except ValueError:
+    CT_PUBLISH_CLIP_MAX = 4 * 1024 * 1024
+
+
+# The website's relay: each output posts on its own worker (aron/outputs/web.py).
+# tag -> the last relay's outcome {"ok", "at", "err"}, for the page's Web light.
+_RELAY_HEALTH = {}
+
+
+def _relay_post(url, payload, tag, timeout):
+    """One post to the website's host. True, False (it answered, and refused) or None (no
+    answer, or it is unwell: worth another try)."""
+    try:
+        r = _get_http_session().post(
+            url, json=payload,
+            headers={"X-Publish-Token": CT_PUBLISH_TOKEN,
+                     # Shared hosts (Bluehost mod_security) 406-reject the default
+                     # python-requests UA; present as an ordinary client instead.
+                     "User-Agent": "ChurchTranslate/1.0",
+                     "Accept": "application/json"}, timeout=timeout)
+        status, err = r.status_code, "" if r.status_code == 200 else f"HTTP {r.status_code}"
+    except Redirected as exc:                # the token goes to the configured host only
+        status, err = exc.status, f"HTTP {exc.status} (redirects to {exc.host}: use that address)"
+    except Exception as exc:
+        print(f"[{tag}] ERROR: {str(exc)[:120]}", flush=True)
+        _RELAY_HEALTH[tag] = {"ok": False, "at": time.time(), "err": type(exc).__name__}
+        return None
+    if err:
+        print(f"[{tag}] relay {err}", flush=True)
+    _RELAY_HEALTH[tag] = {"ok": not err, "at": time.time(), "err": err}
+    return True if not err else None if status >= 500 else False
+
+
+class WebText:
+    """post(payload) -> True, False (the host refused it) or None (no answer). A caption with no
+    answer is kept until the host takes it, however long it is away: then it gets all of them, in
+    order (drill D2, #226). The newest text per caption waits, 500 at most, and a Clear drops them."""
+
+    def __init__(self, post, log=print):
+        self.out = Output("web text", post, maxlen=500, coalesce=True, retry_s=float("inf"), log=log)
+
+    def caption(self, c, a):
+        if a.get("web") is True:
+            self.out.put({"id": c["cap"], "text": c["text"], "done": True,
+                          **{k: c[k] for k in ("lang", "src", "t") if k in c}}, key=c["cap"])
+
+    def clear(self):
+        self.out.drop_waiting()
+        self.out.put({"action": "clear"}, key="clear")
+
+
+class WebAudio:
+    """A caption's clips as one mp3, in the order the captions were spoken. One that is
+    not ready holds the rest back at most HOLD_S; it goes when it comes. A clip the host does not
+    take is kept until it does (#226), 100 at most."""
+
+    HOLD_S = 20.0
+
+    def __init__(self, engine, post, join, limit, log=print):
+        self._engine, self._join, self._limit = engine, join, limit
+        self.out = Output("web audio", post, maxlen=100, retry_s=float("inf"), log=log)
+        self._line = []                         # [cap, seg, slices, done], as they were opened
+
+    def opened(self, cap, seg):
+        self._line.append([cap, seg, [], False])
+
+    def slice(self, cap, data):
+        for x in self._line:
+            if x[0] == cap and not x[3]:
+                x[2].append(data)
+
+    def done(self, cap):
+        for x in self._line:
+            if x[0] == cap:
+                x[3] = True
+        self._flush()
+
+    def clear(self):
+        pass                                    # the host files clips under its own session
+
+    def caption(self, c, a):
+        pass
+
+    def _flush(self):
+        while self._line and self._line[0][3]:
+            self._send(self._line.pop(0))
+        if any(x[3] for x in self._line):
+            self._engine.timer("web audio", self.HOLD_S, self._late)
+        else:
+            self._engine.cancel("web audio")
+
+    def _late(self):
+        """The first is still not ready: those behind it go on without it."""
+        for x in [x for x in self._line if x[3]]:
+            self._line.remove(x)
+            self._send(x)
+
+    def _send(self, x):
+        audio = self._join(b"".join(x[2])) if x[2] else b""
+        if audio and len(audio) <= self._limit:
+            self.out.put((x[1], audio))

@@ -32,6 +32,7 @@ import time
 from collections import deque
 
 import costs
+import outbound
 
 # Languages as each provider spells them; an ear asked for one it cannot name
 # is left to detect the language itself.
@@ -202,8 +203,7 @@ class Ear:
 
     def _open(self):
         """A new session: connected, set up, ready for audio."""
-        from websockets.sync.client import connect
-        ws = connect(self.url(), open_timeout=10, max_size=None, additional_headers=self.headers())
+        ws = outbound.socket(self.url(), open_timeout=10, max_size=None, additional_headers=self.headers())
         try:
             for m in self.setup():
                 ws.send(json.dumps(m))

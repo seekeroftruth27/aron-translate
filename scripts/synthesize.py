@@ -42,6 +42,8 @@ import sys
 import time
 
 import numpy as np
+
+import outbound
 # soundfile is imported lazily in main(): the live pipeline ships the provider's
 # own encoded bytes through, so the server never needs it.
 
@@ -101,8 +103,7 @@ def get_session():
     instead of maintaining a second, redundant pool to the same host."""
     global _session
     if _session is None:
-        import requests
-        _session = requests.Session()
+        _session = outbound.session()
     return _session
 
 

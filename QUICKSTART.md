@@ -52,9 +52,8 @@ translates Romanian idioms word for word. Nothing is spoken under it.
 - **Source language** is an accuracy *hint* for Soniox, not a restriction —
   leave it on **Auto-detect** (the default) unless you know only one language
   will be spoken and want to pin it for slightly better accuracy. Soniox
-  streams continuously and marks phrase ends itself (lowest latency); it
-  falls back automatically to per-segment transcription if the streaming
-  socket ever fails.
+  streams continuously and marks phrase ends itself (lowest latency); if
+  the stream ever fails, the light says why and it reconnects until it is back.
 - **Text-to-speech** shows ElevenLabs controls: a **Voice** dropdown (from
   your ElevenLabs account — one voice covers every target language, since
   ElevenLabs' multilingual voices speak whatever language the text is in), an
@@ -96,22 +95,11 @@ the this-run tally still works.)*
 
 ### Tuning the mic / feed (do this once per venue)
 
-Watch the meter: green bar = level, **yellow** = speech threshold, **blue** =
-noise floor. The system auto-tracks the room; you nudge four knobs:
+Watch the meter: the bar is the input level, −60 to 0 dB.
 
 1. **Input** — pick the microphone or soundboard/SDI capture device.
-2. Stay silent ~2 s so the **blue** noise floor settles.
-3. Speak normally — the green bar should clearly cross the **yellow** line.
-   If it barely does, raise **Gain** until speech sits around **−20 to −12 dBFS**
+2. Speak normally. Raise **Gain** until speech sits around **−20 to −12 dBFS**
    (don't slam 0 = clipping).
-4. **Sensitivity** = how far above the noise floor counts as speech. Raise it if
-   room noise starts segments; lower it if the starts of words get clipped.
-5. **Hold** = silence before a phrase is cut. Raise it if captions cut
-   mid-sentence; lower it if they lag or run on.
-
-*(These mic knobs apply only when Soniox is running per-segment, e.g. after an
-automatic fallback. Soniox's normal streaming mode does its own endpointing
-and ignores the Silero VAD knobs.)*
 
 Each translated line has a **▶** button to replay its speech (instant if Speak
 was on — the already-synthesized clips are reused; synthesized on demand if
@@ -225,5 +213,5 @@ you on first run.
 | **Can't start the server — "address already in use"** | An old server is still running on port 5000. Stop it (or set `CT_PORT`) and relaunch. |
 | **Start button does nothing** | Hard-refresh the page (**Ctrl+Shift+R**). If still dead, press **F12 → Console** and read the red error. |
 | **Mic blocked / "Mic error"** | Browsers only allow mic capture over **`localhost`** or **HTTPS**. Opening the page via a LAN IP over `http://` will fail — keep it on `localhost`, or set up HTTPS before using another device. |
-| **Captions cut mid-sentence** | Move **Pace** one step slower (Pronto → Moderato → Lento). **Captions lag** → one step faster. (On the per-segment fallback path, **Hold** does this job.) |
+| **Captions cut mid-sentence** | Move **Pace** one step slower (Pronto → Moderato → Lento). **Captions lag** → one step faster. |
 | **Source and translation rows don't line up** under **none, fast** | Fixed 2026-09-24 — update to the current version. |

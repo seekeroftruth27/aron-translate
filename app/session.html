@@ -149,6 +149,7 @@ const used=[...new Set(rows.filter(r=>r.by&&r.by!=='Soniox').map(r=>r.by))];
 if(used.length) m['Translators used']=used.join(', ');
 for(const [k,v] of Object.entries(srv.model_p50_s||{})) if(v!=null) m['Median '+k]=v+' s';
 for(const p of srv.model_pins||[]) if(p.status&&p.status!=='ok') m['Pin '+(p.model||'?')]=p.status;
+if(srv.flags) m['v3']=Object.entries(srv.flags).map(([k,v])=>k.slice(6).toLowerCase()+' '+(v===true?'on':v===false?'off':v)).join(' · ');
 if(srv.usage) m['Usage']=srv.usage.stt_min+' STT min · '+srv.usage.llm_calls+' LLM calls · '+srv.usage.tts_chars+' TTS chars';
 m['Browser']=(S.page&&S.page.ua||'').replace(/^Mozilla\/5.0 /,'');
 $('models').innerHTML=kv(m);

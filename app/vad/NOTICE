@@ -2,10 +2,9 @@ Third-party components redistributed in this directory
 ======================================================
 
 The files in app/vad/ are NOT part of Áron. They are vendored, unmodified
-copies of third-party voice-activity-detection libraries, self-hosted so that
-in-browser VAD runs fully offline with no CDN dependency (see app/index.html,
-where they are loaded). Each keeps the licence it ships under; all three are
-MIT. Their copyright notices are reproduced below, as MIT requires.
+copies of a third-party library, self-hosted so that the music detector runs
+in the browser fully offline with no CDN dependency (see app/index.html, where
+it is loaded). Its copyright notice is reproduced below, as MIT requires.
 
 Áron's own licence (also MIT) is in LICENSE at the repository root and does
 not apply to these files.
@@ -20,27 +19,6 @@ not apply to these files.
      ort.wasm.min.js
      ort-wasm-simd-threaded.mjs
      ort-wasm-simd-threaded.wasm
-     ort-wasm-simd-threaded.jsep.mjs
-     ort-wasm-simd-threaded.jsep.wasm
-
-
-2. @ricky0123/vad-web
-   Copyright (c) ricky0123 and contributors.
-   Licensed under the MIT License.
-   https://github.com/ricky0123/vad
-
-   Files:
-     bundle.min.js
-     vad.worklet.bundle.min.js
-
-
-3. Silero VAD  (model weights)
-   Copyright (c) 2020-present Silero Team.
-   Licensed under the MIT License.
-   https://github.com/snakers4/silero-vad
-
-   Files:
-     silero_vad_v5.onnx
 
 
 Full MIT licence text

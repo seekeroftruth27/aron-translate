@@ -40,6 +40,7 @@ import threading
 import time
 
 import costs
+import outbound
 from translate_claude import VOICE_TAGS
 
 ON = (os.environ.get("CT_VOICE_DIRECTOR") or "on").strip().lower() not in ("0", "off", "false", "no")
@@ -246,9 +247,8 @@ _session = None
 def _claude(system, user, schema):
     """Claude's JSON answer as text, or None if it declined."""
     global _anthropic
-    import anthropic
     if _anthropic is None:
-        _anthropic = anthropic.Anthropic(timeout=CALL_TIMEOUT_S, max_retries=0)
+        _anthropic = outbound.claude(timeout=CALL_TIMEOUT_S, max_retries=0)
     r = _anthropic.messages.create(
         model=CLAUDE_MODEL,
         max_tokens=1000,
@@ -269,9 +269,8 @@ def _luna(system, user, schema, shape):
     """Luna's JSON answer as text (Chat Completions, the way the translator
     calls it)."""
     global _session
-    import requests
     if _session is None:
-        _session = requests.Session()
+        _session = outbound.session()
     body = {
         "model": LUNA_MODEL,
         "messages": [{"role": "system", "content": system},

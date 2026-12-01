@@ -1,0 +1,4 @@
+# Only for building the exe and the Linux bundles (church-translate.spec); the app
+# itself needs just requirements.txt.
+-r requirements.txt
+pyinstaller>=6

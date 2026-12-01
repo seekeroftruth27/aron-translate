@@ -1,0 +1,178 @@
+"""The Decision Router: each Soniox segment is checked before it is shown, and a doubtful one
+is translated again by the Model picker's translator.
+
+One line, so captions keep their order: a segment sent on holds those behind it, though their
+checks are already running. Both calls are capped, and either running over shows Soniox's
+text. Where the check gives no answer, a word Soniox was unsure of stands in for it.
+"""
+import collections
+
+from .. import js
+from . import quotes
+
+MT_MS, CTX, TIMEOUT_MS = 4000, 12, 1200
+EAR_WAIT_MAX_MS = 1500
+HEAR_MODEL = "gemini-3.6-flash"    # the one translator that takes the segment's audio
+
+
+class _Segment:
+    def __init__(self, at, ro, en, row, said, span, lang, conf):
+        self.at, self.ro, self.en, self.row = at, ro, en, row
+        self.said, self.span, self.lang, self.conf = said, span, lang, conf
+        self.ctx = {"ro": ro, "en": en}                  # as later checks see it: in step with what was shown
+        self.checked, self.verdict = False, None
+        self.sent_at, self.model = None, ""
+
+
+class Router:
+    def __init__(self, pipe):
+        self._p, self._line, self._ctx = pipe, collections.deque(), []
+        self.clear()
+
+    def clear(self):
+        self.tally = {"checks": 0, "slow": 0, "sent": 0, "why": {}, "mtFail": 0, "earAsk": 0, "earGot": 0}
+
+    def forget(self):
+        """What was said before is not the next check's context. Segments in line still go up."""
+        self._ctx = []
+
+    # ---- a segment comes ------------------------------------------------------------------
+    def commit(self, ro, en, row, said, span, lang, conf):
+        p = self._p
+        s = _Segment(p.now, ro, en, row, said, span, lang, conf)
+        ctx = [dict(c) for c in self._ctx]
+        self._ctx = [*self._ctx, s.ctx][-CTX:]
+        self._line.append(s)
+        if not ro:
+            s.checked = True
+            return
+        self.tally["checks"] += 1
+        src = row.j.get("src_lang") or next((c for c in p.cfg.pair() or () if c != lang), "")
+        p.ask("route", {"ro": ro, "en": en, "ctx": ctx, "lang": lang, "src_lang": src, **({"conf": conf} if conf else {})},
+              self._timeout(), lambda d, late: self._checked(s, d))
+
+    def _timeout(self):
+        return self._p.cfg.router_timeout_ms or TIMEOUT_MS
+
+    # ---- what comes back --------------------------------------------------------------------
+    def _checked(self, s, d):
+        p = self._p
+        s.checked, s.verdict = True, d if isinstance(d, dict) and "error" not in d else None
+        if s.verdict is None:
+            self.tally["slow"] += 1
+            p.log("info", f"Router: check over {js.num(self._timeout())} ms, Soniox kept")
+            return
+        p.lat("route", p.now - s.at)
+        if isinstance(d.get("ms"), (int, float)):
+            p.lat("route_srv", d["ms"])                  # the provider's calls alone
+
+    def _translated(self, s, m, late):
+        p, text, ears = self._p, "", None
+        if late:
+            p.light("held", f"{s.model} ran past {js.num(MT_MS / 1000)} s on the last line sent on; Soniox kept")
+        elif isinstance(m, dict) and "error" in m:
+            p.light("error", f"{s.model}: {m['error'] or 'failed'}")
+        elif isinstance(m, dict):
+            p.lat("mt", p.now - s.sent_at)
+            p.light("live", f"{s.model} answered the last line sent on")
+            if m.get("clue_cut"):
+                p.log("warn", f"{s.model} copied the Decision Router clue: {js.num(m['clue_cut'])} word(s) cut before display")
+            if m.get("clue_dropped"):
+                p.log("warn", f"{s.model} ran past the caption on a line the Router sent on: dropped, Soniox kept")
+            p.emit("cache", m.get("cache"), s.model)
+            text, ears = js.trim(m.get("text") or ""), m.get("ears")
+        self._show(s, (text, ears if isinstance(ears, dict) else None) if text else None)
+
+    # ---- the line ---------------------------------------------------------------------------
+    def run(self):
+        """The first in line as soon as its check is back, and those behind it that only waited."""
+        while self._line and self._line[0].checked and self._line[0].sent_at is None:
+            s = self._line[0]
+            if s.verdict is None:
+                s.verdict = stand_in(s.conf, self._p.cfg.router_unsure)
+            if s.verdict is not None and s.verdict.get("route"):
+                self._send_on(s)
+            else:
+                self._show(s, None)
+
+    def _send_on(self, s):
+        p, d, t = self._p, s.verdict, self.tally
+        t["sent"] += 1
+        why = d.get("why", "undefined")
+        t["why"][why] = t["why"].get(why, 0) + 1
+        s.model, s.sent_at = p.cfg.model, p.now
+        clues, hear = p.ear_clues(s.row.seq), s.model == HEAR_MODEL
+        if clues:
+            t["earAsk"] += 1
+        pair, wait = p.cfg.pair(), max(0, min(EAR_WAIT_MAX_MS, p.cfg.ear_wait_ms or 0))
+        body = {"text": s.ro, "target_lang": s.lang, "model": s.model, "tts": False, "flagged": {"en": s.en, **({"why": why} if "why" in d else {})},
+                **({"pair": pair} if pair else {}), **({"conf": s.conf} if s.conf else {}), **clues}
+        if hear and s.span:
+            body["hear"] = True
+        if clues and why == "misheard" and wait:
+            body["ear_wait_ms"] = wait                   # only a mis-hear gained by waiting for the ears
+        if s.span and (hear or clues):
+            body["audio"] = s.span
+        p.ask("translate", body, MT_MS, lambda m, late: self._translated(s, m, late))
+
+    def _show(self, s, got):
+        """got: (the translator's text, the ears' readings it was given), or None for Soniox's."""
+        self._line.popleft()
+        p, d = self._p, s.verdict
+        text, why, by = s.en, "soniox", "Soniox"
+        try:
+            if d is not None and d.get("route"):
+                if got and got[1] is not None:
+                    self.tally["earGot"] += 1
+                    p.ears_used(s.row.seq, got[1])
+                if got:
+                    text, why, by = quotes.follow_source(got[0], s.ro, s.lang), "router-" + (d.get("why") or "translation"), s.model
+                    p.log("info", f"Router → {s.model}: {js.clip(got[0], 60)}" + (" (with an ear's reading)" if got[1] is not None else ""))
+                else:
+                    self.tally["mtFail"] += 1
+                    p.log("warn", "Router: translator failed or slow, Soniox kept")
+            p.lat("route_hold", p.now - s.at)
+            self._note(s, why)
+            if why == "soniox":
+                pair = p.cfg.pair()
+                p.emit("history", {"src": s.ro, "tgt": s.en, "target_lang": s.lang, **({"pair": pair} if pair else {})})
+            else:
+                s.ctx["en"] = text
+            self._say(d, why)
+        except Exception as exc:                         # noqa: BLE001 -- an answer of no known shape
+            text, why, by = s.en, "soniox", "Soniox"
+            p.log("warn", f"Router: {exc}")
+            s.row.j["route"] = {"error": str(exc)}
+        p.show(text, s.row, s.said, s.lang, why, by)
+
+    def _note(self, s, why):
+        d, j = s.verdict, s.row.j
+        j["hold_ms"] = js.js_round(self._p.now - s.at)
+        if d is None:
+            j["route"] = {"timeout": True}
+        elif d.get("standin"):
+            j["route"] = {"timeout": True, "low": d["low"], "sent": True, "why": d["why"]}
+        else:
+            j["route"] = {**{k: d[k] for k in ("bad", "sens", "sl", "div", "low", "ms") if k in d},
+                          "sent": bool(d.get("route")), "why": d.get("why") or ""}
+        if why != "soniox":
+            j["soniox_en"] = s.en
+        elif d is not None and d.get("route"):
+            j["route"]["kept"] = "translator failed or slow"
+
+    def _say(self, d, why):
+        if d is None:
+            return
+        if d.get("standin"):
+            return self._p.log("info", f"Router: no answer in time, word at {js.to_fixed(d['low'], 2)} → misheard")
+        f = lambda k: "-" if d.get(k) is None else js.to_fixed(d[k], 2)          # noqa: E731
+        self._p.log("info", f"Router {js.num(d.get('ms', 'undefined'))}ms bad {f('bad')} sens {f('sens')} sl {f('sl')} div {f('div')} low {f('low')}"
+                    + (f" → {js.num(d.get('why', 'undefined'))}" + (" (kept)" if why == "soniox" else "") if d.get("route") else ""))
+
+
+def stand_in(conf, bar):
+    """No answer in time: a word under the bar is a likely mis-hear."""
+    sure = [c for c in conf or () if c is not None]
+    if not bar or not sure or min(sure) >= bar:
+        return None
+    return {"route": True, "why": "misheard", "low": min(sure), "bad": None, "sens": None, "sl": None, "ms": None, "standin": True}

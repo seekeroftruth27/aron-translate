@@ -60,6 +60,7 @@ import threading
 import time
 import uuid
 
+import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
 from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_turns,
                               DEFAULT_TARGET_LANG, _strip_meta, _tag_for,
@@ -419,8 +420,7 @@ def _get_session():
     the translate_openai pattern."""
     global _session
     if _session is None:
-        import requests
-        _session = requests.Session()
+        _session = outbound.session()
     return _session
 
 

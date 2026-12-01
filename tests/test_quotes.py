@@ -1,16 +1,14 @@
 """Quotation marks across captions, and the Router's pronoun question.
 
-  - the translator's marks follow the source line (app/index.html,
-    quoteFollowSource), on the lines that went wrong on 2026-11-15;
-  - the quotation judge's wall edit (quoteCloseBack): the closing mark moves to
-    the caption before, and the late one is dropped;
+  - the translator's marks follow the source line (aron/pipeline/quotes.py,
+    follow_source), on the lines that went wrong on 2026-11-15;
+  - the quotation judge's wall edit (close_back): the closing mark moves to the
+    caption before, and the late one is dropped;
   - router_gate.quote_check and decide()'s "pronoun" reason;
-  - /quote-check and /caps without a key.
+  - the server's quotation judge and /caps without a key.
 
-The page's quotation code is cut out of the real page and run in the embedded
-engine (mini-racer, see tests/test_page.py). No key is read, no provider called.
+No key is read, no provider called.
 
-    pip install -r requirements-dev.txt
     python -m unittest discover -s tests -v
 """
 import json
@@ -23,56 +21,56 @@ from support import load_server, need_flask
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, ROOT)
 import router_gate as rg  # noqa: E402
-
-try:
-    from py_mini_racer import MiniRacer
-except ImportError:                                         # pragma: no cover
-    MiniRacer = None
-need_js = unittest.skipUnless(MiniRacer, "needs mini-racer (pip install -r requirements-dev.txt)")
+from aron import js  # noqa: E402
+from aron.pipeline import quotes  # noqa: E402
+from aron.pipeline.model import Cap, Row  # noqa: E402
 
 
-def quote_source():
-    """From the quotation section's head to the next section: quoteEdit ...
-    quoteCloseBack, as the page has them."""
-    with open(os.path.join(ROOT, "app", "index.html"), encoding="utf-8") as f:
-        html = f.read()
-    a = html.index("// ---- quotation marks across captions")
-    return html[a:html.index("// ---- Soniox's own translation keeps the hesitations", a)]
+class Shown:
+    """A caption shown: the one before it, the quotation open as it came, whether it shut
+    that, and whether the judge would be asked about it."""
+
+    def __init__(self, cap, was, prev, shut, asked):
+        self.cap, self.was, self.prev, self.shut, self.asked = cap, was, prev, shut, asked
+
+    @property
+    def text(self):
+        return self.cap.text
 
 
-HARNESS = """
-var logs = [], seq = 0, lastCap = null, caps = {}, J = {rows: [], dirty: false};
-function wallDead(){ return false; }
-function castSeg(){} function publishSeg(){}
-function log(level, msg){ logs.push(msg); }
-function cap(text){ return {isConnected: true, childNodes: [{nodeType: 3, nodeValue: text}]}; }
-// nvShow's part in it: quoteFix, show, quoteBind -- and what the judge is asked about
-function show(text, lang){
-  lang = lang || 'en';
-  var was = qOpen, prev = lastCap;
-  text = quoteFix(text, lang);
-  var el = cap(text), segId = 's' + (++seq);
-  lastCap = {el: el, segId: segId, tgt: lang};
-  quoteBind(el, segId, lang, text);
-  return {el: el, segId: segId, was: was, prev: prev, shut: qShut,
-          asked: !!(was && (qOpen === was || qShut >= 0))};
-}
-function text(c){ return c.el.childNodes[0].nodeValue; }
-"""
+class Wall:
+    """Captions as the pipeline shows them: each fixed, then bound, and whether the judge
+    would be asked about it (an open quotation still open after it, or shut by it)."""
+
+    def __init__(self):
+        self.logs, self.n, self.last = [], 0, None
+        self.q = quotes.Quotes(self.edit, lambda level, text: self.logs.append(text))
+
+    def edit(self, cap, fn):
+        now = js.one_space(fn(cap.text))
+        changed, cap.text = now != cap.text, now
+        return changed
+
+    def show(self, text, lang="en"):
+        was, prev = self.q.open, self.last
+        text = self.q.fix(text, lang)
+        self.n += 1
+        cap = self.last = Cap(self.n, Row(self.n, {}, 0), lang, text)
+        self.q.bind(cap)
+        return Shown(cap, was, prev, self.q.shut, bool(was and (self.q.open is was or self.q.shut)))
+
+    def close_back(self, c, qin):
+        self.q.close_back(c.was, c.prev, c.cap, c.shut, qin)
 
 
-@need_js
 class FollowTheSource(unittest.TestCase):
     """A Router-sent line keeps only the quotation marks reaching past it that its
     source has; 2026-11-15's lines (session rows in the comments)."""
 
-    def setUp(self):
-        self.js = MiniRacer()
-        self.js.eval(HARNESS + quote_source())
-
     def follow(self, tgt, src, lang="en"):
-        return self.js.eval("quoteFollowSource(%s, %s, %s)" % (json.dumps(tgt), json.dumps(src), json.dumps(lang)))
+        return quotes.follow_source(tgt, src, lang)
 
     def test_an_opener_the_source_lacks_goes(self):            # 427
         self.assertEqual(self.follow("The blind man answered Him, “Rabboni,", "Rabunii i-a răspuns orbul:"),
@@ -105,17 +103,16 @@ class FollowTheSource(unittest.TestCase):
                          "We see here, further on,")
 
 
-@need_js
+
 class EachLanguagesMarks(unittest.TestCase):
-    """quoteFix writes each language's own quotation marks, whichever the writer
-    typed, and keeps tracking them across captions."""
+    """fix writes each language's own quotation marks, whichever the writer typed, and
+    keeps tracking them across captions."""
 
     def setUp(self):
-        self.js = MiniRacer()
-        self.js.eval(HARNESS + quote_source())
+        self.w = Wall()
 
     def fix(self, text, lang):
-        return self.js.eval("quoteFix(%s, %s)" % (json.dumps(text), json.dumps(lang)))
+        return self.w.q.fix(text, lang)
 
     def test_one_style_per_language(self):
         for lang, want in (("en", "He said: “Lord, have mercy!”"), ("ro", "He said: „Lord, have mercy!”"),
@@ -129,73 +126,69 @@ class EachLanguagesMarks(unittest.TestCase):
         self.assertEqual(self.fix("Il dit : « Seigneur, aie pitié ! »", "fr"), "Il dit : « Seigneur, aie pitié ! »")
 
     def test_a_german_quotation_across_captions(self):
-        self.assertEqual(self.js.eval("text(show('Er sagt: „Herr, erbarme dich', 'de'))"), "Er sagt: „Herr, erbarme dich")
-        c = self.js.eval("var c = show('über mich.“ Und dann', 'de'); [text(c), c.asked, c.shut]")
-        self.assertEqual(list(c), ["über mich.“ Und dann", True, 0])
-        self.assertIsNone(self.js.eval("qOpen"))
+        self.assertEqual(self.w.show("Er sagt: „Herr, erbarme dich", "de").text, "Er sagt: „Herr, erbarme dich")
+        c = self.w.show("über mich.“ Und dann", "de")
+        self.assertEqual((c.text, c.asked, c.shut), ("über mich.“ Und dann", True, True))
+        self.assertIsNone(self.w.q.open)
         # and a closer with nothing open is still dropped
         self.assertEqual(self.fix("über mich.“", "de"), "über mich.")
 
 
-@need_js
+
 class JudgeClosesBack(unittest.TestCase):
-    """What the page does with the judge's "close": the caption before gets the
+    """What the pipeline does with the judge's "close": the caption before gets the
     closing mark, and the newest loses the late one."""
 
     def setUp(self):
-        self.js = MiniRacer()
-        self.js.eval(HARNESS + quote_source())
+        self.w = Wall()
 
     def test_commentary_after_a_question(self):
         # 10:07:24: Mark 10:51, then four lines of his own inside the quotation
-        self.js.eval("""
-          var a = show('Further on, the Lord Jesus tells him:');
-          var b = show('“What do you want me to do to you?');
-          var c = show('Do you think the Lord Jesus did not know the trouble');""")
-        self.assertTrue(self.js.eval("c.asked"))
-        self.js.eval("quoteCloseBack(c.was, c.prev, c.el, c.segId, c.shut, 0.22)")
-        self.assertEqual(self.js.eval("text(b)"), "“What do you want me to do to you?”")
-        self.assertEqual(self.js.eval("text(c)"), "Do you think the Lord Jesus did not know the trouble")
-        self.assertIsNone(self.js.eval("qOpen"))
+        show = self.w.show
+        show("Further on, the Lord Jesus tells him:")
+        b = show("“What do you want me to do to you?")
+        c = show("Do you think the Lord Jesus did not know the trouble")
+        self.assertTrue(c.asked)
+        self.w.close_back(c, 0.22)
+        self.assertEqual(b.text, "“What do you want me to do to you?”")
+        self.assertEqual(c.text, "Do you think the Lord Jesus did not know the trouble")
+        self.assertIsNone(self.w.q.open)
         # the recogniser's closer, three captions on, now has nothing to close
-        self.assertEqual(self.js.eval("text(show('and problem of everyone this morning.”'))"),
-                         "and problem of everyone this morning.")
-        self.assertFalse(self.js.eval("show('A verse from a hymn says:').asked"))
+        self.assertEqual(show("and problem of everyone this morning.”").text, "and problem of everyone this morning.")
+        self.assertFalse(show("A verse from a hymn says:").asked)
 
     def test_the_late_closer_moves_back(self):
         # 2026-11-15 morning, Ruth 1:15: the closer landed after his comment
-        self.js.eval("""
-          show('but Naomi said to Ruth:');
-          var b = show('“Look, your sister-in-law has come back.');
-          var c = show('Once again, Naomi tests Ruth\\'s faithfulness.”');""")
-        self.assertTrue(self.js.eval("c.asked"))
-        self.assertEqual(self.js.eval("c.shut"), 0)
-        self.js.eval("quoteCloseBack(c.was, c.prev, c.el, c.segId, c.shut, 0.01)")
-        self.assertEqual(self.js.eval("text(b)"), "“Look, your sister-in-law has come back.”")
-        self.assertEqual(self.js.eval("text(c)"), "Once again, Naomi tests Ruth's faithfulness.")
+        show = self.w.show
+        show("but Naomi said to Ruth:")
+        b = show("“Look, your sister-in-law has come back.")
+        c = show("Once again, Naomi tests Ruth's faithfulness.”")
+        self.assertTrue(c.asked)
+        self.assertTrue(c.shut)
+        self.w.close_back(c, 0.01)
+        self.assertEqual(b.text, "“Look, your sister-in-law has come back.”")
+        self.assertEqual(c.text, "Once again, Naomi tests Ruth's faithfulness.")
 
     def test_in_french_too(self):
-        self.js.eval("""
-          var b = show('Il dit : « Seigneur, aie pitié de moi', 'fr');
-          var c = show('Et puis il ajoute »', 'fr');""")
-        self.assertTrue(self.js.eval("c.asked"))
-        self.js.eval("quoteCloseBack(c.was, c.prev, c.el, c.segId, c.shut, 0.1)")
-        self.assertEqual(self.js.eval("text(b)"), "Il dit : « Seigneur, aie pitié de moi»")
-        self.assertEqual(self.js.eval("text(c)"), "Et puis il ajoute")
+        b = self.w.show("Il dit : « Seigneur, aie pitié de moi", "fr")
+        c = self.w.show("Et puis il ajoute »", "fr")
+        self.assertTrue(c.asked)
+        self.w.close_back(c, 0.1)
+        self.assertEqual(b.text, "Il dit : « Seigneur, aie pitié de moi»")
+        self.assertEqual(c.text, "Et puis il ajoute")
 
     def test_an_opener_with_nothing_after_it_is_taken_back(self):
-        self.js.eval("""
-          var b = show('and he says: “');
-          var c = show('we will go through a few passages');""")
-        self.js.eval("quoteCloseBack(c.was, c.prev, c.el, c.segId, c.shut, 0.1)")
-        self.assertEqual(self.js.eval("text(b)"), "and he says:")
+        b = self.w.show("and he says: “")
+        c = self.w.show("we will go through a few passages")
+        self.w.close_back(c, 0.1)
+        self.assertEqual(b.text, "and he says:")
 
     def test_not_asked_without_an_open_quotation(self):
-        self.js.eval("show('“Blessed be the Lord!”')")
-        self.assertFalse(self.js.eval("show('Amen.').asked"))
+        self.w.show("“Blessed be the Lord!”")
+        self.assertFalse(self.w.show("Amen.").asked)
         # a caption that opens a new quotation takes the old one back instead
-        self.js.eval("show('“They arrived in Jericho')")
-        self.assertFalse(self.js.eval("show('“Jesus, son of David, have mercy on me!”').asked"))
+        self.w.show("“They arrived in Jericho")
+        self.assertFalse(self.w.show("“Jesus, son of David, have mercy on me!”").asked)
 
 
 class QuoteCheck(unittest.TestCase):
@@ -333,17 +326,16 @@ class Endpoints(unittest.TestCase):
         def decide(ro, en, ctx, **kw):
             got.append((kw["div"], kw["src"], kw["tgt"]))
             return {"route": False, "why": "", "ms": 0}
-        with mock.patch.object(srv, "HAS_OPENAI_KEY", True), \
-                mock.patch.object(srv.router_gate, "decide", decide):
-            self.c.post("/route", json={"ro": "x", "en": "y", "ctx": [], "lang": "es", "src_lang": "en"})
-            self.c.post("/route", json={"ro": "x", "en": "y", "ctx": []})
+        with mock.patch.object(srv.parts.translate, "HAS_OPENAI_KEY", True), \
+                mock.patch.object(srv.parts.translate.router_gate, "decide", decide):
+            srv.parts.translate.route_check({"ro": "x", "en": "y", "ctx": [], "lang": "es", "src_lang": "en"})    # as the engine asks it
+            srv.parts.translate.route_check({"ro": "x", "en": "y", "ctx": []})
         self.assertEqual(got, [(0.5, "en", "es"), (0.5, None, None)])
 
     def test_without_a_key_the_judge_is_off(self):
         caps = self.c.get("/caps").get_json()
         self.assertEqual((caps["quote_judge"], caps["router_pronoun"]), ("off", 0.5))
-        out = self.c.post("/quote-check", json={"lines": QuoteCheck.LINES, "at": 1}).get_json()
-        self.assertEqual(out, {"act": ""})
+        self.assertEqual(self.server.parts.translate.quote_check({"lines": QuoteCheck.LINES, "at": 1}), {"act": ""})
 
 
 if __name__ == "__main__":

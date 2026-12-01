@@ -20,17 +20,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Check if PyInstaller is installed
-pip show pyinstaller >nul 2>&1
-if errorlevel 1 (
-    echo Installing PyInstaller...
-    pip install pyinstaller
-)
-
-REM Install project dependencies
+REM Install the exact packages CI builds with, PyInstaller too, each checked against its hash
 echo.
 echo Installing project dependencies...
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock
 
 REM Clean previous build
 if exist "build" (

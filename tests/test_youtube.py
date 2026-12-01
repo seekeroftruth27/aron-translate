@@ -48,7 +48,7 @@ class LivePosting(unittest.TestCase):
         self.assertGreater(int(p2.rsplit("=", 1)[1]), int(p1.rsplit("=", 1)[1]))
         stamp, text = b1.decode().rstrip("\n").split("\n")
         self.assertEqual(text, "Let there be light.")
-        self.assertEqual(stamp, self.s._yt_stamp(now - 4000))   # when it was spoken, UTC
+        self.assertEqual(stamp, self.s.parts.youtube._yt_stamp(now - 4000))   # when it was spoken, UTC
         self.assertRegex(stamp, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}$")
 
     def test_a_segment_goes_live_once_even_when_fixed(self):
@@ -167,7 +167,7 @@ class VoiceTrack(unittest.TestCase):
         frames = len(body) // len(FRAME)
         # the second clip ends at 20 s plus its own length, to within a frame
         self.assertAlmostEqual(frames * FSEC, 20 + 40 * FSEC, delta=FSEC)
-        rec = sys.modules["recorder"]
+        rec = sys.modules["aron.recorder"]
         self.assertEqual(rec.mp3_duration(body), round(frames * FSEC, 3))
         # the first clip starts at 10 s: that many frames of silence come first
         self.assertEqual(rec.silence(rec._first_frame(FRAME), 10)[0], body[:round(10 / FSEC) * len(FRAME)])
@@ -196,7 +196,7 @@ class Silence(unittest.TestCase):
     def test_frames_match_the_clip(self):
         import importlib.util, os
         spec = importlib.util.spec_from_file_location(
-            "recorder_t", os.path.join(os.path.dirname(__file__), "..", "app", "recorder.py"))
+            "recorder_t", os.path.join(os.path.dirname(__file__), "..", "aron", "recorder.py"))
         rec = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rec)
         # a mono MPEG-2 24 kHz 48 kb/s frame with CRC and padding on
