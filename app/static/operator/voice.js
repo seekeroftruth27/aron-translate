@@ -1,13 +1,15 @@
 // The voice: which service and model speak, the voices on offer, and the soundcheck capture
 // that clones the speaker.
 import {$, cloneAccent, cloneCapture, cloneDel, cloneMsgBox, cloneStrength, cloneTest, deviceSel, elVoice,
-        exprTags, speedEl, sxVoice, ttsProv} from './dom.js';
+        exprTags, speedEl, sxVoice, ttsProv, voiceFit} from './dom.js';
 import {log} from './diag.js';
+import {clearLocal, localIssue} from './health.js';
 import {caps, LANG_NAMES} from './caps.js';
 import {langs, renderLangUI} from './languages.js';
 import {renderStrip, saveSettings, settingsFilled} from './settings.js';
 import {playB64} from './transcript.js';
 import {clauseMode, voiceLag} from './player.js';
+import {matchOn, printOfClip, reflectMatch, savePrint, voicesChanged, vpState} from './speaker.js';
 
 // One Speech menu names the service and its model together: 'soniox' (Soniox
 // v2), 'eleven_v4' or 'eleven_v4_turbo'. The older ElevenLabs models left it
@@ -31,7 +33,32 @@ export function ttsParams(){
           voice_lag:+voiceLag().toFixed(2),
           // the clauses voice: a delivery tag per sentence (Settings › Voice), opt-in
           voice_tags:!!(exprTags&&exprTags.checked),
+          // the clauses voice far behind him: Settings › Voice › When behind (aron/tts.py _fit)
+          voice_fit:voiceFitMode(),
+          // Settings › Voice › Voiceprint match: a captured speaker's lines in his voice (aron/speaker.py)
+          voiceprint_match:matchOn(),
           sx:sxSettings(), sx_voice:sxVoice.value, sx_model:sxModelId()};
+}
+// Settings › Voice › When behind, as the server's keys allow it (caps.voice_fit): shortening needs
+// an Anthropic key (Sonnet) or an OpenAI one (Terra); leaving out what matters least needs Luna's
+// (OpenAI). Without them the choice falls back a step, and the help line says so.
+export function voiceFitMode(){
+  const want=voiceFit?voiceFit.value:'condense', f=caps.voice_fit||{};
+  if(want==='condense'&&f.shorten) return 'condense';
+  if((want==='condense'||want==='luna')&&f.luna) return 'luna';
+  return 'late';
+}
+export function reflectFit(){
+  if(!voiceFit) return;
+  const f=caps.voice_fit||{}, opt=v=>voiceFit.querySelector('option[value="'+v+'"]');
+  opt('condense').disabled=!f.shorten; opt('luna').disabled=!f.luna;
+  const m=voiceFitMode(), help=$('fitHelp');
+  if(!help) return;
+  help.textContent=(m==='condense'?(f.luna?'Long sentences said shorter past 6 s behind; past 12 s, what matters least left out.'
+                                         :'Long sentences said shorter past 6 s behind; nothing left out before 30 s (no OpenAI key).')
+                   :m==='luna'?'Past 12 s behind, what matters least is left out.'
+                   :'A sentence 30 s late is left out, whatever it says.')
+    +(m!==voiceFit.value?' The choice needs '+(voiceFit.value==='luna'||f.shorten?'an OpenAI key.':'an Anthropic or OpenAI key.'):'');
 }
 // Only one backend's controls are meaningful at a time, and the two parameter
 // sets genuinely aren't equivalent -- showing both would imply a mapping that
@@ -46,15 +73,17 @@ export function reflectTtsProvider(){
   const accent=clone && (caps.voice_clone_accent||[]).includes(ttsProvider());
   // Expression tags: the clauses voice only (ElevenLabs or Soniox), and only with a model to choose them.
   const expr=clauseMode() && (caps.voice_director||'off')!=='off';
-  for(const [id,on] of [['elVoiceWrap',!sx],['speedWrap',sx],['delayWrap',clauseMode()],['steadyWrap',clauseMode()],['sxVoiceWrap',sx],['exprWrap',expr],
+  for(const [id,on] of [['elVoiceWrap',!sx],['speedWrap',sx],['delayWrap',clauseMode()],['steadyWrap',clauseMode()],['fitWrap',clauseMode()],['sxVoiceWrap',sx],['exprWrap',expr],
                         ['cloneWrap',clone],
                         ['cloneAccentWrap',accent],['cloneStrengthWrap',accent&&cloneAccent.checked]]){
     const el=$(id); if(el) el.style.display = on ? '' : 'none';
   }
   if(clone){ reflectCloneButtons(); cloneMsg(''); }
   syncCloneNest();
+  reflectMatch();
   if(sx && !sxVoice.options.length) fetchVoices('soniox');
   if(!sx && elVoice.options.length<=1) fetchVoices('elevenlabs');
+  reflectFit();
 }
 // ---- soundcheck voice capture (voice cloning) -----------------------------
 // Deliberately an explicit pre-service step, not something that happens to
@@ -83,7 +112,7 @@ function syncCloneNest(){
 }
 // Whichever backend's voice picker is live -- capture, Test and Delete all act
 // on the voice that would actually be spoken with.
-function voiceSel(){ return ttsProvider()==='soniox' ? sxVoice : elVoice; }
+export function voiceSel(){ return ttsProvider()==='soniox' ? sxVoice : elVoice; }
 function selectedCloneId(){
   const o=voiceSel().selectedOptions[0];
   return (o && o.dataset.cloned==='1') ? o.value : '';
@@ -98,8 +127,9 @@ export function reflectCloneButtons(){
 }
 // Record `secs` of mono audio from the selected input, at the device's own rate.
 // Same constraints as the live capture (no AGC/echo/noise processing) so the
-// captured voice matches what the room mic actually sounds like.
-function captureClip(secs,onTick){
+// captured voice matches what the room mic actually sounds like. onTick(seconds, peak so far,
+// this block's peak); ctl.stop() ends it early with what it has (Learn's Stop).
+export function captureClip(secs,onTick,ctl){
   return new Promise(async(resolve,reject)=>{
     let stream,ctx;
     const cleanup=()=>{ try{ctx&&ctx.close();}catch{} try{stream&&stream.getTracks().forEach(t=>t.stop());}catch{} };
@@ -124,11 +154,13 @@ function captureClip(secs,onTick){
       node.port.onmessage=e=>{
         if(done) return;
         chunks.push(e.data); got+=e.data.length;
-        for(let i=0;i<e.data.length;i+=16){ const v=Math.abs(e.data[i]); if(v>peak) peak=v; }
-        onTick && onTick(got/rate, peak);
+        let cp=0;
+        for(let i=0;i<e.data.length;i+=16){ const v=Math.abs(e.data[i]); if(v>cp) cp=v; }
+        if(cp>peak) peak=cp;
+        onTick && onTick(got/rate, peak, cp);
         if(got>=want) finish();
       };
-      cloneRec={stop:finish};
+      if(ctl){ ctl.stop=finish; if(ctl.stopped) finish(); } else cloneRec={stop:finish};
     }catch(err){ cleanup(); reject(err); }
   });
 }
@@ -151,6 +183,18 @@ export async function startVoiceCapture(){
   // speaker, and still costs one of the 20 slots -- refuse before uploading.
   if(clip.seconds<5){ cloneMsg(`only ${clip.seconds.toFixed(1)}s captured — needs at least 5s`,true); return; }
   if(clip.peak<0.02){ cloneMsg('almost silent — check the input device and level',true); return; }
+  // Its voiceprint, from the same take (Voiceprint match, speaker.js). A take that is mostly a
+  // song or a quiet room has too little of him in it, and a clone of it would not sound like him
+  // either (2026-12-06 19:26: half the take was the band).
+  let vp=null;
+  if(vpState==='ready'){
+    cloneMsg('checking the take…');
+    try{ vp=await printOfClip(clip.samples,clip.rate); }catch(err){ log('warn','voiceprint: '+err.message); }
+    if(vp && !vp.print){
+      cloneMsg(`only ${Math.round(vp.speech_s)} s of speech in the ${Math.round(vp.of_s)} s take (music or quiet) — take it again while he speaks`,true);
+      return;
+    }
+  }
   // Named after the take, not before it, so only a take worth keeping is named.
   const name=(prompt('Name this captured voice (e.g. the speaker’s name):','')||'').trim();
   if(!name){ cloneMsg('discarded'); return; }
@@ -168,6 +212,10 @@ export async function startVoiceCapture(){
     const r=await fetch(q,{method:'POST',headers:{'Content-Type':'audio/wav'},body:blob});
     const d=await r.json();
     if(!r.ok || d.error){ cloneMsg(d.error||('HTTP '+r.status),true); log('warn','voice capture: '+(d.error||r.status)); return; }
+    if(vp && vp.print){                           // a speaker in the table, in this voice, named by the date
+      try{ await savePrint(vp,'capture',{[prov]:d.voice_id}); }
+      catch(err){ log('warn','voiceprint not kept: '+err.message); }
+    }
     const sel=voiceSel();
     sel.dataset.want=d.voice_id;                   // select it once the list reloads
     await fetchVoices(prov,true);
@@ -215,13 +263,28 @@ export async function deleteCapturedVoice(){
   }catch(err){ cloneMsg('delete failed: '+err.message,true); }
   finally{ cloneDel.disabled=false; }
 }
+// A list that failed (Soniox's built-in voices, while its captures listed) is said, on the health
+// light, and asked for again every 20 s; until then the picker keeps what it had, if it had more.
+const listRetry={};
+function listTrouble(provider,err){
+  const key='voices.'+provider, who=provider==='soniox'?'Soniox':'ElevenLabs';
+  clearTimeout(listRetry[provider]); listRetry[provider]=null;
+  if(!err||/^no .* key$/.test(err)){ clearLocal(key); return; }
+  localIssue(key,'warn','Could not list the '+who+' voices ('+err+')',
+             'Only the voices it could list are offered, and Default may not be the usual one. Áron asks again every 20 s; check this computer’s internet connection.');
+  log('warn',who+' voices could not be listed: '+err+' — asking again in 20 s');
+  listRetry[provider]=setTimeout(()=>fetchVoices(provider),20000);
+}
 export async function fetchVoices(provider,chosen){       // chosen: the operator just made this pick
   const sx = provider==='soniox';
   const sel = sx ? sxVoice : elVoice;
   let d; try{ d=await (await fetch('/voices'+(sx?'?provider=soniox':''))).json(); }catch{ return; }
+  listTrouble(provider,d.error);
   const vs=d.voices||[];
+  if(d.error && vs.length<sel.options.length-(sx?0:1)) return;   // a part of the list: keep the whole one had
+  if(!sx) nameDefault(sel.options[0],d);
   if(!vs.length) return;   // scoped key / none -> keep whatever's already there
-  // ElevenLabs keeps its "Default" (env voice) entry; Soniox always names one.
+  // ElevenLabs keeps its "Default" entry; Soniox always names one.
   while(sel.options.length>(sx?0:1)) sel.remove(sx?0:1);
   for(const v of vs){
     const o=document.createElement('option'); o.value=v.voice_id;
@@ -235,8 +298,26 @@ export async function fetchVoices(provider,chosen){       // chosen: the operato
   sel.value=sel.dataset.want||'';                      // restore the saved pick if it still exists
   if(sx && !sel.value) sel.selectedIndex=0;            // no "Default" to fall back to
   reflectCloneButtons();     // both rosters can contain captured voices now
+  reflectMatch();
+  if(chosen) voicesChanged();                          // a voice captured or deleted: the table's columns
   renderStrip();
   if(!chosen) settingsFilled('sxVoice','elVoice');
+}
+
+// "Default" is the voice used last, else the one .env names, else the account's first
+// (aron/voice_pick.py): the server says which, and a .env voice the account does not have.
+let envMissingSaid='';
+function nameDefault(o,d){
+  if(!o||o.value) return;
+  const def=d.default;
+  o.textContent=def?'Default · '+def.name:'Default';
+  o.dataset.name=def?def.name:'';
+  o.title=def?'Default speaks with '+def.name+', the voice '+def.why+'.':'';
+  if(d.env_missing && envMissingSaid!==d.env_missing){
+    envMissingSaid=d.env_missing;
+    log('warn','the voice .env names (CT_EL_VOICE='+d.env_missing+') is not on this ElevenLabs account'
+        +(def?': Default speaks with '+def.name:''));
+  }
 }
 
 // ---- WAV encoder ----------------------------------------------------------

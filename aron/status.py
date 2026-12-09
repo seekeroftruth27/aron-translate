@@ -8,10 +8,12 @@ import ears as extra_ears
 import languages
 import router_gate
 import voice_director
+import voice_shorten
 from synthesize import AUDIO_MIME, SX_TTS_MODEL
 from translate_claude import ascii_key_problem, LANGUAGES, TARGET_LANGUAGES
 from translate_xai import list_models as xai_list_models
 from aron.config import _env_on, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY
+from aron import speaker
 from aron.session import RECORDING
 from aron.outputs.web import PUBLISH_CAPABLE
 from aron.outputs.youtube import CT_YOUTUBE_LANG, YOUTUBE_CAPABLE
@@ -75,6 +77,13 @@ def _caps():
         voice_delay_s=VOICE_DELAY_S,                   # clauses: the page plays each clip this far behind him
         voice_style_s=VOICE_STYLE_S,                   # ...and this much more with Expression tags on
         voice_director=voice_director.backend() or "off",   # claude | luna | off: who picks the tags
+        # Settings › Voice › When behind: who can say a clip shorter (claude | openai | None) and whether
+        # Luna can say what matters least (an OpenAI key); off altogether with CT_VOICE_SHORTEN=off
+        voice_fit={"shorten": voice_shorten.backend(), "luna": voice_shorten.can_leave_out()},
+        # Settings › Voice › Voiceprint match: the voiceprint model the page runs (under /models/),
+        # or None; the rule's numbers, for the session record (aron/speaker.py)
+        voiceprint=speaker.model_file(),
+        voiceprint_rule={"on": speaker.ON, "off": speaker.OFF, "gate": speaker.GATE, "speech_s": speaker.N * 4},
         # Soundcheck voice capture: which backends can clone, and which of them
         # can additionally remix the speaker's accent towards the target
         # language (ElevenLabs can, Soniox can't -- see _elevenlabs_clone).

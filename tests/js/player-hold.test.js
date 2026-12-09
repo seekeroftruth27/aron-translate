@@ -91,19 +91,20 @@ describe('the rest of a sentence follows on', ()=>{
   });
 });
 
-describe('about 1.1x, 1.2x only far behind', ()=>{
-  // The team's limits (2026-12-01): about 1.1x, 1.2x rarely, 30 s behind acceptable, no swings.
+describe('1.1x soon, 1.2x by 18 s behind', ()=>{
+  // 1.1x is a soft limit, 1.2x the hard one (2026-12-07). The server also says a long clip shorter
+  // past 6 s behind and leaves out what matters little past 12 s (scripts/voice_shorten.py).
   const pace=late=>{ assert.equal(lateBy(late).held, false); return P.clauseRate; };
   const run=(late,n)=>{ let p; for(let i=0;i<n;i++) p=pace(late); return p; };
   test('on time and a little late it reads at 1x', ()=>{ for(const late of [0,3,5]) assert.equal(pace(late), 1); });
-  test('past 6 s a little faster, 0.02 a sentence', ()=>{ assert.equal(pace(11), 1.02); assert.equal(pace(11), 1.04); });
-  test('up to 1.1x, however long it stays behind under 20 s', ()=>{ assert.equal(run(15,10), 1.1); assert.equal(run(19,5), 1.1); });
-  test('past 20 s toward 1.2x, never past it', ()=>{ assert.equal(run(25,4), 1.08); assert.equal(run(29,12), 1.2); });
-  test('back to 1.1x once under 20 s, a step a sentence', ()=>{
-    run(29,12); assert.equal(pace(15), 1.18); assert.equal(run(15,8), 1.1);
+  test('past 6 s a little faster, 0.02 a sentence', ()=>{ assert.equal(pace(9), 1.02); assert.equal(pace(9), 1.04); });
+  test('1.1x by 10 s, and held there up to 12 s', ()=>{ assert.equal(run(11,10), 1.1); assert.equal(run(12,5), 1.1); });
+  test('past 12 s toward 1.2x, reached by 18 s, never past it', ()=>{ assert.equal(run(15,4), 1.08); assert.equal(run(20,12), 1.2); });
+  test('back to 1.1x once under 12 s, a step a sentence', ()=>{
+    run(20,12); assert.equal(pace(10), 1.18); assert.equal(run(10,8), 1.1);
   });
   test('it holds 1.1x until under 3 s behind, then eases back', ()=>{
-    run(15,10); assert.equal(pace(4), 1.1); assert.equal(pace(2), 1.08); assert.equal(pace(1), 1.06);
+    run(11,10); assert.equal(pace(4), 1.1); assert.equal(pace(2), 1.08); assert.equal(pace(1), 1.06);
   });
 });
 

@@ -37,6 +37,28 @@ LICENSE at the repository root and does not apply to these files.
    Singing is 24. The detector follows this file.)
 
 
+3. CAM++ speaker embedding (voiceprint-campp.onnx)
+   3D-Speaker, Alibaba DAMO Academy (Tongyi Lab): CAM++ trained on VoxCeleb,
+   iic/speech_campplus_sv_en_voxceleb_16k.
+   https://www.modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k
+   https://github.com/modelscope/3D-Speaker (released under the Apache License 2.0)
+
+   ONNX export obtained from sherpa-onnx (k2-fsa, Apache License 2.0):
+     https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx
+     sha256 of that download: see validation/scripts/voiceprint_model.py
+
+   MODIFIED by Áron (validation/scripts/voiceprint_model.py): the Kaldi
+   filterbank it was trained on is added in front of it as ONNX operators, so
+   it takes 16 kHz samples; its print is scaled to unit length; its weights
+   are stored as float16 and cast back to float32 as the model loads.
+
+   Files:
+     voiceprint-campp.onnx
+
+   It runs in the operator's browser (Settings > Voice > Voiceprint match):
+   the room's audio and the prints it makes stay on that computer.
+
+
 Apache License 2.0 -- required notices
 --------------------------------------
 

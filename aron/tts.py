@@ -3,6 +3,8 @@
 of the ElevenLabs voice. The channel's voice (aron/voice.py) asks it for each caption's audio.
 """
 import base64
+import concurrent.futures as cf
+import itertools
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import costs
 import languages
 import voice_clauses
 import voice_director
+import voice_shorten
 import voice_stream
 from synthesize import (el_takes_context, el_takes_tags, EL_TTS_MODEL, EL_VOICE, prewarm as tts_prewarm,
                         SX_TTS_MODEL, SX_VOICE, synthesize_stream, TTS_PROVIDER)
@@ -20,6 +23,8 @@ from translate_claude import DEFAULT_TARGET_LANG, TARGET_LANGUAGES
 from aron.config import _env_on, HAS_EL_KEY, HAS_SONIOX_KEY
 from aron.session import RECORDING
 from aron.usage import _bump_usage
+from aron.voice_pick import not_found as voice_not_found, VoicePick
+from aron.voices import _elevenlabs_voices, _soniox_cloned_voices, _soniox_voices
 
 
 # TTS: either backend can speak any target language. ElevenLabs needs its own
@@ -222,12 +227,93 @@ def _prewarm_tts():
         warmed = tts_prewarm(provider)
         if warmed:
             print(f"[tts ] prewarmed {', '.join(warmed)}", flush=True)
+        missing = VOICE_PICK.env_missing(provider)        # left out now, not at the first caption
+        if missing:
+            VOICE_PICK.gone(provider, missing)
+            d = VOICE_PICK.default(provider)
+            print(f"[tts ] the voice .env names ({missing}) is not on the {provider} account:"
+                  f" Default is {d or 'no voice'}", flush=True)
+            if d and on_swap is not None:
+                on_swap(provider, missing, d["voice_id"])
 
 
 def _tts_provider(data):
     """Which backend this request wants, ignoring anything not configured."""
     p = (data.get("tts_provider") or "").strip().lower()
     return p if any(p == name for name, _ in TTS_PROVIDERS) else DEFAULT_TTS_PROVIDER
+
+
+# The voice a caption is spoken in (aron/voice_pick.py): the one picked, else Default -- the
+# voice used last, else .env's, else the account's first. One the provider says is not there
+# is left out and the caption goes to the next. on_swap(provider, gone, used) tells the
+# operator (aron/channel.py sets it).
+_sx_all = {"at": 0.0, "data": None}
+
+
+def _soniox_all():
+    """Soniox's voices with the account's ready captures (cached 5 min, as the built-ins are; a list
+    that failed for 20 s, and its error said, so Default never takes it as the whole account)."""
+    data = _sx_all["data"]
+    if data is None or time.time() - _sx_all["at"] > (300 if data[1] is None else 20):
+        vs, err = _soniox_voices()
+        cloned, cerr = _soniox_cloned_voices()
+        _sx_all.update(at=time.time(), data=([v for v in cloned if v.get("status") == "ready"] + list(vs), err or cerr))
+    return _sx_all["data"]
+
+
+VOICE_PICK = VoicePick({"elevenlabs": _elevenlabs_voices, "soniox": _soniox_all},
+                       os.path.join(RECORDING.save_dir(), "voices-used.json"),
+                       {"elevenlabs": EL_VOICE, "soniox": SX_VOICE})
+on_swap = None
+
+
+def _picked(opts):
+    """opts with the voice its provider will speak in, picked (the other provider's is left)."""
+    p = opts.get("provider") or TTS_PROVIDER
+    key = "sx_voice" if p == "soniox" else "el_voice"
+    return {**opts, key: VOICE_PICK.pick(p, opts.get(key))[0]}
+
+
+def _voice_of(opts):
+    p = opts.get("provider") or TTS_PROVIDER
+    return p, opts.get("sx_voice" if p == "soniox" else "el_voice")
+
+
+# Settings › Voice › Voiceprint match (the page's voiceprint_match): a line the speaker heard now
+# says is spoken in the voice his print maps to (aron/speaker.py; aron/channel.py sets SPEAKER).
+# Live lines only: a Replay or a Test speaks in the voice picked.
+SPEAKER = None
+
+
+def _matched(data, opts):
+    """(opts in the voice of the speaker heard now, {voice_id, name, score}), or (opts, None): Voiceprint
+    match is off, nobody it knows is speaking, or his voice is not there any more."""
+    if data.get("voiceprint_match") is not True or SPEAKER is None:
+        return opts, None
+    p = opts.get("provider") or TTS_PROVIDER
+    got = SPEAKER.voice(p)
+    if not got or VOICE_PICK.pick(p, got["voice_id"])[1] != "asked":
+        return opts, None
+    return {**opts, ("sx_voice" if p == "soniox" else "el_voice"): got["voice_id"]}, got
+
+
+def _swap_voice(opts, exc):
+    """A caption's voice is not there: opts with the next voice, or None (another failure, or
+    no voice left). The operator hears of it once per voice."""
+    if not voice_not_found(exc):
+        return None
+    p, gone = _voice_of(opts)
+    VOICE_PICK.gone(p, gone)
+    nxt = _picked({**opts, ("sx_voice" if p == "soniox" else "el_voice"): None})
+    used = _voice_of(nxt)[1]
+    if not used or used == gone:
+        return None
+    if on_swap is not None:
+        try:
+            on_swap(p, gone, used)
+        except Exception:                        # noqa: BLE001 -- telling must not cost the caption
+            pass
+    return nxt
 
 
 # Pulls COMPLETE sentences off a translator's growing streamed output, so each one can
@@ -253,7 +339,7 @@ def _tts_opts(data, target_lang):
     target language the operator picked, as the voices name it -- ElevenLabs
     infers it from the text and ignores this, but Soniox requires it and errors
     on a bad code."""
-    return {
+    return _picked({
         "provider": _tts_provider(data),
         "language": languages.voice_code(target_lang),
         "el_settings": _el_voice_settings(data),
@@ -262,7 +348,7 @@ def _tts_opts(data, target_lang):
         "sx_settings": _sx_voice_settings(data),
         "sx_voice": (data.get("sx_voice") or "").strip() or None,
         "sx_model": (data.get("sx_model") or "").strip() or None,
-    }
+    })
 
 
 def _voice_can(opts, target_lang):
@@ -303,7 +389,7 @@ def _tts_chunk_lines(text, opts, meta=None):
     sentence came from. The clip is buffered as it streams, so saving a service
     afterwards needs no second synthesis and no second copy of the traffic."""
     t0 = time.monotonic()
-    kept = [] if RECORDING.enabled else None
+    kept = [] if RECORDING.enabled and (meta or {}).get("record", True) else None
     spoke_at = time.time()
     entry = None
     if (opts.get("provider") or TTS_PROVIDER) == "elevenlabs" and not opts.get("no_context"):
@@ -360,6 +446,8 @@ def _tts_chunk_lines(text, opts, meta=None):
                     kept.append(pending)
                 yield json.dumps(line) + "\n"
             finished = True
+            if not (meta or {}).get("matched"):         # a voice matched to him is not the one picked
+                VOICE_PICK.used(*_voice_of(opts))        # Default is this voice from now on
             if entry is not None:
                 VOICE_CONTEXT.done(entry, stats.get("request_id"))
     finally:
@@ -439,11 +527,123 @@ def _clause_push(text, opts, lag, tags=False, due=None):
     return VOICE_CLAUSES.push(text, key, lag, tags=tags, due=due)
 
 
+# A shortener that keeps failing (not one that turns an answer away, or runs out of time): told once
+# SHORTEN_TROUBLE calls in a row have failed, as on_shorten_trouble(why). Any thread.
+SHORTEN_TROUBLE = 3
+on_shorten_trouble = None
+_shorten_fails = [0]
+_BENIGN = ("unchanged", "checked out", "no time", "off")
+# Settings › Voice › When behind (the page's voice_fit): what the voice gives up when it falls behind him.
+#   condense  a long clip past CUT_AT_S behind said shorter; past SHED_AT_S one that matters little left out
+#   luna      past SHED_AT_S behind, a clip that matters little left out
+#   late      nothing here: the page leaves out a sentence that would start 30 s late, whatever it says
+# luna and condense have Luna score every clip, kept on its row ("clips") whether or not it decides.
+FIT_MODES = ("condense", "luna", "late")
+_SCORES = cf.ThreadPoolExecutor(4, thread_name_prefix="voice-imp")
+# A clip the room heard shorter or not at all is still made whole for the recording and the website
+# (2026-12-08: the archive is stitched from the recording): one at a time, after its live clip, out of
+# the voice's stitched context. on_whole(token, audio) hands the website the place kept for it
+# (aron/voice.py, aron/outputs/web.py). Any thread.
+on_whole = None
+_WHOLE = cf.ThreadPoolExecutor(1, thread_name_prefix="voice-whole")
+_whole_n = itertools.count(1)
+
+
+def _say_whole(token, text, opts, meta, heard, spoke_at):
+    """The clip `text` whole, recorded with what the room heard instead (`heard`: the shorter line,
+    or "" when left out), and its audio to the website's place `token` (None: no website)."""
+    audio = b""
+    try:
+        provider = opts.get("provider") or TTS_PROVIDER
+        with TTS_SEM:
+            audio = b"".join(synthesize_stream(text, stats={}, **opts))
+        tag = opts.get("el_tag") or opts.get("sx_tag")
+        chars = len(text) + (len(tag) + 3 if tag else 0)
+        _bump_usage(tts_chars=chars)
+        costs.tts(provider, chars, opts.get("el_model") or EL_TTS_MODEL)
+        RECORDING.add(audio, text=text, src=(meta or {}).get("src", ""), lang=(meta or {}).get("lang", ""),
+                      provider=provider, spoke_at=spoke_at, heard=heard)
+    except Exception as exc:                      # noqa: BLE001 -- the room's voice is not touched
+        print(f"[voice] the whole clip for the record failed: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+    finally:
+        if token is not None and on_whole is not None:
+            on_whole(token, audio)
+
+
+def _room_only(lines):
+    """Audio lines for the room alone: the website gets the clip whole instead (_say_whole)."""
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            d = None
+        yield json.dumps({**d, "room": True}) + "\n" if isinstance(d, dict) and d.get("type") == "audio_chunk" else line
+
+
+def _fit_mode(meta):
+    """The page's voice_fit, carried in the request's meta (the voice's options go to the provider)."""
+    mode = (meta or {}).get("fit")
+    if not voice_shorten.ON:
+        return "late"
+    return mode if mode in FIT_MODES else "condense"
+
+
+def _score(fut, wait):
+    """Luna's score from an asked future, waiting at most `wait` s; None without one."""
+    try:
+        return fut.result(timeout=wait)[0]
+    except Exception:                             # noqa: BLE001 -- slow or failed: no opinion
+        return None
+
+
+def _fit(part, clip, lang, mode):
+    """What the voice says of a clip (scripts/voice_shorten.py): the clip itself, a shorter line, or
+    None (left out); the clip's note for its row ({chars, behind?, imp?, left?, now?, said?, ms?,
+    why?}); and Luna's score still on its way, or None."""
+    note = {"chars": len(clip)}
+    behind = part.behind
+    if behind is not None:
+        note["behind"] = round(behind, 1)
+    if mode == "late":
+        return clip, note, None
+    imp = None
+    if voice_shorten.can_leave_out():
+        imp = _SCORES.submit(voice_shorten.importance, clip, part.earlier, lang, voice_shorten.IMP_TIMEOUT_S * 2)
+    if imp is not None and behind is not None and behind > voice_shorten.SHED_AT_S:
+        score = _score(imp, voice_shorten.IMP_TIMEOUT_S + 0.2)
+        if score is not None:
+            note["imp"] = score
+            if score < voice_shorten.SHED_BAR:
+                note["left"] = True
+                return None, note, None
+    if mode != "condense" or behind is None or behind <= voice_shorten.CUT_AT_S or len(clip) < voice_shorten.MIN_CHARS:
+        return clip, note, imp
+    # Its audio must be back before the voice reaches it: what was queued ahead of it, less the time
+    # gone since it was cut and the voice's first audio.
+    left = part.cut_at + part.ahead - VOICE_CLAUSES.clock() - voice_clauses.FIRST_AUDIO_S
+    short, info = voice_shorten.shorten(clip, part.earlier, lang, timeout=left)
+    note.update({k: info[k] for k in ("ms", "why") if k in info})
+    why = info.get("why")
+    if short is None and why is not None and why not in _BENIGN:
+        _shorten_fails[0] += 1
+        if _shorten_fails[0] == SHORTEN_TROUBLE and on_shorten_trouble is not None:
+            on_shorten_trouble(why)
+    elif short is not None:
+        _shorten_fails[0] = 0
+    if short is None:
+        return clip, note, imp
+    note.update(now=len(short), said=short)
+    return short, note, imp
+
+
 def _clause_tts_lines(part, opts, meta=None):
     """The audio lines for one part: nothing if its words were spoken in an
     earlier part's clip; else the clip as the director styled it (or plain,
     with its sentence's tag), through the stitched clip path
-    (_tts_chunk_lines). Never raises (_safe_tts_chunk)."""
+    (_tts_chunk_lines). A clip the voice will start far behind him may be said
+    shorter, or left out (_fit, as Settings › Voice › When behind says). Every
+    clip spoken or left out ends with a "note" line, what was decided for it, which
+    goes on its row and is never audio. Never raises (_safe_tts_chunk)."""
     try:
         clip = part.wait()
     except RuntimeError as exc:
@@ -451,13 +651,45 @@ def _clause_tts_lines(part, opts, meta=None):
         return
     if not clip:
         return
-    words, tag = VOICE_CLAUSES.speech(part)       # the director's styling, or the plain clip
+    try:
+        say, note, imp = _fit(part, clip, opts.get("language"), _fit_mode(meta))
+    except Exception as exc:                      # noqa: BLE001 -- said whole
+        print(f"[voice] shortening failed: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+        say, note, imp = clip, {"chars": len(clip)}, None
+    # The room hears it shorter or not at all: the recording and the website still get it whole.
+    whole = say is not clip and (RECORDING.enabled or bool((meta or {}).get("web")))
+    token = next(_whole_n) if whole and (meta or {}).get("web") else None
+    if token is not None:
+        yield json.dumps({"type": "whole", "token": token}) + "\n"      # the website's place for it, in order
+    if say is None:
+        VOICE_CLAUSES.spoke_less(part, 0)
+        VOICE_CLAUSES.forget(part)
+        print(f"[voice] left out, {note.get('behind')} s behind, mattering {note.get('imp')}: {clip[:60]!r}", flush=True)
+        yield json.dumps({"type": "note", **note}) + "\n"
+        if whole:
+            _WHOLE.submit(_say_whole, token, clip, opts, meta, "", time.time())
+        return
+    shorter = say is not clip
+    if shorter:
+        VOICE_CLAUSES.spoke_less(part, len(say.split()))
+        print(f"[voice] said shorter ({note['now']}/{note['chars']} chars, {note.get('behind')} s behind): "
+              f"{say[:60]!r}", flush=True)
+    words, tag = VOICE_CLAUSES.speech(part, plain=say if shorter else None)
     if (opts.get("provider") or TTS_PROVIDER) == "soniox":
-        yield from _safe_tts_chunk(words, {**opts, "sx_tag": tag} if tag else opts, meta)
-        return                                    # Soniox v2 reads [tags] too
-    model = opts.get("el_model") or EL_TTS_MODEL
-    tag = tag if el_takes_tags(model) else None
-    yield from _safe_tts_chunk(words, {**opts, "el_tag": tag} if tag else opts, meta)
+        said_opts = {**opts, "sx_tag": tag} if tag else opts       # Soniox v2 reads [tags] too
+    else:
+        tag = tag if el_takes_tags(opts.get("el_model") or EL_TTS_MODEL) else None
+        said_opts = {**opts, "el_tag": tag} if tag else opts
+    spoke_at = time.time()
+    live = _safe_tts_chunk(words, said_opts, {**(meta or {}), "record": False} if whole else meta)
+    yield from (_room_only(live) if token is not None else live)
+    if whole:
+        _WHOLE.submit(_say_whole, token, clip, said_opts, meta, say, spoke_at)
+    if imp is not None:
+        score = _score(imp, voice_shorten.IMP_TIMEOUT_S * 2)
+        if score is not None:
+            note["imp"] = score
+    yield json.dumps({"type": "note", **note}) + "\n"
 
 
 def _stream_wanted(data, opts):
@@ -541,7 +773,10 @@ def _safe_tts_chunk(text, opts, meta=None, stream_lag=None, clip=None):
 
     A failure PART WAY through a stream still ends the sentence with a `last`
     marker before the error, so a client reassembling chunks is never left
-    holding an unterminated clip."""
+    holding an unterminated clip.
+
+    A voice the provider says is not there is left out, and the sentence is said
+    again in the next voice (_swap_voice) rather than going unspoken."""
     started = False
     try:
         lines = (_tts_chunk_lines(text, opts, meta) if stream_lag is None
@@ -551,6 +786,10 @@ def _safe_tts_chunk(text, opts, meta=None, stream_lag=None, clip=None):
             yield line
     except (RuntimeError, OSError) as exc:
         print(f"[tts] ERROR: {exc}", flush=True)
+        swap = _swap_voice(opts, exc) if not started and stream_lag is None else None
+        if swap is not None:
+            yield from _safe_tts_chunk(text, swap, meta)
+            return
         if started:
             yield json.dumps({"type": "audio_chunk", "last": True, "data": ""}) + "\n"
         yield json.dumps({"type": "error", "stage": "tts", "error": str(exc)}) + "\n"
@@ -563,8 +802,9 @@ def _speak_push(data, t_in):
     target_lang = str(data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
     if target_lang not in TARGET_LANGUAGES:
         target_lang = DEFAULT_TARGET_LANG
-    opts = _tts_opts(data, target_lang)
-    meta = {"src": (data.get("src") or "").strip(), "lang": target_lang, "t_in": t_in}
+    opts, match = _matched(data, _tts_opts(data, target_lang))
+    meta = {"src": (data.get("src") or "").strip(), "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"),
+            "web": data.get("web") is True, "matched": match["name"] if match else None}
     lag = _stream_wanted(data, opts)
     clause_lag = _clauses_wanted(data, opts)
     clause_tags = bool(data.get("voice_tags"))

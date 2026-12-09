@@ -42,6 +42,11 @@ SPEAKER_N = 3                      # windows of one voice: somebody is speaking
 # The feed's level, from the same readings: one that stays this close to where it was has
 # nothing coming in (no microphone, the desk off). A service has sound, held or not.
 FLAT_DB = 3
+# Under SILENT_DB is no sound at all (digital silence reads -120; a quiet room's floor is above
+# -80, where the prayer detector draws silence too). SILENT_S of it, listening and not held, is a
+# feed that has gone: 2026-12-06 19:28-19:32 the church's feed (and its livestream) went silent,
+# and the operator restarted Aron four times while the trouble was upstream.
+SILENT_DB, SILENT_S = -80.0, 8.0
 
 
 class Music:
@@ -296,9 +301,10 @@ class Mic:
     the engine thread's alone.
     """
 
-    def __init__(self, engine, keep=None, gates=(False, False)):
-        """keep(music, prayer): the Gates were switched here (the settings hold them)."""
-        self._engine, self._keep = engine, keep
+    def __init__(self, engine, keep=None, gates=(False, False), health=None):
+        """keep(music, prayer): the Gates were switched here (the settings hold them). health: what
+        is wrong with the input goes there (aron/health.py)."""
+        self._engine, self._keep, self._health = engine, keep, health
         self.d, self.page = Decider(), None
         self.d.gates = dict(zip(("music", "prayer"), gates))
         self.moves = []                                  # replaced, never changed: any thread may read it
@@ -306,6 +312,7 @@ class Mic:
         self._base, self._t = None, (0.0, engine.clock.mono())   # whose clock, and what it said when
         self._read_at, self._deaf = {}, []
         self.flat_db, self.sound_at = None, 0.0           # the level, and when it last moved
+        self.silent_at, self._ill = None, {}               # no sound since; what the light was told
         self._said = self.state()
         for name, fn in (("listen.start", self._start), ("listen.stop", self._stop), ("mic.set", self._set),
                          ("mic.auto", self._auto), ("mic.manual", self._manual), ("gates.set", self._gates)):
@@ -350,7 +357,7 @@ class Mic:
             self.moved("resume", mode=had["mode"], by=had["by"], manual=had["manual"])
         mono = self._engine.clock.mono()
         self._read_at, self._deaf = {"music": mono, "prayer": mono}, []
-        self.flat_db = None
+        self.flat_db = self.silent_at = None
         self._engine.timer("mic deaf", DEAF_S, self._listen_for)
 
     def _stop(self, a):
@@ -359,7 +366,7 @@ class Mic:
             self._stopped()
 
     def _stopped(self):
-        self.page, self._deaf, self.flat_db = None, [], None
+        self.page, self._deaf, self.flat_db, self.silent_at = None, [], None, None
         self._engine.cancel("mic deaf")
         self._engine.cancel("mic page")
         self.d.stop()
@@ -399,6 +406,10 @@ class Mic:
             self._read_at["prayer"] = self._engine.clock.mono()
             if self.flat_db is None or abs(db - self.flat_db) > FLAT_DB:
                 self.flat_db, self.sound_at = db, self._read_at["prayer"]
+            if db > SILENT_DB:
+                self.silent_at = None
+            elif self.silent_at is None:
+                self.silent_at = self._read_at["prayer"]
             self.d.hear_prayer(depth, harm, db, self._now(t))
 
     def flat_for(self):
@@ -458,7 +469,31 @@ class Mic:
             self._tell()
         return run
 
+    def _say_health(self):
+        """The input, on the light: no sound coming in, or no readings from the page at all."""
+        if self._health is None:
+            return
+        mono = self._engine.clock.mono()
+        bad = {"input": self.page is not None and self.d.mode == "speaking" and self.silent_at is not None
+                        and mono - self.silent_at >= SILENT_S,
+               "deaf": self.page is not None and "prayer" in self._deaf}
+        for key, now in bad.items():
+            if now == self._ill.get(key, False):
+                continue
+            self._ill[key] = now
+            if not now:
+                self._health.clear(key)
+            elif key == "input":
+                self._health.set("input", "error", "No sound is coming in",
+                                 "The feed into this computer is silent: the sound desk's send, the embedded "
+                                 "audio, a cable. Restarting Aron will not bring it back.")
+            else:
+                self._health.set("deaf", "warn", "The page has stopped sending what it hears",
+                                 "The music and prayer gates cannot follow the service. If it does not come back, "
+                                 "reload the page.")
+
     def _tell(self, gone=False):
+        self._say_health()
         did, self.d.did = self.d.did, []
         self.did = did                                   # what the watchers are told of was done so
         for kind, data in did:

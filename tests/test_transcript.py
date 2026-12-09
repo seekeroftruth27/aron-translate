@@ -10,7 +10,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aron import engine as eng, hub, record, transcript                 # noqa: E402
+from aron import engine as eng, health, hub, record, transcript         # noqa: E402
 from aron.clock import FakeClock                                       # noqa: E402
 
 S, S2 = "session-2026-11-26_10-00-00", "session-2026-11-26_11-00-00"
@@ -22,6 +22,11 @@ def src(text):
 
 def xl(text):
     return [{"text": " " + w, "is_final": True, "language": "en", "translation_status": "translation"} for w in text.split()]
+
+
+def tentative(text):
+    """Words Soniox is not sure of, which no caption is made of (room noise, a far voice)."""
+    return [{"text": " " + w, "is_final": False, "language": "ro", "confidence": .3} for w in text.split()]
 
 
 def hello(**kw):
@@ -97,6 +102,8 @@ class Base(unittest.TestCase):
         self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s), log=lambda *a, **k: None)
         self.rec = record.Record(self.e)
         self.wall, self.voice, self.mic = Wall(), Voice(), Mic()
+        self.told = []
+        self.health = health.Health(self.e, self.told.append)
 
         def provider(what):
             def ask(body, dropped):
@@ -107,7 +114,7 @@ class Base(unittest.TestCase):
             self.e, self.wall, self.rec, self.voice, self.mic,
             {**{w: provider(w) for w in ("route", "quote", "translate")}, "history": self.history.append},
             env=lambda: {"quote_judge": "off"}, journal=lambda k, d: self.journal.append((k, d)), log=lambda *a, **k: None,
-            run=lambda fn: fn())
+            run=lambda fn: fn(), health=self.health)
         self.page = hub.Client("operator")
         self.e.post("hello", client=self.page, hello={"protocol": 1, "client": "A", "topics": ["transcript", "log", "voice"], "since": None})
         self.drain()
@@ -150,6 +157,10 @@ class Base(unittest.TestCase):
 
     def caps(self):
         return [(a["cap"], a["kind"], a["text"]) for a in self.wall.put_]
+
+    def issue(self, key):
+        """What the light says of `key` now (aron/health.py), or None."""
+        return self.health.get(key)
 
 
 class Speaking(Base):
@@ -358,6 +369,100 @@ class Sockets(Base):
         self.assertEqual((self.t.listening, self.t.state()["stopped"]), (False, "idle"))
 
 
+class LeftRunning(Base):
+    """2026-12-06: a session left running listened to an empty church for 15 hours, Soniox ending
+    its stream at its five-hour limit three times; the old rule (no word of any kind for 3 h)
+    never fired. Captions count now, the check also runs from Soniox's messages, and the
+    length limit with nothing said for an hour ends it."""
+
+    def stopped(self):
+        return self.t.listening, self.t.state().get("stopped")
+
+    def test_words_that_never_make_a_caption_do_not_keep_it_listening(self):
+        self.open()
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        for _ in range(transcript.IDLE_MIN // 10):         # a tentative word every 10 minutes
+            self.clock.advance(600)
+            self.drain()
+            self.say(tentative("mm"))
+        self.clock.advance(30)
+        self.drain()
+        self.assertEqual(self.stopped(), (False, "idle"))
+        self.assertEqual(self.issue("stopped")["level"], "warn")
+        self.assertIn("listening stopped by itself: nothing captioned for 3 h", [m["msg"] for m in self.events("log")])
+
+    def test_the_check_runs_from_sonioxs_messages_when_its_timer_has_gone(self):
+        self.open()
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.e.cancel("transcript idle")                   # whatever stopped it, it is gone
+        self.clock.advance(transcript.IDLE_MIN * 60 + 20)
+        self.drain()
+        self.assertTrue(self.t.listening)
+        self.say()                                         # Soniox's next message, words or not
+        self.assertEqual(self.stopped(), (False, "idle"))
+
+    def test_sonioxs_length_limit_with_nothing_said_for_an_hour_ends_it(self):
+        self.open()
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.clock.advance((transcript.LONG_QUIET_MIN + 1) * 60)
+        self.drain()
+        self.assertTrue(self.t.listening)
+        self.heard("lost", why="Audio is too long.", tries=1, wait_ms=1000)
+        self.assertEqual(self.stopped(), (False, "idle"))
+        self.assertEqual(self.src.did[-1], ("shut",))      # no reconnect
+
+    def test_sonioxs_length_limit_in_a_long_service_reconnects(self):
+        self.open()
+        self.stream()
+        for k in range(60):                                # five hours, a caption every five minutes
+            self.clock.advance(300)
+            self.drain()
+            self.say(src(f"Una {k}."), xl(f"One {k}."))       # punctuated: bare words reopen the stream
+        self.heard("lost", why="Audio is too long.", tries=1, wait_ms=1000)
+        self.assertTrue(self.t.listening)
+        self.assertEqual(self.issue("stream")["level"], "error")
+        self.stream()
+        self.assertIsNone(self.issue("stream"))
+
+    def test_a_quiet_stretch_is_said_and_unsaid(self):
+        self.open()
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.clock.advance((transcript.QUIET_WARN_MIN + 1) * 60)
+        self.drain()
+        self.assertEqual(self.issue("quiet")["level"], "warn")
+        self.say(src("Doi"), xl("Two"))
+        self.clock.advance(10)
+        self.drain()
+        self.assertIsNone(self.issue("quiet"))
+
+    def test_held_is_not_quiet_and_letting_go_starts_the_clock_again(self):
+        self.open()
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.mic.move("singing")
+        self.clock.advance(170 * 60)
+        self.drain()
+        self.assertIsNone(self.issue("quiet"))             # a choir set is not a quiet stretch
+        self.mic.move("speaking", "speaker back")
+        self.clock.advance(20 * 60)
+        self.drain()
+        self.assertTrue(self.t.listening)                  # 190 min since the caption, 20 since the hold
+        self.assertIsNone(self.issue("quiet"))
+
+    def test_start_again_clears_why_it_stopped(self):
+        self.open()
+        self.stream()
+        self.clock.advance(transcript.IDLE_MIN * 60 + 20)
+        self.drain()
+        self.assertEqual(self.stopped(), (False, "idle"))
+        self.open(src=Src())
+        self.assertIsNone(self.issue("stopped"))
+
+
 class TheOperator(Base):
     def test_clear(self):
         self.open()
@@ -393,6 +498,22 @@ class TheOperator(Base):
 
 
 class TheVoice(Base):
+    def test_a_failing_voice_is_on_the_light_until_one_speaks(self):
+        self.open(voice={"on": True, "params": {}})
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.say(src("Doi"), xl("Two"))
+        one, two = (j["cap"] for j in self.voice.said)
+        for fn in self.voice.watchers:
+            fn(one, None, False, "ElevenLabs TTS 401: invalid api key")
+        self.drain()
+        self.assertEqual(self.issue("voice")["level"], "error")
+        self.assertIn("401", self.issue("voice")["text"])
+        for fn in self.voice.watchers:
+            fn(two, {"ttfb_ms": 200})
+        self.drain()
+        self.assertIsNone(self.issue("voice"))
+
     def test_its_timings_go_on_the_row(self):
         self.open(voice={"on": True, "params": {}})
         self.stream()
@@ -406,6 +527,25 @@ class TheVoice(Base):
             fn(vcap, None, True, "")
         v = self.rec.get(S)["rows"][0]["voice"]
         self.assertEqual((v["first"], v["in"], v["ttfb"], v["queue"], v["end"]), (500, 3, 300, 2, 1500))
+
+    def test_each_clips_note_is_on_its_row(self):
+        self.open(voice={"on": True, "params": {}})
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.say(src("Doi"), xl("Two"))
+        one, two = (j["cap"] for j in self.voice.said)
+        said = {"chars": 120, "behind": 8.2, "ms": 1300, "now": 70, "said": "Shorter.", "imp": 2.4}
+        left = {"chars": 17, "behind": 14.1, "imp": 0.8, "left": True}
+        for fn in self.voice.watchers:
+            fn(one, {"ttfb_ms": 300})
+            fn(one, None, True, "", [said])
+            fn(two, None, False, "", [left])
+        self.drain()
+        rows = self.rec.get(S)["rows"]
+        self.assertEqual(rows[0]["voice"]["clips"], [said])
+        self.assertEqual(rows[1]["voice"]["clips"], [left])
+        self.assertNotIn("err", rows[1]["voice"])
+        self.assertIsNone(self.issue("voice"))                    # left out is not failing
 
     def test_the_players_queue_paces_it(self):
         self.open(voice={"on": True, "params": {}})

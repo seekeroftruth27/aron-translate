@@ -435,6 +435,41 @@ class Audio(unittest.TestCase):
         self.assertEqual(self.got, [("s4", b"D")])
         self.assertEqual(self.w._line, [])
 
+    def test_a_clip_the_room_heard_shorter_comes_whole_in_its_place(self):
+        """A translator's batch, three clips; the middle one said shorter in the room: the website
+        gets the batch in order with that clip whole (aron/tts.py _say_whole), and the batch after
+        it waits for it (HOLD_S at most), as for any caption not ready."""
+        a, b = self.v.out("a", "s1"), self.v.out("b", "s2")
+        self.speak(a, b"1")
+        a.put(json.dumps({"type": "whole", "token": 5}))
+        a.put(json.dumps({"type": "audio_chunk", "data": "c2hvcnQ=", "room": True}))      # "short", the room's
+        self.speak(a, b"3")
+        a.put(None)
+        self.speak(b, b"B")
+        b.put(None)
+        self.drain()
+        time.sleep(0.05)
+        self.assertEqual(self.got, [])                                 # waiting for the whole clip
+        self.e.post("voice_whole", token=5, data=b"2")
+        self.drain()
+        self.assertTrue(until(lambda: self.got == [("s1", b"123"), ("s2", b"B")]), self.got)
+
+    def test_a_whole_clip_that_never_comes_holds_the_rest_only_so_long(self):
+        a, b = self.v.out("a", "s1"), self.v.out("b", "s2")
+        a.put(json.dumps({"type": "whole", "token": 6}))
+        a.put(None)
+        self.speak(b, b"B")
+        b.put(None)
+        self.drain()
+        self.clock.advance(web.WebAudio.HOLD_S + 1)
+        self.drain()
+        self.assertTrue(until(lambda: self.got == [("s2", b"B")]), self.got)
+        self.e.post("voice_whole", token=6, data=b"")                  # it failed: nothing to send
+        self.drain()
+        time.sleep(0.05)
+        self.assertEqual(self.got, [("s2", b"B")])
+        self.assertEqual(self.w._line, [])
+
 
 class Host:
     """A stand-in for the website's host."""

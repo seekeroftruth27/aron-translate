@@ -15,7 +15,7 @@ before(async()=>{
 });
 
 test('every module is in window.aron', ()=>{
-  const files=fs.readdirSync(OPERATOR).filter(f=>f.endsWith('.js') && !['main.js','pcm-tap.js'].includes(f)).map(f=>path.basename(f,'.js'));
+  const files=fs.readdirSync(OPERATOR).filter(f=>f.endsWith('.js') && !['main.js','pcm-tap.js','speaker-worker.js'].includes(f)).map(f=>path.basename(f,'.js'));
   assert.deepEqual(Object.keys(window.aron).sort(), files.sort());
 });
 

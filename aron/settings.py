@@ -54,6 +54,7 @@ SCHEMA = {
     "langs": _text(32, LANGS), "autoFlip": _bool, "autoMode": _bool, "autoPrayer": _bool,
     "attendant": _bool, "tts": _bool, "ttsProv": _text(64), "elVoice": _text(), "sxVoice": _text(),
     "speed": _num(70, 120), "voiceDelay": _num(6, 12), "exprTags": _bool, "voiceSteady": _bool, "ears": _names,
+    "voiceFit": _text(16, choices={"condense", "luna", "late"}), "voiceprintMatch": _bool,
     "cloneAccent": _bool, "cloneStrength": _text(16, choices={"light", "medium", "strong"}),
     "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool, "ppstream": _bool,
 }

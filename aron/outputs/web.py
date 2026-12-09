@@ -80,7 +80,8 @@ class WebText:
 class WebAudio:
     """A caption's clips as one mp3, in the order the captions were spoken. One that is
     not ready holds the rest back at most HOLD_S; it goes when it comes. A clip the host does not
-    take is kept until it does (#226), 100 at most."""
+    take is kept until it does (#226), 100 at most. A clip the room heard shorter or not at all
+    comes whole, later (aron/tts.py _say_whole), into a place kept for it (hole, fill)."""
 
     HOLD_S = 20.0
 
@@ -103,6 +104,23 @@ class WebAudio:
                 x[3] = True
         self._flush()
 
+    def hole(self, cap):
+        """A place in this caption's audio for a clip that will come whole, later: fill() it."""
+        for x in self._line:
+            if x[0] == cap and not x[3]:
+                place = [None]
+                x[2].append(place)
+                return place
+        return None
+
+    def fill(self, place, data):
+        place[0] = data or b""
+        self._flush()
+
+    @staticmethod
+    def _ready(x):
+        return x[3] and all(not isinstance(p, list) or p[0] is not None for p in x[2])
+
     def clear(self):
         pass                                    # the host files clips under its own session
 
@@ -110,20 +128,21 @@ class WebAudio:
         pass
 
     def _flush(self):
-        while self._line and self._line[0][3]:
+        while self._line and self._ready(self._line[0]):
             self._send(self._line.pop(0))
-        if any(x[3] for x in self._line):
+        if any(self._ready(x) for x in self._line):
             self._engine.timer("web audio", self.HOLD_S, self._late)
         else:
             self._engine.cancel("web audio")
 
     def _late(self):
         """The first is still not ready: those behind it go on without it."""
-        for x in [x for x in self._line if x[3]]:
+        for x in [x for x in self._line if self._ready(x)]:
             self._line.remove(x)
             self._send(x)
 
     def _send(self, x):
-        audio = self._join(b"".join(x[2])) if x[2] else b""
+        parts = [p[0] if isinstance(p, list) else p for p in x[2]]
+        audio = self._join(b"".join(p for p in parts if p)) if any(parts) else b""
         if audio and len(audio) <= self._limit:
             self.out.put((x[1], audio))

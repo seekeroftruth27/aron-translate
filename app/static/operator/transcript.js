@@ -11,6 +11,7 @@ import {MODE_LABEL, serviceMode} from './mic.js';
 import {engineSocket, engineTell, listening, start, stop} from './listen.js';
 import {J, jEvent, jr, resumeService} from './record.js';
 import {clearOutputs} from './outputs.js';
+import {clearLocal, localIssue} from './health.js';
 import {ttsParams} from './voice.js';
 import {applySink, AU, audioDrift, capOpen, clauseMode, clearSpeaking, fallbackMode, heldAudioS,
         openAudioTicket, queuedAudioS} from './player.js';
@@ -94,8 +95,11 @@ function engCaption(cell,text,by){
   if(by){ cell.classList.add('hasby'); cell.appendChild(badge('by',by)); }   // who translated it (Router): faint, bottom right
 }
 // A spoken caption: its ticket is taken now, so captions are heard in the order they came.
+// The voice plays in one page: the one whose audio the server is using. Another page open on the
+// same service shows the captions and stays quiet, or the room would hear the voice twice.
+export function voiceHere(){ return listening && !!engHere && engHere.client===chan.client; }
 function engVoice(c,cell){
-  if(!c.voice){ if(cell && caps.tts && voiceCan(c.lang)) addReplay(cell,c.text,[],c.lang); return; }
+  if(!c.voice || !voiceHere()){ if(cell && caps.tts && voiceCan(c.lang)) addReplay(cell,c.text,[],c.lang); return; }
   capOpen(c.voice,openAudioTicket(cell,cell&&cell.j&&cell.j.spoke),clips=>{ if(cell) addReplay(cell,c.text,clips,c.lang); });
 }
 chan.on('transcript.row',d=>{
@@ -133,7 +137,7 @@ chan.on('transcript.caption',c=>{
 function engEditable(cell,cap,lang){ cell._segId=cap; cell._tgtLang=lang; cell.classList.add('editable'); }
 function engCell(n){ const j=J.rows[n-1], rec=j&&srcRows.get(engKey(j)); return rec&&rec.tgtEl.isConnected?rec.tgtEl:null; }
 chan.on('transcript.voice',d=>{
-  if(!engineOurs()) return;
+  if(!engineOurs() || !voiceHere()) return;
   const cell=engCell(d.n);
   capOpen(d.voice,openAudioTicket(cell,d.t||0),clips=>{ if(cell && cell.classList.contains('editable')) addReplay(cell,cellText(cell),clips,d.lang); });
 });
@@ -177,6 +181,11 @@ export function engView(d){
 function engState(s){
   const queued=!engHere || engHere.waiting!==s.waiting;
   engHere=s;
+  // Another page is running this service: this one watches (and plays no voice).
+  if(s.listening && s.audio && s.client!==chan.client && !listening)
+    localIssue('watching','warn','This page is watching: the service is running in another window',
+      'Captions show here, but the voice plays and the microphone is heard in the other one. Close this page if it is not needed.');
+  else clearLocal('watching');
   if(queued) scheduleLatRender();                   // the header's translator queue
   engRejoin(s);
   if(!engineOurs()) return;
@@ -242,13 +251,15 @@ function cellText(cell){
   return s.trim();
 }
 
-// Auto-standby: stop listening after this many idle minutes with no speech, so
-// a session left running by accident can't keep spending credits for days.
+// Auto-standby: stop listening after three hours with nothing captioned, so a
+// session left running by accident can't keep spending credits for days.
 // Three hours (Joseph, 2026-10-18): ten minutes stopped a service mid-way -- a
 // choir set held the pipeline for over ten minutes and nobody was left
 // listening when the next speaker began. A music hold costs nothing anyway.
-// Twenty minutes with the input dead flat (2026-11-30): nothing is coming in.
-const AUTO_STOP={idle:'after 180 min idle', flat:'after 20 min with no sound'};   // the server's (aron/transcript.py): it says so here
+// Captions, not words, since 2026-12-07: stray words kept an empty church
+// listening all night. Twenty minutes with the input dead flat (2026-11-30):
+// nothing is coming in.
+const AUTO_STOP={idle:'after 3 h with nothing captioned', flat:'after 20 min with no sound'};   // the server's (aron/transcript.py): it says so here
 
 // ---- transcript (one scrolling 2-column grid, source|translation) ----------
 // Invariant: the left cell of every row always holds source (heard) text,

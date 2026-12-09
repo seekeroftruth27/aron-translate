@@ -12,6 +12,7 @@ import {J, jr} from '../../app/static/operator/record.js';
 import * as T from '../../app/static/operator/transcript.js';
 import * as listen from '../../app/static/operator/listen.js';
 import * as P from '../../app/static/operator/player.js';
+import * as H from '../../app/static/operator/health.js';
 
 const S='session-2026-11-26_10-00-00';
 let seq=0;
@@ -44,6 +45,14 @@ function cell(n){
           r.el.querySelectorAll('.ear').map(e=>e.textContent)];
 }
 const row=j=>ev('transcript.row', {row:{n:1, seq:1, opened:5, ...j}, here:true});
+// This page streaming, and the server's transcript naming it: the voice plays here.
+async function streaming(){
+  await listen.start(); await settle();
+  const a=B.sockets.filter(s=>s.url.endsWith('/stt-stream')).at(-1);
+  a.up(); a.say({engine:true});
+  ev('transcript.state', {...STATE, client:chan.client});
+  return a;
+}
 const sent=()=>sock().sent.map(x=>JSON.parse(x)).filter(m=>m.type==='cmd');
 
 test('a row, its live words and its caption', ()=>{
@@ -66,16 +75,33 @@ test('the Router names who translated, and a fix comes in place', ()=>{
   assert.deepEqual([c[2], c[4]], ['One,', 'gpt-6-sol']);
 });
 
-test('a spoken caption takes its ticket in order', ()=>{
+test('a spoken caption takes its ticket in order', async()=>{
+  await streaming();
   row({src:'Una'});
   const next=P.AUQ.next;
   ev('transcript.caption', {cap:'s1', kind:'final', text:'One', lang:'en', n:1, said:[], voice:'v1.1'});
   assert.equal(P.AUQ.next, next+1);
   ev('voice.audio', {cap:'v1.1', i:0, data:Buffer.from('A').toString('base64'), last:true, text:'One'});
   assert.deepEqual(P.AU.q.map(x=>Buffer.from(x.buf).toString()), ['A']);      // heard on that ticket
+  listen.stop();
 });
 
-test("a translator's batch as it comes", ()=>{
+test('a page watching another page\'s service plays no voice', ()=>{
+  ev('transcript.state', {...STATE, client:'another page'});
+  assert.ok(H.issues().some(i=>i.key==='watching'));
+  row({src:'Una'});
+  const next=P.AUQ.next;
+  ev('transcript.caption', {cap:'s1', kind:'final', text:'One', lang:'en', n:1, said:[], voice:'v1.1'});
+  ev('transcript.voice', {voice:'v2.1', cap:'s4', n:1, lang:'en', t:1234});
+  ev('voice.audio', {cap:'v1.1', i:0, data:Buffer.from('A').toString('base64'), last:true, text:'One'});
+  assert.deepEqual([P.AUQ.next, P.AU.q.length], [next, 0]);                // the room hears it once, from the other
+  assert.ok(T.srcRows.get(1).tgtEl.querySelector('.replay'), 'Replay, here on request');
+  ev('transcript.state', {...STATE, listening:false, audio:false});
+  assert.ok(!H.issues().some(i=>i.key==='watching'));
+});
+
+test("a translator's batch as it comes", async()=>{
+  await streaming();
   row({src:'Domnul este bun.', why:'translator'});
   const next=P.AUQ.next;
   ev('transcript.voice', {voice:'v2.1', cap:'s4', n:1, lang:'en', t:1234});
@@ -84,6 +110,7 @@ test("a translator's batch as it comes", ()=>{
   assert.equal(cell(1)[2], 'The Lord is');
   ev('transcript.caption', {cap:'s4', kind:'final', text:'The Lord is good.', lang:'en', n:1, said:[1], editable:true, voiced:true});
   assert.deepEqual([cell(1)[2], cell(1)[3], P.AUQ.next, T.srcRows.get(1).tgtEl._segId], ['The Lord is good.', 'line tgt editable', next+1, 's4']);
+  listen.stop();
 });
 
 test('what went wrong, and an empty translation', ()=>{
@@ -168,7 +195,7 @@ test('the panel keeps the newest rows; the record keeps them all', ()=>{
 
 test("the server's state, while this page streams", async()=>{
   await listen.start(); await settle();
-  const audio=B.sockets.find(s=>s.url.endsWith('/stt-stream'));
+  const audio=B.sockets.filter(s=>s.url.endsWith('/stt-stream')).at(-1);
   audio.up(); audio.say({engine:true});
   ev('transcript.state', {listening:true, session:S, audio:true, direction:'en', auto_flip:false, home:'ro', router:{checks:4, sent:1},
                           stream:{state:'reconnecting', text:'Captions have stopped: down. Reconnecting to Soniox, try 1'}});
@@ -180,7 +207,7 @@ test("the server's state, while this page streams", async()=>{
   // and it stops when the server did, for an idle session
   ev('transcript.state', {listening:false, session:S, audio:true, stopped:'idle'});
   assert.equal(listen.listening, false);
-  assert.match(statusEl.textContent, /^Auto-stopped after 180 min idle/);
+  assert.match(statusEl.textContent, /^Auto-stopped after 3 h with nothing captioned/);
 });
 
 test('and when nothing came in for twenty minutes', async()=>{

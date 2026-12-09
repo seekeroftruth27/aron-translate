@@ -335,32 +335,51 @@ def _elevenlabs_clone(name, audio, accent_lang=None, strength="medium",
 def _soniox_voices():
     """Built-in Soniox voices for the configured model (cached 5 min). Unlike
     ElevenLabs these are shared names ("Adrian", "Maya"), not per-account ids,
-    and they're scoped per model -- so filter to the model we actually call."""
+    and they're scoped per model -- so filter to the model we actually call.
+
+    A listing that fails is tried once more; still failing, the last good list stands (with no
+    error) if there is one. Otherwise ([], error): the caller must not read an empty or partial
+    list as "these voices are not there" (2026-12-08, Jo's laptop: the built-ins failed to list,
+    only the captured voice showed, and Default left Adrian for the capture)."""
     key = os.environ.get("SONIOX_API_KEY")
     if not key:
         return [], "no Soniox key"
     now = time.time()
     if _sx_voices["data"] is not None and now - _sx_voices["at"] < _EL_VOICES_TTL:
         return _sx_voices["data"], None
-    try:
-        r = _get_http_session().get("https://api.soniox.com/v1/tts-models",
-                                    headers={"Authorization": f"Bearer {key}"}, timeout=10)
-        if r.status_code != 200:
-            return [], f"HTTP {r.status_code}"
-        models = r.json().get("models") or []
-        m = next((x for x in models if x.get("id") == SX_TTS_MODEL), None) \
-            or (models[0] if models else None)
-        if not m:
-            return [], "no models"
-        vs = [{"name": v.get("id"), "voice_id": v.get("id"),
-               "gender": v.get("gender"), "description": v.get("description")}
-              for v in (m.get("voices") or []) if v.get("id")]
-        vs.sort(key=lambda x: (x["name"] or "").lower())
-        _sx_voices["data"] = vs
-        _sx_voices["at"] = now
-        return vs, None
-    except Exception as exc:
-        return [], str(exc)[:60]
+    err = None
+    for attempt in range(2):
+        try:
+            r = _get_http_session().get("https://api.soniox.com/v1/tts-models",
+                                        headers={"Authorization": f"Bearer {key}"}, timeout=10)
+            if r.status_code != 200:
+                err = f"HTTP {r.status_code}"
+                if r.status_code < 500 and r.status_code != 429:
+                    break                                   # asking again will not help
+                continue
+            models = r.json().get("models") or []
+            m = next((x for x in models if x.get("id") == SX_TTS_MODEL), None) \
+                or (models[0] if models else None)
+            if not m:
+                err = "no models"
+                break
+            vs = [{"name": v.get("id"), "voice_id": v.get("id"),
+                   "gender": v.get("gender"), "description": v.get("description")}
+                  for v in (m.get("voices") or []) if v.get("id")]
+            if not vs:
+                err = f"no voices for {m.get('id')}"
+                break
+            vs.sort(key=lambda x: (x["name"] or "").lower())
+            _sx_voices["data"] = vs
+            _sx_voices["at"] = now
+            return vs, None
+        except Exception as exc:                        # noqa: BLE001 -- a timeout, a dropped connection
+            err = str(exc)[:80] or type(exc).__name__
+    print(f"[voices] Soniox's voices could not be listed: {err}"
+          + (" (the last list stands)" if _sx_voices["data"] else ""), flush=True)
+    if _sx_voices["data"]:
+        return _sx_voices["data"], None
+    return [], err
 
 
 def _elevenlabs_voices():

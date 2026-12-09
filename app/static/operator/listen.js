@@ -10,7 +10,9 @@ import {autoFlip, dirLabel, homeLang, langs, sessionPair, sttHints} from './lang
 import {gatesInCharge, micHeldHere, micListen, translatingNow} from './mic.js';
 import {renderStrip, saveSettings, selectedEars, settingsFilled} from './settings.js';
 import {mdFeed, mdReset, pgFeed, pgReset} from './sensors.js';
-import {castSeq, resetSegCount, segCount, seqCounter} from './transcript.js';
+import {vpFeed, vpReset} from './speaker.js';
+import {castSeq, engHere, resetSegCount, segCount, seqCounter} from './transcript.js';
+import {clearLocal, localIssue, otherListening} from './health.js';
 import {J, jListen} from './record.js';
 import {projecting, webPublishing} from './outputs.js';
 import {ttsParams} from './voice.js';
@@ -32,9 +34,38 @@ function engineTook(ws,ev){
   return true;
 }
 
+// Another page's stream took this one's place (the newest wins: aron/transcript.py): the server
+// says {taken} and lets this socket go. This page stands down without telling the server to stop,
+// which is that page's service now, and without reconnecting, which would take it back.
+function tookOver(ws,ev){
+  let j; try{ j=JSON.parse(ev.data); }catch{ return; }
+  if(!j || !j.taken || ws!==sonioxWS || !listening) return;
+  ws.onclose=null; sonioxWS=null;
+  stopSonioxStream();
+  listening=false; clearSonioxRetry();
+  micListen(false);                                   // the server's Mic is the other page's: it takes no notice
+  levelEl.style.width='0%'; setListenUI(false); setStreamLight('','Not listening');
+  statusEl.textContent='Another Áron window took over the service.';
+  log('warn','another Áron window took over the service: this one stopped listening');
+  localIssue('taken','warn','Another Áron window took over the service',
+    'This window stopped listening and plays no voice. Close it, or press Start here to take the service back.');
+}
+// Start by hand (the button, Space): with another page or another Áron listening, ask first.
+// Rejoining after a reload does not ask: that is this service carrying on.
+export function userStart(){
+  if(listening) return stop();
+  const here=engHere && engHere.listening && engHere.audio && engHere.client!==chan.client;
+  const other=otherListening();
+  if(here||other){
+    const what=here?'Áron is already listening in another window or tab of this computer.':other+'.';
+    if(!confirm(what+'\n\nStart here too? '+(here?'That window will stop, and this one takes the service over.'
+                                                   :'Two at once can put two voices in the room and two feeds on the wall.'))) return;
+  }
+  return start();
+}
 // Attach the core control FIRST so nothing later can leave it dead.
 // start()/stop() are hoisted function declarations, so this is safe here.
-listenBtn.addEventListener('click',()=>listening?stop():start());
+listenBtn.addEventListener('click',()=>userStart());
 // Start/Stop and the header's Live clock. The button keeps one width in both
 // states, so nothing beside it moves when it is pressed.
 let liveSince=0;
@@ -266,7 +297,11 @@ async function startSonioxStream(){
     micStream=await navigator.mediaDevices.getUserMedia({
       audio:{ deviceId:id?{exact:id}:undefined, channelCount:1,
               echoCancellation:false, noiseSuppression:false, autoGainControl:false }});
-  }catch(err){ statusEl.textContent='Mic error: '+err.message; return; }
+  }catch(err){ statusEl.textContent='Mic error: '+err.message;
+    localIssue('mic','error','The microphone could not be opened: '+err.message,
+      'Check the input in Settings, that it is plugged in, and that this browser may use it.');
+    return; }
+  clearLocal('mic'); clearLocal('taken');
   await refreshDevices();
   // Continuous PCM tap via an AudioWorklet (pcm-tap.js; no resample -- we stream at the
   // context's native rate and tell Soniox what it is).
@@ -286,6 +321,7 @@ async function startSonioxStream(){
   resetSegCount();
   mdReset();         // detector state is per-session: a stale window would be the first seconds' reading
   pgReset();
+  vpReset();
   gatesInCharge();
   sxFirst=true; sxResumed=false; sxStartedAt=performance.now();
   prerollReset(false);     // last session's held audio is not this one's
@@ -368,7 +404,7 @@ function connectSonioxSocket(){
     prerollReset(false);
     if(!sonioxRetries) setStreamLight('live','Soniox streaming connected');
   };
-  ws.onmessage=ev=>{ if(!ws.told){ ws.told=true; engineTook(ws,ev); } };   // whose stream it is: nothing else comes
+  ws.onmessage=ev=>{ if(!ws.told){ ws.told=true; engineTook(ws,ev); } else tookOver(ws,ev); };   // whose stream it is; or {taken}
   ws.onerror=()=>{ if(sonioxWS===ws) log('err','Soniox stream socket error'); };   // one the page has closed is no error
   ws.onclose=()=>{ if(listening) scheduleSonioxRetry(sonioxWhy||'socket closed'); };
 }
@@ -420,6 +456,7 @@ function onPcmFrame(e){
   const f=e.data, g=gainLin();
   mdFeed(f, sonioxCtx ? sonioxCtx.sampleRate : 48000);
   pgFeed(f, sonioxCtx ? sonioxCtx.sampleRate : 48000);
+  vpFeed(f, sonioxCtx ? sonioxCtx.sampleRate : 48000);   // who is speaking (Voiceprint match)
   const held = micHeldHere();                       // muted here, the server not told: nothing goes
   const open = !held && !!sonioxWS && sonioxWS.readyState===1;
   // The socket down: still converted, into the pre-roll the reopened socket gets first.

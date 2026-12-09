@@ -59,9 +59,14 @@ class Schema(unittest.TestCase):
         for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 0},
                    {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es"}, {"langs": "EN"}, {"device": "x" * 300},
                    {"model": "a\nb"}, {"ears": "x"}, {"ears": ["x"] * 9}, {"ears": [1]}, {"cloneStrength": "huge"},
-                   {"voiceDelay": 5}, {"nope": 1}, {}, [], None, {"gain": None}, {3: 1}):
+                   {"voiceDelay": 5}, {"voiceFit": "fast"}, {"voiceFit": 2}, {"nope": 1}, {}, [], None,
+                   {"gain": None}, {3: 1}):
             with self.assertRaises(ValueError, msg=ch):
                 settings.check(ch)
+
+    def test_when_behind_takes_its_three(self):
+        for v in ("condense", "luna", "late"):
+            self.assertEqual(settings.check({"voiceFit": v}), {"voiceFit": v})
 
     def test_all_or_none(self):
         with self.assertRaises(ValueError):

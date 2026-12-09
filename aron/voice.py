@@ -2,7 +2,10 @@
 comes out on the `voice` topic. No request stays open for it.
 
     voice.audio  {cap, i, seq, data, last?, text?, ttfb_ms?, queue_ms?, in_ms?}
-    voice.done   {cap, spoke, err?}        exactly one for every caption taken
+    voice.done   {cap, spoke, err?, notes?}  exactly one for every caption taken
+
+`notes`: one for each clip the caption's voice spoke or left out, what was decided for it
+(aron/tts.py _fit): {chars, behind?, imp?, left?, now?, said?, ms?, why?}.
 
 `i` counts a caption's slices, so a page that missed one knows. Audio is never kept
 for a page that was away; `done` is, so nothing waits for ever.
@@ -32,11 +35,14 @@ class Voice:
         self._engine, self._prepare, self._log = engine, prepare, log
         self._open = set()
         self._web = web                 # the website's audio, or None (aron/outputs/web.py)
-        self.watchers = []              # fn(cap, line) for each line, fn(cap, None, spoke, err) at the end
+        self.watchers = []              # fn(cap, line) for each line, fn(cap, None, spoke, err, notes) at the end
         self._in = queue.Queue()
         engine.on("voice_open", self._opened)
         engine.on("voice_line", self._line)
         engine.on("voice_done", self._done)
+        engine.on("voice_hole", self._hole)
+        engine.on("voice_whole", self._whole)
+        self._holes = {}                # token -> the website's place for a clip coming whole (aron/tts.py)
         engine.snapshot("voice", lambda: {"open": sorted(self._open)})
 
     def start(self):
@@ -64,22 +70,37 @@ class Voice:
     def _line(self, cap, i, line):
         if cap in self._open:
             line.pop("type", None)
-            if self._web is not None and line.get("data"):
+            room = line.pop("room", False)              # the room's alone: the website gets it whole
+            if self._web is not None and line.get("data") and not room:
                 self._web.slice(cap, base64.b64decode(line["data"]))
             self._engine.hub.publish("voice", "voice.audio", {"cap": cap, "i": i, **line}, keep=False)
             for fn in self.watchers:
                 fn(cap, line)
 
-    def _done(self, cap, spoke, err):
+    def _done(self, cap, spoke, err, notes=None):
         if cap in self._open:
             self._open.discard(cap)
             self._engine.cancel("voice " + cap)
             if self._web is not None:
                 self._web.done(cap)
             self._engine.hub.publish("voice", "voice.done",
-                                     {"cap": cap, "spoke": spoke, **({"err": err} if err else {})})
+                                     {"cap": cap, "spoke": spoke, **({"err": err} if err else {}),
+                                      **({"notes": notes} if notes else {})})
             for fn in self.watchers:
-                fn(cap, None, spoke, err)
+                fn(cap, None, spoke, err, notes)
+
+    def _hole(self, cap, token):
+        if self._web is not None and cap in self._open:
+            place = self._web.hole(cap)
+            if place is not None:
+                self._holes[token] = place
+                while len(self._holes) > OPEN_MAX:
+                    self._web.fill(self._holes.pop(next(iter(self._holes))), b"")
+
+    def _whole(self, token, data):
+        place = self._holes.pop(token, None)
+        if place is not None:
+            self._web.fill(place, data)
 
     # ---- any thread --------------------------------------------------------------
     def out(self, cap, seg=None):
@@ -118,7 +139,7 @@ class Out:
     def __init__(self, engine, cap):
         self._engine, self.cap = engine, cap
         self._lock = threading.Lock()
-        self._i, self._err, self._ended = 0, "", False
+        self._i, self._err, self._ended, self._notes = 0, "", False, []
 
     def fail(self, err):
         with self._lock:
@@ -130,11 +151,19 @@ class Out:
                 return
             if text is None:
                 self._ended = True
-                self._engine.post("voice_done", cap=self.cap, spoke=self._i > 0, err=self._err)
+                self._engine.post("voice_done", cap=self.cap, spoke=self._i > 0, err=self._err,
+                                  notes=self._notes or None)
                 return
             line = json.loads(text)
             if line.get("type") == "error":
                 self._err = self._err or str(line.get("error"))[:160]
+                return
+            if line.get("type") == "whole":        # the website's place for a clip coming whole, later
+                self._engine.post("voice_hole", cap=self.cap, token=line.get("token"))
+                return
+            if line.get("type") == "note":         # what was decided for a clip: told with the caption's end
+                if len(self._notes) < 64:
+                    self._notes.append({k: v for k, v in line.items() if k != "type"})
                 return
             self._engine.post("voice_line", cap=self.cap, i=self._i, line=line)
             self._i += 1
