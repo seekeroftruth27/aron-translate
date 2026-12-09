@@ -1,5 +1,84 @@
 # Changelog
 
+## [v3.1.0] — 2026-12-08
+
+**A fast preacher no longer leaves the voice half a minute behind**, and Áron can speak each
+speaker's lines in his own voice, chosen for him in a table of the speakers it knows. Most of
+the rest comes from the evening service of 2026-12-06, where four things went wrong at once.
+The captions and their translation are made exactly as in 3.0.0. Nothing to change in `.env`
+to update.
+
+### Fixed
+- **No voice for the first 43 minutes.** The voice `.env` names (`CT_EL_VOICE`) had a `1` where
+  the voice's id has an `l`, so every line came back "voice not found" and nothing was said (the
+  same cost 19 minutes on 12-01). **Default** is now the voice used last, then `.env`'s, then the
+  first on the account; a voice the account does not have is skipped and the line is said in the
+  next one; the voice picker shows what Default speaks with, and the health light says when a
+  voice was skipped. Switching Speech back to ElevenLabs no longer falls back to a broken voice.
+- **A session left running listened all night.** After the service, Áron kept Soniox's stream
+  open for 15 hours (Soniox ended it at its five-hour limit three times, and Áron reconnected).
+  The three-hour stop now counts captions, not any word Soniox guesses at; the check also runs
+  from Soniox's own messages; and Soniox's five-hour limit with nothing captioned for an hour
+  ends the session.
+
+- **Soniox's own voices missing from the picker, only a captured one shown.** When Soniox's list
+  of built-in voices failed to load (a timeout, a dropped connection) while its captured voices
+  listed, the picker showed only the capture, and **Default** decided the voice `.env` names
+  (Adrian) was not on the account and spoke with the capture for the rest of the run. Now the list
+  is asked twice, the last good one stands, and a list that failed in part never marks a voice as
+  gone; the health light says *Could not list the Soniox voices* with the reason, the picker keeps
+  what it had, and the page asks again every 20 s.
+
+### Added
+- **Voiceprint match: Áron knows a speaker by his voice, and can speak his lines in it.**
+  **Settings › Voice**, under Capture, keeps a table of speakers: the name you gave each one,
+  his CAM++ voiceprint, and the ElevenLabs voice and the Soniox voice you chose to speak for him
+  (the column of the Speech service in use speaks; with none chosen he is only named). Capturing
+  a voice adds its speaker, in that voice. **Learn a speaker** listens up to 30 s to whoever is
+  speaking, says as it goes whether sound is coming in, and **Stop** ends it early. Áron need not
+  be listening for either. A new speaker is named by the date and time ("2026-12-08 18:42") until
+  you type his name over it: never after a voice, which would read as Áron having recognised him. The table is kept for the
+  next service (`voiceprints.json` beside the recordings); a name can be changed in place, and ×
+  forgets a speaker and his print. Deleting a captured voice takes it out of the table and keeps
+  the speaker. Whenever a speaker in the table speaks, his name shows at the top of the page;
+  with **Voiceprint match** on, his lines are spoken in his voice, and anyone else's in the voice
+  picked. It needs about 12 s of him to be sure, and hands back as soon as someone else speaks,
+  or after a song. Replayed over six services, a pastor captured on another Sunday was in his
+  own voice for 97% of his speech, and nobody else ever was; on 6 Dec it switched to the pastor
+  half a minute before the operator did by hand. The voiceprint model (CAM++, 16 MB) runs in the
+  operator's browser, and the prints stay on that computer. A capture that is mostly music or a
+  quiet room is refused now: its clone would not sound like him either.
+- **A fast preacher no longer leaves the voice half a minute behind.** **Settings › Voice ›
+  When behind** chooses what the voice gives up; the wall keeps every word whichever you pick.
+  - *Say it shorter* (the default): when the voice would start a long sentence more than 6 s
+    late, the server has it said shorter first -- words cut, the meaning and any Bible verse
+    kept, never a negation dropped -- by Claude Sonnet 5.5 (Terra without an Anthropic key).
+    Past 12 s late, a sentence that matters little (Luna judges, with an OpenAI key) is left out.
+  - *Leave out what matters least*: past 12 s late, only that.
+  - *Leave out what is 30 s late*: as before, whatever sentence would start 30 s late.
+
+  The voice now reaches 1.1x by 10 s behind and 1.2x by 18 s (it was 12 s and 26 s): 1.1x a
+  soft limit, 1.2x the hard one. Replayed on 12-06's guest, who needed 1.31x, with *Say it
+  shorter*: 90% of sentences within 24 s of his first word (37 s), 4% of the speech left out,
+  none of it the sermon's main points (9%, five that were), past 1.1x a fifth of the time (four
+  fifths). Only a checked line of the sentence's own words can reach the voice: anything else,
+  and the sentence is said whole. **The recording and the website still get every sentence
+  whole**: a sentence the room heard shorter or not at all is made whole as well (the recording
+  notes what the room heard instead), which on a sermon like 12-06's costs about 40% more voice
+  characters while the voice is behind. The record shows each sentence said shorter or left out,
+  and Luna's score of every sentence. `CT_VOICE_SHORTEN=off` turns the server's part off.
+- **The health light**, beside the name when anything is wrong anywhere in the pipe —
+  *No sound is coming in* (the feed is silent: restarting Áron will not help), Soniox's stream
+  lost, the voice or the translator failing, an output not getting captions through, the
+  recording full, nothing captioned for 20 minutes, the link to the server lost, the microphone
+  or the voice's output failing, the voice far behind the speaker. Click it for what to do;
+  **Dismiss** hides a warning on that page until it changes, or clears and comes back.
+- **One Áron at a time.** Starting the program again while it runs opens the running one,
+  instead of a second server on the next port. Only the page that is listening plays the voice;
+  Start in a second window asks first, and the first window stands down instead of taking the
+  service back. Another Áron on this computer, or (with `CT_LAN=1`) on the network, is on the
+  health light, red when both are listening.
+
 ## [v3.0.0] — 2026-12-01
 
 **Áron 3: the server runs the service.** It holds the transcript, decides the captions, the
