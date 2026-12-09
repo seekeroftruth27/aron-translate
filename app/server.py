@@ -94,7 +94,7 @@ from flask_sock import Sock
 import costs
 import outbound
 import voice_director
-from aron import (engine as aron_engine, guard, hub as aron_hub, soniox as aron_soniox,
+from aron import (engine as aron_engine, guard, hub as aron_hub, soniox as aron_soniox, speaker as aron_speaker,
                   transcript as aron_transcript)
 from synthesize import AUDIO_MIME, EL_TTS_MODEL, synthesize_bytes
 from translate_claude import ascii_key_problem, DEFAULT_TARGET_LANG, TARGET_LANGUAGES
@@ -109,7 +109,7 @@ from aron.outputs.propresenter import (CT_PROPRESENTER_COLS, CT_PROPRESENTER_LIN
                                        CT_PROPRESENTER_TYPE_MS, CT_PROPRESENTER_TYPE_WORDS,
                                        CT_PROPRESENTER_URL, PROJECT_CAPABLE, PROJECT_TYPING)
 from aron.tts import (_prewarm_tts, _tts_opts, _voice_can, DEFAULT_TTS_PROVIDER, EL_STABILITY, EL_VOICE_MODE,
-                      SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, TTS_SEM, VOICE_DELAY_S)
+                      SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, TTS_SEM, VOICE_DELAY_S, VOICE_PICK)
 from aron.hearing import _ears_wanted, _soniox_config, SONIOX_WS_URL
 from aron.translate import _check_pins, _warm_mt
 from aron.voices import (_el_delete_voice, _el_voices, _elevenlabs_clone, _elevenlabs_voices, _soniox_clone,
@@ -118,7 +118,7 @@ from aron.voices import (_el_delete_voice, _el_voices, _elevenlabs_clone, _eleve
 from aron.attendant import _verse_enable, _verse_live, _verse_status
 from aron.status import _caps, _key_health, _netdiag, _pipeline_env
 from aron.channel import (_Hears, _page_gone_later, _PROJ_SEEN, _sample_now, _session_files, _session_rec,
-                          _stream_opened, ENGINE, RECORD, WALL)
+                          _stream_opened, ENGINE, PRINTS, RECORD, TRANSCRIPT, WALL)
 
 PORT = int(os.environ.get("CT_PORT", "5000"))
 
@@ -405,6 +405,13 @@ def _engine_stream(ws, hello, gen):
     try:
         while True:
             data = ws.receive(timeout=1)
+            if src.taken_by is not None:          # another page's stream took its place (aron/transcript.py)
+                stopped = True
+                try:
+                    ws.send(json.dumps({"taken": src.taken_by}))
+                except Exception:
+                    pass
+                break
             if data is None:
                 continue
             if isinstance(data, (bytes, bytearray)):
@@ -476,6 +483,12 @@ def speak_ep():
     return jsonify(audio=base64.b64encode(clip).decode("ascii"), mime=AUDIO_MIME)
 
 
+@app.route("/instance")
+def instance_ep():
+    """Which program answers here: the launcher asks before starting a second Aron (launcher.py)."""
+    return jsonify(app="aron", version=APP_VERSION, port=PORT, listening=bool(TRANSCRIPT is not None and TRANSCRIPT.listening))
+
+
 @app.route("/voices")
 def voices_ep():
     """Voices for the in-app voice dropdown (cached 5 min), for whichever
@@ -488,9 +501,16 @@ def voices_ep():
         # capturing one for this service, it's the one they mean to use.
         cloned, cerr = _soniox_cloned_voices()
         ready = [v for v in cloned if v.get("status") == "ready"]
-        return jsonify(voices=ready + vs, **({"error": err or cerr} if (err or cerr) else {}))
+        return jsonify(voices=ready + vs, **_voice_default("soniox"), **({"error": err or cerr} if (err or cerr) else {}))
     vs, err = _elevenlabs_voices()
-    return jsonify(voices=vs, **({"error": err} if err is not None else {}))
+    return jsonify(voices=vs, **_voice_default("elevenlabs"), **({"error": err} if err is not None else {}))
+
+
+def _voice_default(provider):
+    """What "Default" speaks with now (the voice used last, .env's, or the account's first), and
+    a .env voice the account does not have (aron/voice_pick.py), for the picker to say so."""
+    d, missing = VOICE_PICK.default(provider), VOICE_PICK.env_missing(provider)
+    return {**({"default": d} if d else {}), **({"env_missing": missing} if missing else {})}
 
 
 @app.route("/voice-clone", methods=["POST"])
@@ -562,11 +582,54 @@ def voice_clone_delete_ep(voice_id):
             return jsonify(error="ElevenLabs not configured"), 503
         ok, err = _el_delete_voice(voice_id)
         _el_voices["data"] = None
+        if ok:
+            PRINTS.unmap("elevenlabs", voice_id)         # the voice gone: no speaker is spoken in it
         return jsonify(ok=True) if ok else (jsonify(error=err or "delete failed"), 502)
     if not os.environ.get("SONIOX_API_KEY"):
         return jsonify(error="Soniox not configured"), 503
     ok, err = _soniox_delete_voice(voice_id)
+    if ok:
+        PRINTS.unmap("soniox", voice_id)
     return jsonify(ok=True) if ok else (jsonify(error=err), 502)
+
+
+@app.route("/voiceprints", methods=["GET", "POST", "PATCH", "DELETE"])
+def voiceprints_ep():
+    """Settings › Voice › Voiceprint match: the table of speakers (aron/speaker.py). Each has the
+    name the operator gave him, his CAM++ voiceprint, and the ElevenLabs and Soniox voices chosen
+    to speak for him. The page makes a print (app/static/operator/speaker.js) when a voice is
+    captured, or when the operator presses Learn while the speaker talks.
+
+    GET: {model, speakers: [{id, name, voices: {elevenlabs, soniox}, added, from, speech_s}]} (no prints).
+    POST {name?, print: [512 numbers], speech_s, from, voices?}: a new speaker, named by the date
+    and time he was made unless a name is given.
+    PATCH {id, name?, voices?: {provider: voice_id or null}}: rename him, or choose his voices.
+    DELETE ?id=: forget him."""
+    if request.method == "GET":
+        return jsonify(model=aron_speaker.MODEL, speakers=PRINTS.listing())
+    if request.method == "DELETE":
+        ok = PRINTS.remove((request.args.get("id") or "").strip())
+        return jsonify(ok=ok, speakers=PRINTS.listing())
+    d = request.get_json(silent=True) or {}
+    if not isinstance(d, dict):
+        return jsonify(error="not an object"), 400
+    try:
+        if request.method == "PATCH":
+            row = PRINTS.update(str(d.get("id") or ""), name=d.get("name"), voices=d.get("voices"))
+            print(f"[speaker] {row['id']}: {row['name']!r}, voices {row['voices']}", flush=True)
+            return jsonify(ok=True, speakers=PRINTS.listing())
+        if d.get("model", aron_speaker.MODEL) != aron_speaker.MODEL:
+            return jsonify(error=f"a print of another model ({d.get('model')!r})"), 400
+        row = PRINTS.add(d.get("name"), d.get("print"),
+                         source=d.get("from") if d.get("from") in ("capture", "learn") else "learn",
+                         speech_s=d.get("speech_s"), voices=d.get("voices"))
+    except KeyError:
+        return jsonify(error="no such speaker"), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    print(f"[speaker] new speaker {row['id']} ({row['name']!r}, {row['from']}, {row['speech_s']} s of speech, "
+          f"voices {row['voices']})", flush=True)
+    return jsonify(ok=True, id=row["id"], speakers=PRINTS.listing())
 
 
 # ---- the outputs (aron/outputs/) ---------------------------------------------

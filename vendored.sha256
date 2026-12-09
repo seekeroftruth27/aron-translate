@@ -1,3 +1,4 @@
+309ce4c5daefd2febb99ef4f85ed2b93f3f7b2b5b5945cc2cb476588891d261a  app/models/voiceprint-campp.onnx
 1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19  app/models/yamnet.onnx
 b03d48f9ebe23f69ea825193de7e736934086a12410f0af47babe897b78bc0d3  app/models/yamnet_class_map.csv
 30dd851d9c00622940500f71ddd2ff8820c5cb65270816080175b958705385a8  app/vad/ort-wasm-simd-threaded.mjs

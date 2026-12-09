@@ -79,7 +79,10 @@ class Text{
   constructor(t){ this.nodeType=3; this.nodeValue=String(t); this.parentNode=null; }
   get textContent(){ return this.nodeValue; }
   set textContent(t){ this.nodeValue=String(t); }
-  remove(){ if(this.parentNode) this.parentNode.removeChild(this); }
+  remove(i){                                     // select.remove(i) takes out its option i
+    if(this.localName==='select' && i!==undefined){ const o=this.options[i]; if(o) o.remove(); return; }
+    if(this.parentNode) this.parentNode.removeChild(this);
+  }
 }
 class ClassList{
   constructor(el){ this.el=el; }
@@ -134,7 +137,10 @@ export class Elem{
   }
   removeChild(n){ const i=this.childNodes.indexOf(n); if(i>=0) this.childNodes.splice(i,1); n.parentNode=null; return n; }
   replaceChildren(...ns){ for(const n of this.childNodes) n.parentNode=null; this.childNodes=[]; this.append(...ns); }
-  remove(){ if(this.parentNode) this.parentNode.removeChild(this); }
+  remove(i){                                     // select.remove(i) takes out its option i
+    if(this.localName==='select' && i!==undefined){ const o=this.options[i]; if(o) o.remove(); return; }
+    if(this.parentNode) this.parentNode.removeChild(this);
+  }
   contains(n){ for(;n;n=n.parentNode) if(n===this) return true; return false; }
   get textContent(){ return this.childNodes.map(n=>n.textContent).join(''); }
   set textContent(t){ for(const n of this.childNodes) n.parentNode=null; this.childNodes=[]; if(t!==''&&t!=null) this.appendChild(new Text(t)); }

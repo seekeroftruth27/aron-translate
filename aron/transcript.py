@@ -31,7 +31,7 @@ Events, on the topic `transcript`:
     transcript.note     {lat: [key, ms]} | {reason} | {light: [state, text]} | {cache: [cache, model]}
     transcript.state    {listening, session, client, audio, caps, direction, auto_flip, home, router, stream, stopped?}
                                              audio: a page's audio socket is on it; caps: the newest caption's number;
-                                             stopped: why it stopped ("idle" and "flat": by itself, _idle)
+                                             stopped: why it stopped ("idle" and "flat": by itself, _idle_check)
     snapshot            {state, from, rows, live, held, editable}   the rows since the last Clear, from
                                              row `from`; editable: {n: cap} of the translator's captions
 Commands: transcript.clear {upto, wall?} (wall: the wall alone), direction.swap, transcript.edit
@@ -47,8 +47,10 @@ from .pipeline.core import Pipeline
 from .pipeline.model import Config
 
 GONE_S = 30.0                      # a listening page's audio away this long: it has stopped
-IDLE_MIN = 180                     # no speech this long: listening stops (a session left running)
+IDLE_MIN = 180                     # no caption this long: listening stops (a session left running)
 FLAT_MIN = 20                      # the input dead flat this long: listening stops (nothing comes in)
+QUIET_WARN_MIN = 20                # no caption this long, not held: the health light says so
+LONG_QUIET_MIN = 60                # Soniox ended its stream at its length limit, no caption this long: stop
 IDLE_CHECK_S = 10.0
 CAPS_MAX = 2 ** 53 - 1              # the page counts its captions from the time it loaded
 INK_KEEP = 50                      # a translator's batches, their words' times, until their captions
@@ -75,16 +77,19 @@ def _int(x, lo=0, hi=10 ** 9):
 
 class Transcript:
     def __init__(self, engine, wall, record=None, voice=None, mic=None, providers=None, env=lambda: {},
-                 can_say=lambda params, lang: True, journal=None, log=print, run=None, models=None):
+                 can_say=lambda params, lang: True, journal=None, log=print, run=None, models=None, health=None):
         """providers: {route, quote, translate}(body, dropped) -> the answer, or None for nothing;
         dropped is an Event set when it is no longer waited for. translate_stream(body, dropped):
         a translator's answer, its lines one by one. history(body). env(): the .env's
         part of the pipeline's Config. can_say(params, lang): the voice can say it. run(fn): where
-        a provider's call is made (a few threads of its own). models: the cut classifier's weights."""
+        a provider's call is made (a few threads of its own). models: the cut classifier's weights.
+        health: what this says is wrong goes there (aron/health.py)."""
         self._e, self._wall, self._record, self._voice, self._mic = engine, wall, record, voice, mic
         self._providers, self._env, self._can_say, self._journal, self._log = providers or {}, env, can_say, journal, log
-        self._models = models
+        self._models, self._health = models, health
         self._run = run or ThreadPoolExecutor(8, thread_name_prefix="transcript").submit
+        self._said_at, self._segs, self._checked = 0.0, 0, 0.0   # the last caption (or Start, or a hold let go)
+        self._failed_at = collections.deque(maxlen=20)             # a translator's failures, when
         self.pipe, self.sid, self.client, self.src, self._conn = None, None, None, None, None
         self.listening, self.stopped = False, None
         self._gen, self._calls, self._said = 0, {}, {}           # gen: which pipeline; its calls; caption -> (voice id, row)
@@ -120,6 +125,8 @@ class Transcript:
         self._page = {"voice": e.get("voice") if isinstance(e.get("voice"), dict) else {},
                       "out": e.get("out") if isinstance(e.get("out"), dict) else {}}
         if self.src is not None and self.src is not src:
+            if str(e.get("client") or "") != (self.client or ""):
+                self.src.taken_by = str(e.get("client") or "")   # its page is told, and stands down
             self.src.end()                               # the newest wins (design question 3)
         self.src, self._conn = src, None
         self._e.cancel("transcript gone")
@@ -134,6 +141,8 @@ class Transcript:
             self.listening, self.stopped = True, None
             self._do("mic", mode=self._mode)
             self._do("start")
+            self._said_at, self._segs = self._now(), 0
+            self._say_health("stopped")
             self._idle()
         elif self.pipe.held:
             src.shut()                                   # only the newest few seconds are kept
@@ -221,24 +230,60 @@ class Transcript:
             self._do("stop")
         if self.src is not None:
             self.src.shut()
+        for key in ("stream", "quiet"):
+            self._say_health(key)
 
+    # ---- a session left running ----------------------------------------------------------------
+    # It stops by itself, so it cannot spend credits for days: after IDLE_MIN with no caption
+    # (a held stretch is none), or FLAT_MIN with nothing coming in. A caption, not a word:
+    # 2026-12-06 listened to an empty church for 15 hours, Soniox ending its stream at its
+    # five-hour limit three times, while the old rule (no word of any kind) never fired. So
+    # whatever it was that kept "speech" alive, captions are what count now; the check also
+    # runs from Soniox's own messages, so it cannot stop running while they are paid for; and
+    # Soniox's length limit, met with nothing said for LONG_QUIET_MIN, ends the session.
     def _idle(self):
-        """A session left running stops by itself, so it cannot spend credits for days: after
-        IDLE_MIN with no speech (a held stretch is none), or FLAT_MIN with nothing coming in."""
-        def check():
-            if not self.listening or self.pipe is None:
-                return
-            if self._now() - self.pipe.spoke_at > IDLE_MIN * 60_000:
-                why, said = "idle", f"idle {IDLE_MIN} min"
-            elif self._mic is not None and self._mic.flat_for() > FLAT_MIN * 60:
-                why, said = "flat", f"no sound {FLAT_MIN} min"
+        self._checked = self._now()
+        self._e.timer("transcript idle", IDLE_CHECK_S, self._idle_check)
+
+    def _quiet_ms(self):
+        """How long nothing has been captioned (since Start, or a hold let go, if later): _do
+        notes each caption as the pipeline makes it."""
+        return self._now() - self._said_at
+
+    def _idle_check(self):
+        self._checked = self._now()
+        if not self.listening or self.pipe is None:
+            return
+        quiet = self._quiet_ms()
+        if quiet > IDLE_MIN * 60_000:
+            why, said = "idle", f"nothing captioned for {IDLE_MIN // 60} h"
+        elif self._mic is not None and self._mic.flat_for() > FLAT_MIN * 60:
+            why, said = "flat", f"no sound for {FLAT_MIN} min"
+        else:
+            if quiet > QUIET_WARN_MIN * 60_000 and not self.pipe.held:
+                self._say_health("quiet", "warn", f"Listening, but nothing captioned for {round(quiet / 60_000)} min",
+                                 f"If the service is over, press Stop. Listening stops by itself after {IDLE_MIN // 60} h.")
             else:
-                self._e.timer("transcript idle", IDLE_CHECK_S, check)
-                return
-            self._log(f"[transcript] auto-stopped — {said}", flush=True)
-            self._stop(why)
-            self._tell()
-        self._e.timer("transcript idle", IDLE_CHECK_S, check)
+                self._say_health("quiet")
+            self._e.timer("transcript idle", IDLE_CHECK_S, self._idle_check)
+            return
+        self.auto_stop(why, said)
+
+    def auto_stop(self, why, said):
+        self._log(f"[transcript] auto-stopped — {said}", flush=True)
+        self._fx_log("warn", f"listening stopped by itself: {said}")
+        self._stop(why)
+        self._say_health("stopped", "warn", f"Listening stopped by itself: {said}",
+                         "Press Start when there is something to caption.", ttl_s=6 * 3600)
+        self._tell()
+
+    def _say_health(self, key, level=None, text="", hint="", ttl_s=None):
+        if self._health is None:
+            return
+        if level:
+            self._health.set(key, level, text, hint, ttl_s)
+        else:
+            self._health.clear(key)
 
     # ---- Soniox's stream ------------------------------------------------------------------------
     def _heard(self, src, conn, ev, **data):
@@ -254,11 +299,17 @@ class Transcript:
             return
         elif ev == "msg":
             self._do("soniox", msg=data["msg"], audio=data["audio"])
+            if self._now() - self._checked > 3 * IDLE_CHECK_S * 1000:
+                self._idle_check()                         # its timer is late: Soniox's messages cost money
         elif ev == "ear":
             self._do("ear", seq=data["seq"], name=data["name"], text=data["text"])
         elif ev == "lost":
             self._lose()
             n, why = data["tries"], data["why"]
+            quiet = self._quiet_ms()
+            if self.listening and "too long" in str(why).lower() and quiet > LONG_QUIET_MIN * 60_000:
+                return self.auto_stop("idle", f"Soniox ended its stream at its length limit, "
+                                              f"nothing captioned for {round(quiet / 60_000)} min")
             if n <= 3 or n % 12 == 0:                      # about one line a minute in a long outage
                 self._fx_log("warn", f"Soniox stream lost ({why}) — reconnecting in {data['wait_ms'] / 1000:g} s (try {n})")
             self._light("reconnecting", f"Captions have stopped: {why}. Reconnecting to Soniox, try {n}")
@@ -266,6 +317,11 @@ class Transcript:
 
     def _light(self, state, text):
         self._stream = {"state": state, "text": text}
+        if state == "reconnecting":
+            self._say_health("stream", "error", text.replace("Captions have stopped: ", "No captions: Soniox stream lost: "),
+                             "Usually the network or Soniox itself. Aron keeps reconnecting by itself.")
+        else:
+            self._say_health("stream")
 
     # ---- the pipeline ---------------------------------------------------------------------------
     def _now(self):
@@ -279,6 +335,8 @@ class Transcript:
             self._journal("pipe", {"gen": self._gen, "now": now, "wall": wall, "what": what, "data": data})
         for e in self.pipe.handle(now, wall, what, **data):
             getattr(self, "_fx_" + e[0])(*e[1:])
+        if self.pipe is not None and self.pipe.segments != self._segs:
+            self._segs, self._said_at = self.pipe.segments, now         # a caption: not idle
         waiting = len(self.pipe.pump.pending) if self.pipe is not None else 0
         if waiting != self._waiting:                      # the header's "waiting" for the translator
             self._waiting = waiting
@@ -353,6 +411,12 @@ class Transcript:
 
     def _fx_failed(self, n, text):
         self._e.hub.publish("transcript", "transcript.failed", {"n": n, "text": text})
+        now = self._now()
+        self._failed_at.append(now)
+        recent = sum(1 for t in self._failed_at if now - t < 300_000)
+        if recent >= 3:
+            self._say_health("translator", "warn", f"The translator failed {recent} times in 5 minutes",
+                             "Those lines kept Soniox's translation. Another model in Settings may do better.", ttl_s=300)
 
     def _fx_revised(self, seq, text):
         self._e.hub.publish("transcript", "transcript.revised", {"seq": seq, "text": text})
@@ -506,8 +570,9 @@ class Transcript:
         self._log(f"[transcript] pipeline: {text}", flush=True)
 
     # ---- the voice -----------------------------------------------------------------------------
-    def _voiced(self, vcap, line, spoke=None, err=None):
-        """A spoken caption's audio, timed on its row as the page timed it (scorecard: voice)."""
+    def _voiced(self, vcap, line, spoke=None, err=None, notes=None):
+        """A spoken caption's audio, timed on its row as the page timed it (scorecard: voice); with
+        what was decided for each of its clips: Luna's score, said shorter, left out (aron/voice.py)."""
         s = self._spoke.get(vcap)
         if s is None:
             return
@@ -521,6 +586,7 @@ class Transcript:
                 return
             s[4] = True
             v["first"] = round(self._now() - at)
+            self._say_health("voice")
             if line.get("in_ms") is not None:
                 v["in"] = line["in_ms"]
             if line.get("ttfb_ms") is not None:
@@ -528,8 +594,12 @@ class Transcript:
         else:
             del self._spoke[vcap]
             v["end"] = round(self._now() - at)
+            if isinstance(notes, list) and notes:
+                v["clips"] = notes
             if err:
                 v["err"] = str(err)[:80]
+                self._say_health("voice", "error", f"The voice is failing: {str(err)[:140]}",
+                                 "Check Settings › Voice: the voice picked, and the service's key.", ttl_s=120)
         self._fx_row(j, n in self._view)
 
     def _player(self, d, t=None):
@@ -571,7 +641,10 @@ class Transcript:
         if state["mode"] != self._mode:
             self._mode = state["mode"]
             why = next((d.get("why") for k, d in reversed(getattr(self._mic, "did", [])) if k == "mode"), "")
+            held = self.pipe is not None and self.pipe.held
             self._do("mic", mode=self._mode, why=why or "")
+            if held and not self.pipe.held:
+                self._said_at = self._now()                # the held stretch is not silence
             self._tell()
 
     # ---- what is told ------------------------------------------------------------------------------

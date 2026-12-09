@@ -3,7 +3,7 @@
 import {$, autoModeBox, autoPrayerBox, cloneAccent, cloneCapture, cloneDel, cloneStrength, cloneTest,
         delayEl, deviceSel, earsBox, elVoice, exprTags, gainEl, gainV, langBtn, modelSel, paceEl, paceV,
         ppStream, routerBox, speedEl, speedV, steadyBox, sxModelSel, sxVoice, ttsBox, ttsOutSel, ttsProv,
-        webStream} from './dom.js';
+        voiceFit, voiceprintMatch, webStream} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {renderLatency, renderStageLat} from './latency.js';
@@ -17,7 +17,7 @@ import {optText} from './record.js';
 import {recAutoBox, recBox} from './recording.js';
 import {renderLinesSeg, wallDwell, wallHighlight, wallLines, wallWps} from './outputs.js';
 import {cloneMsg, deleteCapturedVoice, reflectCloneButtons, reflectTtsProvider, startVoiceCapture,
-        testCapturedVoice, TTS_CHOICES, ttsProvider} from './voice.js';
+        reflectFit, testCapturedVoice, TTS_CHOICES, ttsProvider} from './voice.js';
 import {rerouteAudioOut, STYLED_MIN_S, voiceDelayS, voiceStyled} from './player.js';
 
 export let earLabels={};         // ear name -> label, from /caps
@@ -113,6 +113,7 @@ function readSettings(){
            elVoice:elVoice.value,ttsOut:ttsOutSel.value,
            ears:earsWanted,
            ttsProv:ttsProv.value,sxVoice:sxVoice.value,exprTags:exprTags.checked,voiceSteady:steadyBox.checked,
+           voiceFit:voiceFit.value,voiceprintMatch:!!(voiceprintMatch&&voiceprintMatch.checked),
            cloneAccent:cloneAccent.checked,cloneStrength:cloneStrength.value,
            rec:recBox.checked,recAuto:recAutoBox.checked};
 }
@@ -166,6 +167,7 @@ function applySettings(ch){
     webstream:v=>{ if(webStream) tick(webStream,v); }, ppstream:v=>{ if(ppStream) tick(ppStream,v); },
     tts:v=>tick(ttsBox,v), ttsProv:v=>put(ttsProv,v), sxVoice:v=>put(sxVoice,v), elVoice:v=>put(elVoice,v),
     exprTags:v=>tick(exprTags,v), voiceSteady:v=>tick(steadyBox,v), ttsOut:v=>put(ttsOutSel,v), device:v=>put(deviceSel,v),
+    voiceFit:v=>put(voiceFit,v), voiceprintMatch:v=>{ if(voiceprintMatch) tick(voiceprintMatch,v); },
     sxModel:v=>put(sxModelSel,v),
     cloneAccent:v=>tick(cloneAccent,v), cloneStrength:v=>put(cloneStrength,v),
     rec:v=>tick(recBox,v), recAuto:v=>tick(recAutoBox,v),
@@ -241,6 +243,8 @@ export function loadSettings(){
   if(s.ttsOut!=null)ttsOutSel.dataset.want=s.ttsOut;
   if(s.exprTags!=null)exprTags.checked=!!s.exprTags;
   if(s.voiceSteady!=null)steadyBox.checked=!!s.voiceSteady;
+  if(s.voiceFit!=null)voiceFit.value=s.voiceFit;
+  if(s.voiceprintMatch!=null&&voiceprintMatch)voiceprintMatch.checked=!!s.voiceprintMatch;
   // Stashed rather than applied: whether clips are kept is the SERVER's state,
   // and /caps reports it -- these say what this operator last chose, and are
   // pushed back there only if they disagree (see loadCaps).
@@ -275,6 +279,7 @@ export function reflectKnobs(){
 delayEl.addEventListener('input',()=>{ delayEl.dataset.saved='1'; reflectKnobs(); saveSettings(); });
 exprTags.addEventListener('change',reflectKnobs);
 steadyBox.addEventListener('change',()=>{ reflectKnobs(); saveSettings(); });
+voiceFit.addEventListener('change',()=>{ reflectFit(); saveSettings(); });
 // Pace as three stops; the hidden #pace keeps the stop's index into PACE. The
 // Soniox stop (0) left the menu 2026-10-29: the Decision Router follows Soniox's
 // own segments anyway (see syncCutLock).
@@ -325,8 +330,8 @@ export function renderStrip(){
   // The voice's own name only: ElevenLabs names its voices "George - Warm,
   // Captivating Storyteller" or "Bogdan, voce radio/tv", a captured voice is
   // "Guest speaker · 18 Oct 20:02", and the strip has room for the name (the whole
-  // of it is in the tooltip). "Default" is the .env voice, with no name to show.
-  const full=o&&o.value ? o.textContent.replace(/^◉\s*/,'').trim() : '';
+  // of it is in the tooltip). "Default" names the voice it speaks with (voice.js nameDefault).
+  const full=!o ? '' : o.value ? o.textContent.replace(/^◉\s*/,'').trim() : (o.dataset.name||'');
   const who=full.split(/\s+[-–—·]\s+|,\s/)[0];
   $('voiceInfo').textContent=!(ttsBox.checked&&caps.tts) ? 'off' : (who?who+', ':'')+voiceLabel();
   $('voiceInfo').parentElement.title=(full?full+'\n':'')+'Change in Settings';

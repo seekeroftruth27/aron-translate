@@ -78,6 +78,7 @@
     <option value="llm">translated by a model</option>
     <option value="ears">with an extra ear's reading</option>
     <option value="edited">edited by hand</option>
+    <option value="voice">said shorter or left out by the voice</option>
     <option value="err">errors</option>
   </select></label>
   <label><input type="checkbox" id="showEv" checked> settings changes in line</label>
@@ -163,6 +164,10 @@ function evText(e){
     ? '<b>Mic pin released</b> ('+esc(e.released)+'): the Gates are in charge again'
     : '<b>Mic pinned</b> → '+esc(e.mode)+' by the operator, until the Gates agree';
   if(e.kind==='clear') return '<b>Captions cleared</b> on screen (the record keeps the rows)';
+  if(e.kind==='hearing') return e.who
+    ? '<b>Speaking</b>: '+esc(e.who)+' (voiceprint '+(e.score!=null?(+e.score).toFixed(2):'–')+')'
+      +(e.match?', the voice speaks as him':', Voiceprint match off')
+    : '<b>Speaking</b>: nobody with a voiceprint';
   return esc(e.kind);
 }
 const sets=events;
@@ -187,6 +192,15 @@ function tags(r){
   if(r.quote) out.push('<span class="chip'+(r.quote.act?' why':'')+'">quote judge: still quoted '+(+r.quote.qin).toFixed(2)
     +(r.quote.act?(r.quote.done?' · closed on the line before':r.quote.late?' · too late to close':' · would close on the line before'):'')+'</span>');
   if(r.tag) out.push('<span class="chip">voice tag: '+esc(r.tag)+'</span>');
+  // The voice's clips of this row (aron/tts.py _fit): said shorter or left out when far behind him,
+  // and Luna's score of each (Settings › Voice › When behind, but "30 s late").
+  for(const c of (r.voice&&r.voice.clips)||[]){
+    const behind=c.behind!=null?(+c.behind).toFixed(0)+' s behind':'';
+    if(c.left) out.push('<span class="chip why">voice left it out: '+behind+', mattering '+(c.imp!=null?(+c.imp).toFixed(1):'?')+' of 3</span>');
+    else if(c.now) out.push('<span class="chip">voice said it shorter: '+Math.round(100*c.now/c.chars)+'%, '+behind+'</span>'
+      +(c.said?'<div class="meta">“'+esc(c.said)+'”</div>':''));
+    if(!c.left&&c.imp!=null) out.push('<div class="meta">Luna: matters '+(+c.imp).toFixed(1)+' of 3'+(c.left||c.now||!behind?'':' · '+behind)+'</div>');
+  }
   if(r.batch) out.push('<span class="chip">'+r.batch+' rows in one call</span>');
   if(r.edits&&r.edits.length) out.push('<span class="chip edit">edited '+hms(r.edits[r.edits.length-1].at)+'</span>');
   const t=[];
@@ -218,6 +232,7 @@ const keep={
   llm:r=>r.by&&r.by!=='Soniox',
   ears:r=>(r.ears&&Object.keys(r.ears).length)||(r.ears_sent&&Object.keys(r.ears_sent).length),
   edited:r=>r.edits&&r.edits.length,
+  voice:r=>((r.voice&&r.voice.clips)||[]).some(c=>c.left||c.now),
   err:r=>r.error||r.src_kind==='err',
 };
 function render(){

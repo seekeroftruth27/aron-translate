@@ -22,11 +22,13 @@ import * as caps from './caps.js';
 import * as settings from './settings.js';
 import * as listen from './listen.js';
 import * as sensors from './sensors.js';
+import * as speaker from './speaker.js';
 import * as player from './player.js';
 import * as outputs from './outputs.js';
+import * as health from './health.js';
 
 window.aron={dom, chan, voice, status, transcript, diag, latency, record, recording, layout, languages, mic,
-             lights, attendant, caps, settings, listen, sensors, player, outputs};
+             lights, attendant, caps, settings, listen, sensors, speaker, player, outputs, health};
 
 // The caption strip is its own page, served at /projector (app/projector.html). The Project
 // button opens it in a new window: drag it to the big screen and fullscreen it (F11). The same
@@ -36,7 +38,7 @@ dom.$('helpBtn').addEventListener('click',()=>window.open('/help','_blank','noop
 
 document.addEventListener('keydown',e=>{
   if(['INPUT','SELECT','BUTTON','TEXTAREA'].includes(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey||e.repeat) return;
-  if(e.code==='Space'){ e.preventDefault(); listen.listening?listen.stop():listen.start(); }
+  if(e.code==='Space'){ e.preventDefault(); listen.userStart(); }
   else if(e.key==='h'||e.key==='H'){ record.downloadTranscriptHtml(); }
   else if(e.key==='a'||e.key==='A'){ recording.downloadRecording('zip'); }
   else if(e.key==='w'||e.key==='W'){ outputs.clearWall(); }
@@ -56,7 +58,8 @@ try { attendant.renderAttendant(); attendant.sendAttendant(); } catch(e) { conso
 // is always SPEAKING on load -- deliberately not persisted (see setServiceMode).
 mic.renderModeUI();
 try { listen.refreshDevices(); } catch(e) { console.warn('refreshDevices', e); }
-try { caps.loadCaps().finally(()=>{ layout.fitAll(true); settings.settingsSettled(); }).finally(()=>transcript.engRejoin(transcript.engHere)); }
+try { caps.loadCaps().finally(()=>{ layout.fitAll(true); settings.settingsSettled(); }).finally(()=>transcript.engRejoin(transcript.engHere))
+        .finally(()=>speaker.vpStart()); }
 catch(e) { console.warn('loadCaps', e); }
 // A first fit now, and again once the fonts are in (they change every width).
 layout.fitToWindow();

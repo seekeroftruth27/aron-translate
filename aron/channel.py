@@ -17,13 +17,14 @@ from collections import deque
 import costs
 import ears as extra_ears
 import router_gate
-from aron import (engine as aron_engine, hub as aron_hub, mic as aron_mic, record as aron_record,
-                  settings as aron_settings, transcript as aron_transcript, voice as aron_voice)
+from aron import (engine as aron_engine, health as aron_health, hub as aron_hub, instances as aron_instances,
+                  mic as aron_mic, record as aron_record, settings as aron_settings, speaker as aron_speaker,
+                  transcript as aron_transcript, tts as aron_tts, voice as aron_voice)
 from aron.clock import Clock
 from aron.outputs import propresenter as aron_pp, wall as aron_wall, web as aron_web, youtube as aron_youtube
 from aron.recorder import bare_frames
 from translate_claude import DEFAULT_MODEL
-from aron.config import _pp_int_env, APP_VERSION, HAS_OPENAI_KEY, HERE
+from aron.config import _env_on, _pp_int_env, APP_VERSION, CT_LAN, HAS_OPENAI_KEY, HERE
 from aron.session import (_req_summary, _settings_q, _settings_saver, _warnings_lock, _write_files, JOURNAL,
                           OP_SETTINGS, RECORDING, SERVER_WARNINGS, SESSION_SAVE, SESSION_TEMPLATE)
 from aron.usage import _bump_usage, _usage, _usage_lock, _usage_now
@@ -257,6 +258,10 @@ OUTPUTS = {}                # its outputs, by name
 SETTINGS = None             # the operator's settings (aron/settings.py)
 VOICE = None                # the voice on the channel (aron/voice.py), with a voice to speak in
 ENGINE = None               # the engine (aron/engine.py), and the page's one socket (/ws)
+HEALTH = None               # what is wrong right now, for the light at the top of the page (aron/health.py)
+INSTANCES = None            # other Aron pages and servers (aron/instances.py)
+PRINTS = None               # the voiceprints, each mapped to a voice (aron/speaker.py)
+SPEAKER = None              # who is speaking, by them: Settings › Voice › Voiceprint match
 
 
 # ---- the operator page went away ---------------------------------------------
@@ -448,8 +453,68 @@ def _sample():
             except Exception as exc:                       # noqa: BLE001 -- one light, not the sampler
                 print(f"[status] {name}: {str(exc)[:120]}", flush=True)
         ENGINE.post("attendant_status", value=_verse_status())
+        try:
+            _outputs_health()
+        except Exception as exc:                           # noqa: BLE001 -- one light, not the sampler
+            print(f"[status] health: {str(exc)[:120]}", flush=True)
         _sample_wake.wait(1.0)
         _sample_wake.clear()
+
+
+# What the outputs and the recording say, on the light (aron/health.py): only changes are told.
+OUTPUT_NAMES = {"propresenter": "ProPresenter", "web_text": "Web captions", "web_audio": "Web audio",
+                "youtube": "YouTube captions"}
+OUTPUT_STUCK_S = 20               # a caption waiting this long for an output: it is not getting through
+_ill = {}
+
+
+def _health_say(key, issue):
+    """issue: (level, text, hint), or None for all is well."""
+    if _ill.get(key) == issue:
+        return
+    _ill[key] = issue
+    if issue is None:
+        HEALTH.clear(key)
+    else:
+        HEALTH.set(key, *issue)
+
+
+def _outputs_health():
+    if HEALTH is None:
+        return
+    for name, out in list(OUTPUTS.items()):
+        st = out.out.state() if hasattr(out, "out") else None
+        stuck = st and st["waiting"] and st["age_s"] >= OUTPUT_STUCK_S
+        _health_say("out." + name, ("warn", f"{OUTPUT_NAMES.get(name, name)}: {st['waiting']} caption(s) waiting, "
+                                            f"the oldest {st['age_s']} s", "Check that it is running and reachable.")
+                    if stuck else None)
+    web = _RELAY_HEALTH.get("publish")
+    _health_say("out.web", ("warn", f"Web captions are not reaching your site ({web.get('err') or 'failed'})",
+                            "Check this computer's internet connection, and CT_PUBLISH_URL.")
+                if web and not web.get("ok") and time.time() - web.get("at", 0) < 120 else None)
+    rec = RECORDING.status()
+    _health_say("recording", ("warn", "The recording is full: what is spoken from here is not kept",
+                              "Save it and Clear it (Settings › Recording) to keep the rest.")
+                if rec.get("enabled") and rec.get("full") else None)
+
+
+def _shorten_trouble(why):
+    """The voice's shortener failed several times in a row (aron/tts.py on_shorten_trouble): any thread."""
+    HEALTH.set("voice.shorten", "warn", f"Long sentences could not be said shorter: {why}",
+               "While the voice is behind it says them whole. Check the Anthropic key (or OpenAI's) in .env.",
+               ttl_s=600)
+    ENGINE.post("say", level="warn", msg=f"voice: could not say sentences shorter ({why})")
+
+
+def _voice_swapped(provider, gone, used):
+    """A caption's voice was not there and the next one spoke it (aron/tts.py on_swap): any thread."""
+    pick = aron_tts.VOICE_PICK
+    a, b = pick.name(provider, gone), pick.name(provider, used)
+    who = {"elevenlabs": "ElevenLabs", "soniox": "Soniox"}.get(provider, provider)
+    HEALTH.set("voice.swap", "warn", f"The voice “{a}” is not on the {who} account: speaking with “{b}”",
+               "Pick a voice in Settings › Voice" + (" or fix CT_EL_VOICE in .env." if provider == "elevenlabs" else "."),
+               ttl_s=3600)
+    ENGINE.post("say", level="warn", msg=f"voice: “{a}” is not there; speaking with “{b}”")
 
 
 def _engine_status():
@@ -460,7 +525,7 @@ def _engine_status():
 
 
 def _channel_start():
-    global ENGINE, VOICE, SETTINGS, WALL, RECORD, MIC, FOLLOW, TRANSCRIPT
+    global ENGINE, VOICE, SETTINGS, WALL, RECORD, MIC, FOLLOW, TRANSCRIPT, HEALTH, INSTANCES, PRINTS, SPEAKER
     e = aron_engine.Engine(Clock(), lambda snap: aron_hub.Hub(Clock(), snap, APP_VERSION),
                            journal=(lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None)
     status = aron_engine.Parts(e, "status")
@@ -478,6 +543,15 @@ def _channel_start():
             e.hub.publish("attendant", "attendant.state", value)
 
     e.on("part", status.set)
+    e.on("say", lambda level, msg: e.hub.publish("log", "log", {"level": level, "msg": msg}))
+    HEALTH = aron_health.Health(e, lambda v: status.set("health", v))
+    status.set("health", HEALTH.value())
+    aron_tts.on_swap = _voice_swapped
+    aron_tts.on_shorten_trouble = _shorten_trouble
+    aron_tts.on_whole = lambda token, audio: e.post("voice_whole", token=token, data=audio)
+    PRINTS = aron_speaker.Prints(os.path.join(aron_tts.RECORDING.save_dir(), "voiceprints.json"))
+    SPEAKER = aron_speaker.Speaker(e, PRINTS, lambda v: status.set("hearing", v))
+    aron_tts.SPEAKER = SPEAKER
     e.on("attendant", attendant)
     e.on("attendant_status", attendant_status)
     e.snapshot("attendant", lambda: {"status": att["status"], "events": list(att["events"])})
@@ -507,7 +581,7 @@ def _channel_start():
     SETTINGS = aron_settings.Settings(e, OP_SETTINGS, _settings_q.put)
     threading.Thread(target=_settings_saver, daemon=True, name="settings").start()
     gates = lambda v: (v.get("autoMode") is True, v.get("autoPrayer") is True)      # noqa: E731
-    MIC = aron_mic.Mic(e, lambda m, p: SETTINGS.set({"autoMode": m, "autoPrayer": p}), gates(SETTINGS.values))
+    MIC = aron_mic.Mic(e, lambda m, p: SETTINGS.set({"autoMode": m, "autoPrayer": p}), gates(SETTINGS.values), HEALTH)
     SETTINGS.watchers.append(lambda v: MIC.set_gates(*gates(v)))
     if pp is not None and CT_PROPRESENTER_FOLLOW_MIC:
         FOLLOW = aron_pp.Follow(e, pp.out, _pp_show, _pp_look_state if CT_PROPRESENTER_LOOK else None,
@@ -525,11 +599,27 @@ def _channel_start():
     TRANSCRIPT = aron_transcript.Transcript(
         e, WALL, RECORD, VOICE, MIC, _engine_providers(), _pipeline_env,
         lambda params, lang: _voice_can(_tts_opts(params, lang), lang),
-        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights())
+        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights(),
+        health=HEALTH)
+    status.set("instances", {"pages": 0, "others": []})
+    if _env_on("CT_INSTANCES", "1"):
+        mine = aron_instances.me(int(os.environ.get("CT_PORT") or 5000), APP_VERSION)
+        beacon = None
+        if CT_LAN:                                        # the firewall already lets this program in
+            try:
+                beacon = aron_instances.Beacon(mine, _pp_int_env("CT_BEACON_PORT", aron_instances.BEACON_PORT, 1024, 65535))
+            except OSError as exc:
+                print(f"[instances] not looking on the network: {exc}", flush=True)
+        INSTANCES = aron_instances.Instances(e, HEALTH, mine, aron_instances.Registry(aron_instances.DIR, mine), beacon,
+                                             listening=lambda: bool(TRANSCRIPT is not None and TRANSCRIPT.listening),
+                                             tell=lambda v: status.set("instances", v))
+        atexit.register(INSTANCES.stop)
     ENGINE = e
     VERSE_WATCHERS.append(lambda ev: e.post("attendant", ev=ev))
     e.start()
     threading.Thread(target=_sample, daemon=True, name="status").start()
+    if INSTANCES is not None:
+        INSTANCES.start()
 
 
 def _engine_providers():

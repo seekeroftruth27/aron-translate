@@ -26,6 +26,7 @@ STUBS = """
 var NOW=1000, OUT=[], ticks=[];
 var performance={now:()=>NOW};
 var listening=false, caps={}, lastSpeechAt=0, diagOpen=false, yamState='ready', ppStream={checked:false};
+var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voiceprint (sensors.js)
 function el(){ const c=new Set(), on={};
   return {on, checked:false, dataset:{}, style:{}, textContent:'', hidden:false,
     classList:{add:x=>c.add(x), remove:x=>c.delete(x), contains:x=>c.has(x), toggle:(x,v)=>{ v?c.add(x):c.delete(x); }},

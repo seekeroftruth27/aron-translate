@@ -32,7 +32,7 @@ from witness_align import WIT_NOTE
 from aron.config import HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_XAI_KEY
 from aron.session import _server_warn
 from aron.usage import _bump_usage
-from aron.tts import (_clause_push, _clause_tts_lines, _clauses_wanted, _num, _safe_tts_chunk,
+from aron.tts import (_clause_push, _clause_tts_lines, _clauses_wanted, _matched, _num, _safe_tts_chunk,
                       _split_complete_sentences, _stream_push, _stream_wanted, _tts_opts, _voice_can,
                       EL_EXPRESSION, TTS_CAPABLE)
 from aron.hearing import _ear_clues, _hears_clip, EARS_ENABLED, HEARS_FIRST_S, parse_hints
@@ -369,7 +369,7 @@ def translate_lines(data, t_in, voice=None):
     # 9 of 22 planted mis-hears with it (validation/results/2026-10-07-haiku-5-5/).
     model_text = (unsure_turn(text, conf) if isinstance(conf, list) and model not in NO_UNSURE_HINT
                   else text)
-    tts_opts = _tts_opts(data, target_lang)
+    tts_opts, match = _matched(data, _tts_opts(data, target_lang))   # Settings › Voice › Voiceprint match
     speak = speak and _voice_can(tts_opts, target_lang)
     stream_lag = _stream_wanted(data, tts_opts) if speak else None
     clause_lag = _clauses_wanted(data, tts_opts) if speak else None
@@ -386,7 +386,8 @@ def translate_lines(data, t_in, voice=None):
     # from THIS source text, into THIS language. One sentence of the batch is
     # one clip, so the source is the batch's -- the honest attribution, and the
     # one that lets a saved transcript sit source beside translation.
-    rec_meta = {"src": text, "lang": target_lang, "t_in": t_in}
+    rec_meta = {"src": text, "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"),
+                "web": data.get("voice_seg") is not None, "matched": match["name"] if match else None}
 
     # voice_cap: the page takes this batch's audio on its socket (aron/voice.py), so
     # the answer ends at "final".

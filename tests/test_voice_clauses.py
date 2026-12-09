@@ -173,6 +173,62 @@ class ClauseVoiceTest(unittest.TestCase):
         self.assertEqual(a.wait(), "There are many things that attract us, perhaps also depending on age,")
         self.assertEqual(self.v.cuts["comma"], 1)
 
+    def test_a_clip_knows_how_far_behind_its_moment_the_voice_will_start_it(self):
+        # The page has 20 s queued; his first word of this sentence was 9 s ago with a 9 s wait,
+        # so its moment is now: the voice will start it 20 s behind.
+        a = self.v.push("And that is why we sing tonight.", KEY, 20.0, due=0.0)
+        self.assertEqual(a.wait(), "And that is why we sing tonight.")
+        self.assertAlmostEqual(a.ahead, 20.0)
+        self.assertAlmostEqual(a.behind, 20.0)
+        self.assertEqual(a.cut_at, self.clock.t)
+        self.assertEqual(a.earlier, ())
+        # its moment still 30 s off: on time, however much is queued
+        b = self.v.push("Joy to the world.", KEY, 20.0, due=30.0)
+        self.assertEqual(b.wait(), "Joy to the world.")
+        self.assertEqual(b.behind, 0.0)
+        self.assertEqual(b.earlier, ("And that is why we sing tonight.",))
+        # without a moment from the page, unknown
+        c = self.v.push("Amen.", KEY, 0.0)
+        self.assertIsNone(c.behind)
+
+    def test_the_clips_said_before_are_its_voice_and_languages_own(self):
+        self.v.push("One.", KEY, 0.0, due=0.0)
+        self.v.push("Unu.", ("voice", "eleven_v4", "ro"), 0.0, due=0.0)
+        d = self.v.push("Two.", KEY, 0.0, due=0.0)
+        self.assertEqual(d.earlier, ("One.",))
+        for i in range(10):
+            self.v.push(f"Line {i}.", KEY, 0.0, due=0.0)
+        e = self.v.push("Last.", KEY, 0.0, due=0.0)
+        self.assertEqual(len(e.earlier), vc.SAID_KEEP)
+        self.assertEqual(e.earlier[-1], "Line 9.")
+
+    def test_a_clip_said_shorter_or_left_out_takes_less_of_the_queue(self):
+        a = self.v.push("one two three four five six seven eight nine ten.", KEY, 0.0, due=0.0)
+        a.wait()
+        full = self.v._busy_until - self.clock.t                   # its ten words, at SPEECH_WPS
+        self.assertAlmostEqual(full, 10 / vc.SPEECH_WPS)
+        self.v.spoke_less(a, 5)
+        self.assertAlmostEqual(self.v._busy_until - self.clock.t, 5 / vc.SPEECH_WPS)
+        self.assertAlmostEqual(self.v._coming[-1][1], 5 / vc.SPEECH_WPS)
+        b = self.v.push("one two three four five.", KEY, 0.0, due=0.0)
+        self.assertAlmostEqual(b.ahead, 5 / vc.SPEECH_WPS)          # the next clip sees the shorter queue
+        self.v.spoke_less(a, 0)
+        self.v.spoke_less(a, 8)                                      # never grows back
+        self.assertAlmostEqual(a.speech_s, 0.0)
+
+    def test_a_shorter_clip_goes_with_the_tag_not_the_styling(self):
+        self.director.styled_answer = ("earnestly", "And that is WHY we sing.")
+        a = self.v.push("And that is why we sing tonight.", KEY, 5.0, tags=True, due=0.0)
+        a.wait()
+        self.assertEqual(self.v.speech(a, plain="That is why we sing."), ("That is why we sing.", "earnestly"))
+        self.assertIn(a.style_key, self.director.forgot)
+
+    def test_a_clip_left_out_forgets_its_tag_and_styling(self):
+        a = self.v.push("And that is why we sing tonight.", KEY, 5.0, tags=True, due=0.0)
+        a.wait()
+        self.v.forget(a)
+        self.assertEqual(set(self.director.forgot), {a.style_key, a.tag_key})
+
     def test_a_queued_voice_counts_even_once_the_clip_is_due(self):
         a = self.v.push("Are we determined to follow Him,", KEY, 6.0, due=0.5)
         self.assertFalse(resolved(a))                 # 6 s of speech ahead of it

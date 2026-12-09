@@ -33,6 +33,23 @@ test('audio, then done', ()=>{
   assert.deepEqual(ended, [[t,1,'']]);          // one clip kept for Replay
 });
 
+test('a caption the server left out ends unspoken, and the log and record say why', ()=>{
+  const [c,t]=open(); J.events.length=0;
+  say('voice.done',{cap:c, spoke:false, notes:[{chars:17, behind:14.2, imp:0.9, left:true}]});
+  assert.deepEqual(played(), []);
+  assert.ok(closed(t));
+  assert.deepEqual(ended, [[t,0,'']]);
+  assert.ok(J.log.some(e=>e.msg.includes('left out a sentence that mattered little, 14 s behind')));
+  assert.deepEqual(J.events.map(e=>[e.kind,e.behind,e.imp]), [['voice_left',14.2,0.9]]);
+});
+
+test("a clip's note that is not a left-out says nothing in the log", ()=>{
+  const [c]=open(); J.events.length=0;
+  au(c,0,'A',true); say('voice.done',{cap:c, spoke:true, notes:[{chars:90, behind:8, imp:2.1, now:50, said:'Shorter.'}]});
+  assert.equal(J.log.some(e=>e.msg.includes('left out')), false);
+  assert.deepEqual(J.events, []);
+});
+
 test('a missed slice leaves out the rest of that caption only', ()=>{
   const [a,ta]=open(), [b,tb]=open();
   au(a,0,'A'); au(a,2,'C'); au(a,3,'D'); au(b,0,'X',true);

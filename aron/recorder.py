@@ -254,9 +254,12 @@ class Recording:
             return {}
 
     # -- capture --------------------------------------------------------------
-    def add(self, audio, text="", src="", lang="", provider="", spoke_at=None):
+    def add(self, audio, text="", src="", lang="", provider="", spoke_at=None, heard=None):
         """Append one finished clip. Never raises: this runs inside the live
-        speech path, where a bookkeeping slip must not cost the room its audio."""
+        speech path, where a bookkeeping slip must not cost the room its audio.
+        `heard`: what the room heard instead, when the voice was far behind and
+        said it shorter ("" when it was left out): the recording keeps every
+        clip whole (aron/tts.py _say_whole)."""
         if not self.enabled or not audio:
             return
         try:
@@ -284,6 +287,7 @@ class Recording:
                     "dur": dur,
                     "off": self._bytes,                     # byte offset in the mp3
                     "n": len(audio),
+                    **({"heard": heard} if heard is not None else {}),
                 })
                 self._blobs.append(audio)
                 self._bytes += len(audio)
@@ -349,17 +353,20 @@ class Recording:
                        "at": "seconds since the recording opened (wall clock)",
                        "wall": "unix time the clip was voiced", "off": "byte offset in audio.mp3",
                        "n": "byte length", "text": "spoken translation",
-                       "src": "source line it came from", "lang": "target language"},
+                       "src": "source line it came from", "lang": "target language",
+                       "heard": "what the room heard instead, the voice far behind: a shorter line, or "
+                                "\"\" for nothing (only on such clips)"},
             "segments": clips,
         }, ensure_ascii=False, indent=1)
 
     def voice_track(self, start, keep=None):
-        """The voice as it was heard, on the stream's timeline: one mp3 from `start`
-        (epoch seconds, the video's 0:00), each clip placed when it was voiced
-        (`wall`) with silence in between, so it can be uploaded to the replay as
-        an extra audio language. A clip voiced while the one before it was still
-        playing follows it, as it did in the room. `keep(clip)` picks which clips
-        (one language of a bilingual service). Returns (mp3 bytes, clips placed)."""
+        """The voice on the stream's timeline: one mp3 from `start` (epoch seconds,
+        the video's 0:00), each clip placed when it was voiced (`wall`) with
+        silence in between, so it can be uploaded to the replay as an extra audio
+        language. A clip voiced while the one before it was still playing follows
+        it, as it did in the room. A clip the room heard shorter or not at all is
+        here whole. `keep(clip)` picks which clips (one language of a bilingual
+        service). Returns (mp3 bytes, clips placed)."""
         clips, blobs, _ = self._snapshot()
         out, pos, placed = [], 0.0, 0
         for c, blob in sorted(zip(clips, blobs), key=lambda cb: cb[0]["wall"]):

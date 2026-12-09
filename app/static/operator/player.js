@@ -11,6 +11,7 @@ import {listening} from './listen.js';
 import {partsToClipURL, replayURLs} from './transcript.js';
 import {jEvent} from './record.js';
 import {ttsProvider} from './voice.js';
+import {clearLocal, localIssue} from './health.js';
 
 // Routing spoken audio to a chosen output device needs HTMLMediaElement.setSinkId
 // (Chromium/Firefox, secure context only). Where unavailable, keep the default
@@ -27,7 +28,11 @@ if(!SINK_OK){
 export function applySink(a){
   const id = SINK_OK ? ttsOutSel.value : '';
   if(!id) return Promise.resolve();
-  return a.setSinkId(id).catch(e=>{ log('warn','audio output route failed: '+(e&&e.message||e)); });
+  return a.setSinkId(id).then(()=>clearLocal('voice.out'),e=>{
+    log('warn','audio output route failed: '+(e&&e.message||e));
+    localIssue('voice.out','warn','The voice cannot reach its output: '+(e&&e.message||e),
+      'Check Settings › Voice › Output: the device may be unplugged or renamed.');
+  });
 }
 
 // ---- the voice on the channel (aron/voice.py) ----------------------------------
@@ -66,7 +71,14 @@ chan.on('voice.audio',m=>{
   }
   setDot(ttsDot,'live','synthesizing');
 });
-chan.on('voice.done',m=>capEnd(m.cap,m.err));
+chan.on('voice.done',m=>{
+  // A clip the server left out: far behind him, and it mattered little (aron/tts.py _fit).
+  for(const n of m.notes||[]) if(n&&n.left){
+    log('info','voice: left out a sentence that mattered little, '+(+n.behind||0).toFixed(0)+' s behind him');
+    jEvent('voice_left',{behind:n.behind,imp:n.imp});
+  }
+  capEnd(m.cap,m.err);
+});
 // The server restarted, or events were lost: what it no longer has will not come.
 chan.on('snapshot:voice',d=>{ for(const cap of [...CAPS.keys()]) if(!d.open.includes(cap)) capEnd(cap,'the server lost it'); });
 
@@ -258,19 +270,25 @@ export function voiceDelayS(){
 //     that the pace rises toward NAT_CAP (1.1x) at NAT_HARD, and only past
 //     NAT_FAR toward NAT_MAX (1.2x) at NAT_FAR2, at most NAT_STEP a sentence, set
 //     where a sentence begins. Above NAT_CAP it comes back once under NAT_FAR; to
-//     1x only under NAT_SOFT/2, a step a sentence. The team's limits (2026-12-01):
-//     about 1.1x, 1.2x rarely (under ~5% of the time), 30 s behind acceptable, no
-//     swings. Sunday evening 2026-11-29 replayed with the pace switch fixed: 90%
-//     of sentences within 24 s of his first word (30 s with the old rise from 10
-//     s to 1.1x at 20 s), none left out, past 1.1x 2% of the time.
-//     (validation/results/2026-12-01-voice-pace)
+//     1x only under NAT_SOFT/2, a step a sentence. 1.1x is a soft limit, 1.2x the
+//     hard one (2026-12-07). Since then the server may also say a long clip shorter
+//     once it would start 6 s behind, and leave out one that matters little past
+//     12 s (Settings › Voice › When behind; scripts/voice_shorten.py), so 1.2x comes
+//     by 18 s, not 26. The numbers below are with "Say it shorter".
+//     Sunday evening 2026-12-06's fast English guest (needs 1.31x): 90% of
+//     sentences within 24 s of his first word (37 s before), 4% of the speech left
+//     out (9%, 5 sentences that carried the sermon), past 1.1x a fifth of the time
+//     (four fifths). The pace alone, on the seven services of voice_services.json:
+//     past 1.1x 3% of the time (1%), over 20 s 3.5% (4.8%); on 2026-11-29's evening
+//     90% within 22 s (24 s), past 1.1x 10% (2%).
+//     (validation/results/2026-12-07-fast-speaker, 2026-12-01-voice-pace)
 //   - Past NAT_DROP_LATE s behind a whole sentence is left out, with the rest of
 //     it, never the middle of one; a piece carrying on a sentence only past
 //     NAT_DROP_LATE + NAT_PIECE_EXTRA. The clauses voice keeps applyDrift's
 //     mid-audio skip only past NAT_SAFETY_Q s queued.
 const FOLLOW_MS=1500, SENT_END=/[.!?…。！？]["'’”“»」)\]]*\s*$/;
 const NAT_SENT_GAP=0.3, NAT_MIN_GAP=0.2, NAT_CLAUSE_GAP=0.08, NAT_EARLY=4, NAT_HOLD_OVER=1.5,
-      NAT_SOFT=6, NAT_HARD=12, NAT_CAP=1.1, NAT_FAR=20, NAT_FAR2=26, NAT_MAX=1.2, NAT_STEP=0.02,
+      NAT_SOFT=6, NAT_HARD=10, NAT_CAP=1.1, NAT_FAR=12, NAT_FAR2=18, NAT_MAX=1.2, NAT_STEP=0.02,
       NAT_DROP_LATE=30, NAT_PIECE_EXTRA=10, NAT_SAFETY_Q=45;
 export let natPace=1, natDropping=false, paceAt=[];
 // True while a ticket's first slice must wait; false to feed it (slot.lead: seconds
@@ -529,7 +547,9 @@ function maybeStart(){
   if(AU.started||!AU.el||AU.broken) return;
   if(bufEnd()<JITTER_S) return;
   AU.started=true;
-  AU.el.play().catch(e=>{ AU.started=false; log('warn','audio play blocked: '+e.message); });
+  AU.el.play().then(()=>clearLocal('voice.play'),e=>{ AU.started=false; log('warn','audio play blocked: '+e.message);
+    localIssue('voice.play','error','The voice cannot play: '+e.message,
+      'Click anywhere on this page once (the browser holds sound back until then), or check the output in Settings.'); });
 }
 // Trim what has already been spoken. `hard` is the QuotaExceeded path, which
 // must free space now rather than at the next tick.
@@ -631,8 +651,14 @@ function reflectDrift(){
   driftEl.textContent = d>1.5 ? '♪ +'+d.toFixed(0)+'s'+(curRate>1?' ×'+curRate:'') : '';
   driftEl.style.color = d>DROP_AT?'var(--danger-text)':d>RATE2_AT?'var(--warn)':'var(--text-2)';
 }
+// Far behind the speaker: on the light (health.js) until it has caught up.
+const BEHIND_SAY_S=25, BEHIND_DONE_S=10;
 setInterval(()=>{
   if(!fallbackMode){ evictBehind(false); if(AU.el) applyDrift(); }
   if(audioBusy()||driftEl.textContent) reflectDrift();
   markSpeaking();
+  const d=audioDrift();
+  if(d>BEHIND_SAY_S) localIssue('voice.behind','warn','The voice is far behind the speaker (over '+BEHIND_SAY_S+' s)',
+    'It speeds up, and past 30 s leaves sentences out. A fast speaker does this; the Soniox voice keeps up better.');
+  else if(d<BEHIND_DONE_S) clearLocal('voice.behind');
 },500);

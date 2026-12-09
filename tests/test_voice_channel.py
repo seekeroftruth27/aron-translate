@@ -19,6 +19,29 @@ def line(**kw):
     return json.dumps({"type": "audio_chunk", **kw}) + "\n"
 
 
+class Web:
+    """aron/outputs/web.py WebAudio's side, recorded."""
+    def __init__(self):
+        self.calls, self.filled = [], []
+
+    def opened(self, cap, seg):
+        self.calls.append(("opened", cap, seg))
+
+    def slice(self, cap, data):
+        self.calls.append(("slice", cap))
+
+    def done(self, cap):
+        self.calls.append(("done", cap))
+
+    def hole(self, cap):
+        self.calls.append(("hole", cap))
+        return [None]
+
+    def fill(self, place, data):
+        place[0] = data
+        self.filled.append(data)
+
+
 class VoiceRules(unittest.TestCase):
     def setUp(self):
         self.clock = FakeClock()
@@ -94,6 +117,49 @@ class VoiceRules(unittest.TestCase):
         done = {d["cap"]: d for k, d in self.got(c) if k == "done"}
         self.assertEqual({k: (d["spoke"], bool(d.get("err"))) for k, d in done.items()},
                          {"none": (False, False), "err": (False, True), "boom": (False, True), "half": (True, True)})
+
+    def test_each_clips_note_ends_its_caption_and_is_never_audio(self):
+        self.v.start()
+        c = self.join()
+        ends = []
+        self.v.watchers.append(lambda cap, line, *end: ends.append((cap, end)) if line is None else None)
+        left = {"chars": 17, "behind": 14.2, "imp": 0.9, "left": True}
+        said = {"chars": 120, "behind": 2.0, "imp": 2.4}
+        self.lines["a"] = [json.dumps({"type": "note", **left}) + "\n"]
+        self.lines["b"] = [line(seq=0, data="QQ==", last=True), json.dumps({"type": "note", **said}) + "\n"]
+        self.say(c, "a")
+        self.say(c, "b")
+        self.settle(2)
+        ev = [(k, d) for k, d in self.got(c) if k in ("audio", "done")]
+        self.assertEqual([(k, d["cap"]) for k, d in ev], [("done", "a"), ("audio", "b"), ("done", "b")])
+        done = {d["cap"]: d for k, d in ev if k == "done"}
+        self.assertEqual((done["a"]["spoke"], done["a"]["notes"]), (False, [left]))
+        self.assertEqual((done["b"]["spoke"], done["b"]["notes"]), (True, [said]))
+        self.assertNotIn("err", done["a"])
+        self.assertEqual(ends, [("a", (False, "", [left])), ("b", (True, "", [said]))])
+
+    def test_the_website_gets_a_clip_whole_in_its_place_not_the_rooms_shorter_one(self):
+        web = Web()
+        self.v = voice.Voice(self.e, self.prepare, log=lambda *a, **k: None, web=web)
+        self.e.command("voice.say", self.v.say)
+        self.v.start()
+        c = self.join()
+        self.lines["a"] = [json.dumps({"type": "whole", "token": 7}) + "\n",
+                           line(seq=0, data="QQ==", room=True, last=True),          # the room's shorter line
+                           json.dumps({"type": "note", "chars": 90, "now": 50}) + "\n"]
+        self.e.post("cmd", client=c, cid="a", name="voice.say", args={"cap": "a", "text": "hi", "web": True, "seg": "s1"})
+        self.drain()
+        self.settle(1)
+        ev = [(k, d) for k, d in self.got(c) if k in ("audio", "done")]
+        self.assertEqual([k for k, _ in ev], ["audio", "done"])            # the room still hears its line
+        self.assertNotIn("room", ev[0][1])
+        self.assertEqual(web.calls, [("opened", "a", "s1"), ("hole", "a"), ("done", "a")])   # no slice from the room
+        self.e.post("voice_whole", token=7, data=b"WHOLE")
+        self.drain()
+        self.assertEqual(web.filled, [b"WHOLE"])
+        self.e.post("voice_whole", token=7, data=b"again")                   # once only
+        self.drain()
+        self.assertEqual(web.filled, [b"WHOLE"])
 
     def test_captions_reach_the_voice_in_the_order_they_came(self):
         c = self.join()

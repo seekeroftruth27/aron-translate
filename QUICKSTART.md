@@ -35,6 +35,14 @@ Wall** (the projector's knobs, web captions, ProPresenter) and **4 Voice**. The
 lights across the top show each link of the pipe at a glance; **Download**
 (the session record, the spoken audio) sits beside them.
 
+**The health light** appears beside the name when anything is wrong anywhere in
+the pipe (nothing wrong, no light): amber is worth a look, red is broken — and red
+says what in the light itself (*No sound is coming in*, *No captions: Soniox stream lost*,
+*The voice is failing*, *Two Arons are listening*…). Click it for the list, each
+with what to do. *No sound is coming in* means the feed into the computer is
+silent (the sound desk's send, the embedded audio, a cable): restarting Áron will
+not bring it back.
+
 **How big each piece is (Pace).** Pace, in Settings › Listen, sets how much
 text goes to the translator at a time: **Pronto** (~3–7 words), **Moderato**
 (~7–10, the default), **Lento** (~10–14). Smaller pieces reach the screen
@@ -210,6 +218,8 @@ you on first run.
 | **The operator page was closed mid-service** | Reopen `http://localhost:5000` and press **Start**. The transcript comes back (within 20 minutes), and your settings, the speech recording and (within 5 minutes) the translator's context carry on. See *If the page closes mid-service* above. |
 | **`Soniox key not configured`** | Add `SONIOX_API_KEY` to `.env` and relaunch — it's the only STT engine. |
 | **Speak does nothing / "TTS not configured"** | With only a Soniox key, Speak works straight away (it defaults to the Soniox voice). If silent, **ElevenLabs** is selected under **Speech** without a voice id — switch **Speech** to **Soniox**, or add `ELEVENLABS_API_KEY` + `CT_EL_VOICE`. |
+| **The health light says a voice "is not on the account"** | The voice picked, or `CT_EL_VOICE` in `.env`, is not on your ElevenLabs account (deleted, or a typo: `1` for `l`). Áron already speaks in the next voice; pick one in **Settings › Voice**, or copy the id again from ElevenLabs. **Default** is the voice used last. |
+| **The health light says "Two Arons are listening"** (or another is running) | Two copies of Áron are open: two windows, or a second program on this computer or on another one. The room may hear two voices. Stop the one you are not using. Starting Áron again while it runs now just opens the running one. |
 | **Can't start the server — "address already in use"** | An old server is still running on port 5000. Stop it (or set `CT_PORT`) and relaunch. |
 | **Start button does nothing** | Hard-refresh the page (**Ctrl+Shift+R**). If still dead, press **F12 → Console** and read the red error. |
 | **Mic blocked / "Mic error"** | Browsers only allow mic capture over **`localhost`** or **HTTPS**. Opening the page via a LAN IP over `http://` will fail — keep it on `localhost`, or set up HTTPS before using another device. |

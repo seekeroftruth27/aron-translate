@@ -225,6 +225,30 @@ def find_free_port(start=5000, end=5100):
     raise RuntimeError("No free port found in range 5000-5100")
 
 
+def running_aron(start=5000, end=5100):
+    """An Áron already answering on this computer: {port, version, listening}, or None. A second one
+    would hear, speak and caption alongside the first (aron/instances.py). /caps answers for one
+    older than /instance (v3.0.0), whose listening it cannot say."""
+    import json
+    import socket
+    import urllib.request
+    for port in range(start, end):
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=0.3):
+                pass
+        except OSError:
+            continue
+        for path in ('/instance', '/caps'):
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{port}{path}', timeout=3) as r:
+                    d = json.load(r)
+            except Exception:          # noqa: BLE001 -- whatever else answers there, the launch goes on
+                continue
+            if isinstance(d, dict) and (d.get('app') == 'aron' or 'tts_providers' in d):
+                return {'port': port, 'version': d.get('version') or '?', 'listening': bool(d.get('listening'))}
+    return None
+
+
 def main():
     # Resolve the app directory for both source-tree and frozen builds.
     app_dir = resolve_app_dir()
@@ -233,6 +257,20 @@ def main():
         print(f"ERROR: server.py not found at {server_py}")
         input("Press Enter to exit...")
         sys.exit(1)
+
+    # Áron already running here: open it, rather than start a second one on the next port, which
+    # would listen, speak and caption alongside it. A port set by hand (CT_PORT) skips the look.
+    if not os.environ.get('CT_PORT'):
+        running = running_aron()
+        if running:
+            url = f"http://localhost:{running['port']}"
+            print(f"Áron is already running on this computer: {url} (version {running['version']}"
+                  + (", listening" if running['listening'] else "") + ").")
+            print("Opening it in the browser instead of starting a second one. This window can be closed.")
+            auto = '--autostart' in sys.argv[1:] and not running['listening']
+            webbrowser.open(url + ('/?autostart=1' if auto else ''))
+            time.sleep(10)
+            return
 
     # Find available port
     port = find_free_port()

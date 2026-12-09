@@ -102,3 +102,33 @@ test('the server is told when the page starts listening, and stops', async()=>{
   listen.stop();
   assert.ok(cmds().includes('listen.stop'));
 });
+
+test('another page takes the stream: this one stands down, and does not take it back', ()=>{
+  const n=streams().length;
+  last().say({taken:'another page'});
+  assert.equal(listen.listening, false);
+  assert.equal(statusEl.textContent, 'Another Áron window took over the service.');
+  tick(30000);
+  assert.equal(streams().length, n);                                       // no reconnect: it is the other's now
+  assert.equal(last().sent.map(x=>typeof x==='string'?JSON.parse(x):null).filter(m=>m&&m.type==='stop').length, 0);
+  assert.equal(said('another Áron window took over'), 1);
+});
+
+test('Start asks first when another page is listening', async()=>{
+  listen.stop();
+  if(!chan.ws) chan.open();
+  const w=B.sockets.filter(s=>s.url.endsWith('/ws')).at(-1);
+  w.up(); w.say({type:'welcome', protocol:1, epoch:'e9', seq:0, role:'operator'});
+  w.say({type:'transcript.state', seq:9001, at:1, data:{listening:true, session:J.id, client:'another page', audio:true}});
+  const was=globalThis.confirm;
+  let asked='';
+  globalThis.confirm=q=>{ asked=q; return false; };
+  try{
+    await listen.userStart(); await settle();
+    assert.match(asked, /already listening in another window/);
+    assert.equal(listen.listening, false);
+    globalThis.confirm=()=>true;
+    await listen.userStart(); await settle();
+    assert.equal(listen.listening, true);
+  }finally{ globalThis.confirm=was; }
+});

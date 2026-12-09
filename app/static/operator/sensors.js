@@ -146,7 +146,7 @@ export async function mdLoad(){
 }
 export function mdReset(){
   mdW=0; mdFilled=0; mdSinceRun=0; mdAcc=0; mdAccN=0;
-  mdFeat=null;
+  mdFeat=null; yamHist.length=0;
   mdRenderDiag();
 }
 // Decimate to YAM_SR with a box filter. Crude as an anti-alias, but YAMNet reads
@@ -162,6 +162,41 @@ export function mdFeed(frame,sampleRate){
       if(++mdSinceRun>=YAM_HOP && mdFilled>=YAM_WIN){ mdSinceRun=0; mdRun(); }
     }
   }
+}
+// The music and speech classes of a run: the most any frame gave either.
+function yamClasses(out){
+  const o=out[yamSession.outputNames[0]], d=o.data, nFr=o.dims[0], nCls=o.dims[1];
+  let m=0, s=0;
+  for(let f=0;f<nFr;f++){
+    const base=f*nCls;
+    for(const c of YAM_MUSIC){ const v=d[base+c]; if(v>m) m=v; }
+    for(const c of YAM_SPEECH){ const v=d[base+c]; if(v>s) s=v; }
+  }
+  return {music:m, speech:s};
+}
+// What YAMNet heard of the last `ms` (its runs every half second), for the voiceprint
+// (speaker.js): the mean of their music and speech, or null without runs.
+const YAM_HIST_MS=10000;
+export const yamHist=[];
+export function yamOver(ms){
+  const since=performance.now()-ms, h=yamHist.filter(x=>x.at>=since);
+  if(yamState!=='ready' || !h.length) return null;
+  return {music:h.reduce((a,x)=>a+x.music,0)/h.length, speech:h.reduce((a,x)=>a+x.speech,0)/h.length};
+}
+// YAMNet over a clip at 16 kHz (a capture, a Learn): [{at (its first sample), music, speech}] for
+// a frame every half second. Between the live runs, never beside one.
+export async function yamScores(x){
+  const out=[];
+  if(!yamSession) return out;
+  for(let a=0;a+YAM_WIN<=x.length;a+=YAM_HOP){
+    while(yamBusy) await new Promise(r=>setTimeout(r,20));
+    yamBusy=true;
+    try{
+      const feeds={}; feeds[yamSession.inputNames[0]]=new ort.Tensor('float32',x.slice(a,a+YAM_WIN),[YAM_WIN]);
+      out.push({at:a, ...yamClasses(await yamSession.run(feeds))});
+    }finally{ yamBusy=false; }
+  }
+  return out;
 }
 function mdSnapshot(){
   const out=new Float32Array(YAM_WIN);
@@ -180,16 +215,13 @@ async function mdRun(){
     const t0=performance.now();
     const out=await yamSession.run(feeds);
     const ms=performance.now()-t0;
-    const o=out[yamSession.outputNames[0]], d=o.data, nFr=o.dims[0], nCls=o.dims[1];
-    let m=0, s=0;
-    for(let f=0;f<nFr;f++){
-      const base=f*nCls;
-      for(const c of YAM_MUSIC){ const v=d[base+c]; if(v>m) m=v; }
-      for(const c of YAM_SPEECH){ const v=d[base+c]; if(v>s) s=v; }
-    }
+    const {music:m, speech:s}=yamClasses(out);
     const informative=Math.max(m,s)>=YAM_MIN_CONF;
     mdFeat={music:m,speech:s,raw:informative?m/(m+s):null,ms,informative};
-    micReading('music',{music:m,speech:s},performance.now());
+    const now=performance.now();
+    yamHist.push({at:now, music:m, speech:s});
+    while(yamHist.length && yamHist[0].at<now-YAM_HIST_MS) yamHist.shift();
+    micReading('music',{music:m,speech:s},now);
     mdRenderDiag();
   }catch(err){
     log('warn','music detector run failed: '+err.message);

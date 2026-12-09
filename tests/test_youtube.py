@@ -208,3 +208,24 @@ class Silence(unittest.TestCase):
         self.assertEqual(len(pad), 42 * 144)                         # round(1 / 0.024)
         self.assertAlmostEqual(secs, 42 * 0.024)
         self.assertEqual(rec.mp3_duration(pad), round(secs, 3))
+
+
+class Heard(unittest.TestCase):
+    """A clip the room heard shorter or not at all is kept whole, with what the room heard instead."""
+
+    def test_the_recording_says_what_the_room_heard_instead(self):
+        import importlib.util, json, os
+        spec = importlib.util.spec_from_file_location(
+            "recorder_h", os.path.join(os.path.dirname(__file__), "..", "aron", "recorder.py"))
+        rec = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rec)
+        frame = rec._first_frame(bytes((0xFF, 0xF3, 0x64, 0xC0)) + bytes(200))
+        audio, _ = rec.silence(frame, 0.5)
+        r = rec.Recording()
+        r.enabled = True
+        r.add(audio, text="The whole line, as he said it.", spoke_at=100.0, heard="The line.")
+        r.add(audio, text="Amen, yes?", spoke_at=101.0, heard="")
+        r.add(audio, text="A line said as it was.", spoke_at=102.0)
+        segs = json.loads(r.segments_json())["segments"]
+        self.assertEqual([s.get("heard", None) for s in segs], ["The line.", "", None])
+        self.assertEqual([s["text"] for s in segs][0], "The whole line, as he said it.")

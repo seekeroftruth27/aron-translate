@@ -34,6 +34,7 @@ of every clip does, so the clip's audio comes back on the earliest caption's
 request and the room's ordered timeline plays it in place) or rode along in an
 earlier part's clip and has nothing to say.
 """
+import collections
 import re
 import threading
 import time
@@ -56,6 +57,7 @@ FIRST_AUDIO_S = 0.7     # less the voice's first audio; else it waits MIN_WAIT_S
 MIN_WAIT_S = 0.4        # (Haiku styles in 1.8 s on median, 2.5-3 s one time in ten)
 TAG_WAIT_S = 2.5        # without styling: the page holds every clip until CT_VOICE_DELAY_S after
                         # his first word, so a short sentence cut at once can wait for its tag
+SAID_KEEP = 6           # clips remembered as what was said before the next (voice_shorten's context)
 
 _END = re.compile(r"[.!?…。！？][\"'’”“»」)\]]*\s*$")
 _COMMA = re.compile(r"[,;:—–][\"'’”»)\]]*\s*$")
@@ -75,6 +77,13 @@ class Part:
         self.queued = None          # (seconds of speech the voice had queued, when) at the cut
         self.due_at = None          # when the page will play the caption (clock), if it said
         self.speaks = False
+        # Of a part that speaks a clip, as things stood when it was cut (voice_shorten decides by them):
+        self.cut_at = None          # when (clock)
+        self.ahead = 0.0            # seconds of speech queued before it
+        self.behind = None          # how far behind its moment the voice will start it (s); None without a due
+        self.earlier = ()           # the clips said before it in this voice and language, oldest first
+        self.speech_s = 0.0         # its own speech as the queue counts it
+        self._coming = None         # its entry in ClauseVoice._coming
         self._ev = threading.Event()
 
     def _resolve(self, clip=None, tag_key=None, style_key=None):
@@ -105,7 +114,8 @@ class ClauseVoice:
         self._last = 0.0
         self._lag = (0.0, 0.0)      # the latest voice_lag, and when it came
         self._busy_until = 0.0      # when the voice will have spoken the clips cut so far
-        self._coming = []           # clips whose audio may still be on its way: (all with the page by, seconds of speech)
+        self._coming = []           # clips whose audio may still be on its way: [all with the page by, seconds of speech]
+        self._said = collections.deque(maxlen=SAID_KEEP)   # (key, clip) of the clips cut, newest last
         self.cuts = {"full stop": 0, "comma": 0, "pause": 0, "long": 0, "switch": 0}
         if ticker:
             threading.Thread(target=self._tick, daemon=True).start()
@@ -154,13 +164,18 @@ class ClauseVoice:
 
     def _reckon(self, lag):
         """The page's voice_lag counts every clip whose audio it has, so the voice is busy no
-        longer than that plus the clips whose audio may still be on its way. The count at
+        longer than that plus the clips whose audio may still be on its way, and no shorter
+        than that. The count at
         SPEECH_WPS alone is a guess, and it fell further behind with every clip when the voice
         was faster than that, or waiting: on 2026-11-29 it reached 90 s while the page had 4 s
         queued, and no comma was cut for twenty minutes."""
         now = self.clock()
-        self._coming = [(by, s) for by, s in self._coming if now < by]
-        self._busy_until = min(self._busy_until, now + lag + sum(s for _, s in self._coming))
+        self._coming = [c for c in self._coming if now < c[0]]
+        self._busy_until = min(self._busy_until, now + lag + sum(c[1] for c in self._coming))
+        # ...and no shorter than what the page has queued: a voice read slower than SPEECH_WPS, or a
+        # server started with the page's queue full, left the count short (2026-12-07: how far behind
+        # a clip will start decides whether it is said shorter, scripts/voice_shorten.py).
+        self._busy_until = max(self._busy_until, now + lag)
 
     def _slack(self):
         """Seconds until the voice needs the waiting words: what the room's voice
@@ -177,12 +192,20 @@ class ClauseVoice:
 
 
 
-    def speech(self, part):
+    def speech(self, part, plain=None):
         """(words, tag) to give the voice for a speaking part's clip: the
         director's styling if it is back in time; else the plain clip, with the
-        sentence's quick tag if the clip begins it and that is back."""
+        sentence's quick tag if the clip begins it and that is back. `plain`: the
+        clip said shorter (voice_shorten), which the styling, made for all of it,
+        does not fit: it goes with the quick tag alone."""
         if self.director is None:
-            return part.clip, None
+            return plain or part.clip, None
+        if plain is not None:
+            if part.style_key is not None:
+                self.director.forget(part.style_key)
+            tag = self.director.tag(part.tag_key, 0.3 if part.style_key is not None else TAG_WAIT_S) \
+                if part.tag_key is not None else None
+            return plain, tag
         wait = TAG_WAIT_S
         if part.style_key is not None:
             lag, at = part.queued or (0.0, self.clock())
@@ -233,17 +256,45 @@ class ClauseVoice:
                 self.director.begin_style(style_key, clip, engine, starts)
             self.director.said(clip)
         head.queued = self._lag
+        now = self.clock()
+        # How things stand for it: the speech queued ahead of it, and so how far behind
+        # its moment (his first word + the delay) the voice will start it.
+        head.cut_at, head.ahead = now, max(0.0, self._busy_until - now)
+        if head.due_at is not None:
+            head.behind = max(0.0, now + head.ahead - head.due_at)
+        head.earlier = tuple(t for k, t in self._said if k == self._key)
+        self._said.append((self._key, clip))
         # The voice will be speaking this clip before it needs the next one, and
         # the page's voice_lag cannot count it until its audio has come back.
-        now = self.clock()
         speech = len(clip.split()) / SPEECH_WPS
         self._busy_until = max(self._busy_until, now) + speech
         # Its audio is all with the page once styled, begun and made.
         ready = (STYLE_WAIT_S if style_key is not None else 0.0) + FIRST_AUDIO_S + speech / MAKE_X
-        self._coming.append((now + ready, speech))
+        head.speech_s, head._coming = speech, [now + ready, speech]
+        self._coming.append(head._coming)
         head._resolve(clip, tag_key, style_key)
         for p in parts[1:]:
             p._resolve(None)
+
+    def spoke_less(self, part, words):
+        """The voice says `words` words of this part's clip, not all of it (said
+        shorter, or left out: 0): the speech the queue counted for it shrinks, so
+        the clips after it are not reckoned further behind than they are."""
+        with self._lock:
+            less = part.speech_s - max(0, words) / SPEECH_WPS
+            if less <= 0:
+                return
+            part.speech_s -= less
+            self._busy_until -= less
+            if part._coming is not None:
+                part._coming[1] = max(0.0, part._coming[1] - less)
+
+    def forget(self, part):
+        """A clip left out: its styling and tag are not wanted."""
+        if self.director is not None:
+            for key in (part.style_key, part.tag_key):
+                if key is not None:
+                    self.director.forget(key)
 
     def flush_idle(self):
         """Waiting words whose clip the voice now needs go up to their last

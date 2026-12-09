@@ -11,6 +11,7 @@ export const webWrap=$('webWrap'), webStream=$('webStream');
 export const ppWrap=$('ppWrap'), ppStream=$('ppStream');
 export const elVoice=$('elVoice');
 export const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags'), steadyBox=$('voiceSteady');
+export const voiceFit=$('voiceFit'), voiceprintMatch=$('voiceprintMatch');
 export const sxModelSel=$('sxModel');
 export const earsBox=$('earsBox');
 export const cloneCapture=$('cloneCapture'), cloneTest=$('cloneTest'), cloneDel=$('cloneDel'),

@@ -14,7 +14,11 @@ import {pace, sonioxTranslateWanted, sxModel} from './listen.js';
 import {engSnap, engView, KEEP_ROWS, langBadge, srcRows} from './transcript.js';
 import {recAutoBox, recBox} from './recording.js';
 import {wallDwell, wallFont, wallHighlight, wallLines, wallWps} from './outputs.js';
-import {elModelId, sxModelId, ttsProvider} from './voice.js';
+import {elModelId, sxModelId, ttsProvider, voiceFitMode} from './voice.js';
+import {matchOn} from './speaker.js';
+// Settings › Voice › When behind, as the record names it (what the voice did, after the keys had their say).
+const FIT_NAMES={condense:'say it shorter, then leave out what matters least', luna:'leave out what matters least (Luna)',
+                 late:'leave out what is 30 s late'};
 import {voiceDelayS} from './player.js';
 
 // The session record (see "the session record" below): declared up here because
@@ -82,13 +86,16 @@ function jConfig(){
     if(sx){ c['Speed']=(speedEl.value/100).toFixed(2)+'×'; c['Tighten pauses']=!!caps.sx_tighten;
             if(caps.sx_voice_mode){ c['Voice mode']=caps.sx_voice_mode; }
             if(caps.sx_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
+              c['When behind']=FIT_NAMES[voiceFitMode()];
               c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
     else { c['Stability']=Math.round((caps.el_stability??0.5)*100)+'%';
            c['Expression tags']=!!caps.el_expression; c['Stream voice']=!!caps.el_stream;
            if(caps.el_voice_mode){ c['Voice mode']=caps.el_voice_mode; }
            if(caps.el_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
-             c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
+             c['When behind']=FIT_NAMES[voiceFitMode()];
+              c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
   }
+  if(tts && caps.voiceprint) c['Voiceprint match']=matchOn();
   if(caps.record && caps.tts){ c['Record speech']=recBox.checked; c['Auto-save on exit']=recAutoBox.checked; }
   return c;
 }

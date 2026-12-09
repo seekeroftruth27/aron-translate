@@ -55,6 +55,7 @@ class Source:
         self._held, self._held_ms = collections.deque(), 0.0   # (pcm, ms, at): for the next stream
         self._cap = SENT_KEEP_MS                 # before the first stream, all of it there is
         self._link, self._want, self._ended, self.tries = None, False, False, 0
+        self.taken_by = None                         # another page's stream took this one's place
         threading.Thread(target=self._work, daemon=True, name="soniox").start()
 
     # ---- the page's audio ------------------------------------------------------------

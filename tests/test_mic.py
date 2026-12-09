@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aron import engine as eng, hub, mic, settings                   # noqa: E402
+from aron import engine as eng, health, hub, mic, settings           # noqa: E402
 from aron.clock import FakeClock                                     # noqa: E402
 from aron.js import js_round, to_fixed                               # noqa: E402
 from mic_cases import BoxCases, HeldBackCases, PrayerCases           # noqa: E402
@@ -321,6 +321,63 @@ class TheInputsLevel(Engine):
         self.clock.advance(30 * 60)
         self.drain()
         self.assertEqual(self.m.flat_for(), 0)          # its readings stopped: deaf, not flat
+
+
+class NoSoundComingIn(TheInputsLevel):
+    """2026-12-06 19:28-19:32: the church's feed went silent (its livestream too), and Aron was
+    restarted four times. The light says so after SILENT_S of no sound, listening and not held."""
+
+    def setUp(self):
+        self.said = []
+        self.told = []
+        self.setup()
+
+    def setup(self, **kw):
+        self.clock = FakeClock()
+        self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s), log=lambda *a, **k: self.said.append(a[0]))
+        self.h = health.Health(self.e, self.told.append)
+        self.m = mic.Mic(self.e, health=self.h, **kw)
+        self.t = 5000.0
+
+    def test_digital_silence_is_on_the_light_and_off_again(self):
+        a = self.page()
+        self.start(a)
+        self.level(a, -35.0, 20)                         # a sermon
+        self.assertIsNone(self.h.get("input"))
+        self.level(a, -120.0, int(mic.SILENT_S) - 1)
+        self.assertIsNone(self.h.get("input"))
+        self.level(a, -120.0, 2)
+        self.assertEqual(self.h.get("input")["level"], "error")
+        self.level(a, -32.0, 1)                          # the sound is back
+        self.assertIsNone(self.h.get("input"))
+
+    def test_a_quiet_room_is_not_silence(self):
+        a = self.page()
+        self.start(a)
+        self.level(a, -72.0, 60)
+        self.assertIsNone(self.h.get("input"))
+
+    def test_held_or_stopped_it_is_not_said(self):
+        a = self.page()
+        self.start(a)
+        self.cmd(a, "mic.set", mode="singing")
+        self.level(a, -120.0, 20)
+        self.assertIsNone(self.h.get("input"))
+        self.cmd(a, "mic.set", mode="speaking")
+        self.level(a, -120.0, 1)
+        self.assertEqual(self.h.get("input")["level"], "error")    # silent all along
+        self.cmd(a, "listen.stop")
+        self.assertIsNone(self.h.get("input"))
+
+    def test_a_page_that_stops_reading_is_deaf_on_the_light(self):
+        a = self.page()
+        self.start(a)
+        self.level(a, -35.0, 3)
+        self.clock.advance(mic.DEAF_S + 1)
+        self.drain()
+        self.assertEqual(self.h.get("deaf")["level"], "warn")
+        self.level(a, -35.0, 2)                          # its readings again: the next second's look clears it
+        self.assertIsNone(self.h.get("deaf"))
 
 
 class Commands(Engine):
