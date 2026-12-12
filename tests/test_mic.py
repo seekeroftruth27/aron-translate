@@ -1,5 +1,6 @@
 """The Mic on the server: aron/mic.py and ProPresenter's box with it, against the page's own
 deciders, on the engine, and end to end through the real channel."""
+import base64
 import itertools
 import json
 import math
@@ -11,7 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aron import engine as eng, health, hub, mic, settings           # noqa: E402
+from aron import engine as eng, health, hub, mic, settings, talk, talk_weights   # noqa: E402
 from aron.clock import FakeClock                                     # noqa: E402
 from aron.js import js_round, to_fixed                               # noqa: E402
 from mic_cases import BoxCases, HeldBackCases, PrayerCases           # noqa: E402
@@ -653,6 +654,116 @@ class Gates(Engine):
         self.e.post("cmd", client=a, cid="s1", name="settings.set", args={"changes": {"gain": 3}})
         self.drain()
         self.assertEqual((self.got(a), self.m.d.last_at), ([], was))
+
+
+def packed(on, top=1.0):
+    """An embedding as the page sends it: a byte a number, 255 where `on`."""
+    return {"emb": base64.b64encode(bytes(255 if x else 0 for x in on)).decode("ascii"), "top": top}
+
+
+TALK = packed([w > 0 for w in talk_weights.W])                         # what the head hears as talk
+SONG = packed([w < 0 for w in talk_weights.W])                         # and as a song
+
+
+class Loose(Engine):
+    """Gate music on Loose: someone talking over soft music stays on."""
+
+    def setUp(self):
+        self.said = []
+        self.setup(loose=True)
+        self.a = self.page()
+        self.start(self.a)
+        self.t += 5000                                   # past the guard of the start
+
+    def over_music(self, n, voice=TALK, **more):
+        self.read(self.a, "music", n, music=0.9, speech=0.05, **voice, **more)
+
+    def test_the_head_hears_talk_and_song(self):
+        self.assertGreater(talk.talk(**TALK), 0.99)
+        self.assertLess(talk.talk(**SONG), 0.01)
+        for emb, top in ((None, None), ("not base64!", 1.0), (base64.b64encode(bytes(10)).decode(), 1.0), (TALK["emb"], -1),
+                         (TALK["emb"], float("nan")), (TALK["emb"], True), (TALK["emb"], "1")):
+            self.assertIsNone(talk.talk(emb, top), (emb, top))
+
+    def test_talk_over_music_stays_on_and_says_so(self):
+        self.over_music(20)
+        self.assertEqual((self.m.d.mode, self.m.state()["hears"]), ("speaking", "talk"))
+
+    def test_tight_mutes_the_same(self):
+        self.m.set_loose(False)
+        self.over_music(20)
+        self.assertEqual((self.m.d.mode, self.m.state()["hears"]), ("singing", "music"))
+
+    def test_a_song_mutes(self):
+        self.over_music(20, SONG)
+        self.assertEqual(self.m.d.mode, "singing")
+        self.assertEqual(self.m.moves[-1]["why"], "music — 4 music windows")
+
+    def test_drums_mean_a_song(self):
+        self.over_music(20, drums=0.5)
+        self.assertEqual(self.m.d.mode, "singing")
+        self.over_music(25)                              # 10 s after the last drums, talk again
+        self.assertEqual(self.m.d.mode, "speaking")
+
+    def test_without_an_embedding_it_is_tight(self):
+        for voice in ({}, {"emb": "?", "top": 1.0}, {"emb": TALK["emb"], "top": "x"}):
+            self.setUp()
+            self.over_music(20, voice)
+            self.assertEqual(self.m.d.mode, "singing", voice)
+        self.setUp()
+        self.over_music(1, drums="loud")                 # a reading with a malformed extra still counts
+        self.assertEqual(len(self.m.d.music.raw), 1)
+
+    def test_sure_music_mutes_inside_the_guard_on_loose_only(self):
+        for loose, want in ((True, "singing"), (False, "speaking")):
+            self.setUp()
+            self.m.set_loose(loose)
+            self.speech(self.a, 2)
+            self.m.d.last_at = self.t                    # the Mic moved just now
+            self.over_music(4, SONG)
+            self.assertEqual(self.m.d.mode, want, loose)
+
+    def test_switched_while_it_plays(self):
+        self.over_music(20)
+        self.m.set_loose(False)
+        self.over_music(8)
+        self.assertEqual(self.m.d.mode, "singing")       # Tight's newest votes were there already
+        self.t += 5000
+        self.m.set_loose(True)
+        self.over_music(8)
+        self.assertEqual(self.m.d.mode, "speaking")
+
+    def test_a_praying_room_is_not_held_over_talk_and_music(self):
+        self.setup(loose=True)
+        a = self.page()
+        self.start(a)
+        self.t += 5000
+        for _ in range(20):
+            self.read(a, "music", 2, music=0.9, speech=0.05, **TALK)
+            self.read(a, "prayer", 1, 1000, depth=0.2, harm=0.2, db=-30.0)
+        self.assertEqual(self.m.d.mode, "speaking")
+
+    def test_a_new_page_and_a_restart_keep_it(self):
+        self.cmd(self.a, "listen.stop")
+        self.start(self.a)
+        self.assertTrue(self.m.d.loose and self.m.d.music.loose)
+
+
+class LooseIsASetting(Gates):
+    def setUp(self):
+        super().setUp()
+        loose = lambda v: v.get("musicGate") == "loose"                 # noqa: E731
+        self.s.watchers.append(lambda v: self.m.set_loose(loose(v)))
+
+    def test_it_follows_the_settings(self):
+        self.assertFalse(self.m.d.loose)                 # never chosen: Tight
+        a = self.page()
+        self.e.post("cmd", client=a, cid="s1", name="settings.set", args={"changes": {"musicGate": "loose"}})
+        self.drain()
+        self.assertEqual((self.m.d.loose, self.files[-1]["settings"]["musicGate"]), (True, "loose"))
+        for bad in ("Loose", "medium", True, None):
+            with self.assertRaises(ValueError):
+                settings.check({"musicGate": bad})
 
 
 @need_js

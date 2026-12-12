@@ -1,6 +1,6 @@
 // The session record: this page's copy, the server's (aron/record.py) that it keeps in step,
 // picking a service up again on a reopened page, and the downloads.
-import {$, deviceSel, elVoice, exprTags, gainEl, modelSel, ppStream, speedEl, steadyBox, sxVoice,
+import {$, deviceSel, elVoice, musicGateSel, exprTags, gainEl, modelSel, ppStream, speedEl, steadyBox, sxVoice,
         transcript, ttsBox, ttsOutSel, ttsProv, webStream} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
@@ -58,6 +58,7 @@ function jConfig(){
     'Target languages':langs.join(' + '),
     'Follow the speaker (Auto)':autoFlip,
     'Gate music':autoMode,
+    'Talk over music':musicGateSel.value==='loose'?'Loose (let through)':'Tight (muted)',
     'Gate prayer (experimental)':autoPrayer,
     'Input device':optText(deviceSel)||'Default device',
     'Gain':gainEl.value+' dB',

@@ -64,16 +64,27 @@ test('the floor follows the feed', ()=>{
 
 test('music: the share of the music and speech classes, every half second', async()=>{
   let score={music:0.9, speech:0.05}, runs=0;
+  const emb=new Float32Array(2*1024);
+  for(let i=0;i<1024;i++){ emb[i]=i%3?0:2; emb[1024+i]=i%3?0:4; }        // frames 2 and 4: their mean is 3
+  emb[5]=0; emb[1024+5]=6;                                                // and 3 at 5 too, from one frame
   globalThis.ort={Tensor:class{ constructor(t,d,dims){ this.data=d; this.dims=dims; } },
-    InferenceSession:{create:async()=>({inputNames:['waveform'], outputNames:['scores'],
+    InferenceSession:{create:async()=>({inputNames:['waveform'], outputNames:['scores','embeddings'],
       run:async()=>{ runs++; const d=new Float32Array(2*521); for(const f of [0,1]){ d[f*521+132]=score.music; d[f*521+0]=score.speech; }
-                     return {scores:{data:d, dims:[2,521]}}; }})}};
+                     d[521+167]=0.4; d[160]=0.2;                          // a hi-hat in one frame, a snare in the other
+                     return {scores:{data:d, dims:[2,521]}, embeddings:{data:emb, dims:[2,1024]}}; }})}};
   await S.mdLoad();
   S.mdReset();
   const frame=()=>S.mdFeed(new Float32Array(4800).fill(0.01), 48000);     // 0.1 s at 48 kHz
   const hear=async seconds=>{ for(let s=0;s<seconds*10;s++){ frame(); await settle(1); } };
   await hear(1.5);
   assert.deepEqual(readings('music').map(r=>[+r.music.toFixed(2), +r.speech.toFixed(2)]), [[0.9,0.05],[0.9,0.05]]);   // its first second, then each half
+  // For Gate music on Loose: the most any drum class gave, and the embedding packed a byte a number.
+  const r=readings('music').at(-1);
+  assert.equal(+r.drums.toFixed(2), 0.4);
+  assert.equal(r.top, 3);
+  const bytes=[...atob(r.emb)].map(c=>c.charCodeAt(0));
+  assert.equal(bytes.length, 1024);
+  assert.deepEqual(bytes.slice(0, 7), [255, 0, 0, 255, 0, 255, 255]);
   score={music:0.01, speech:0.02};                              // neither clears YAM_MIN_CONF: said all the same
   await hear(0.5);
   assert.equal(readings('music').at(-1).music.toFixed(2), '0.01');

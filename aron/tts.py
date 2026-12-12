@@ -543,7 +543,9 @@ _SCORES = cf.ThreadPoolExecutor(4, thread_name_prefix="voice-imp")
 # A clip the room heard shorter or not at all is still made whole for the recording and the website
 # (2026-12-08: the archive is stitched from the recording): one at a time, after its live clip, out of
 # the voice's stitched context. on_whole(token, audio) hands the website the place kept for it
-# (aron/voice.py, aron/outputs/web.py). Any thread.
+# (aron/voice.py, aron/outputs/web.py). Any thread. It takes none of the live voice's TTS_SEM slots: it
+# is made exactly when the room is behind, and a slot it held kept a live clip waiting. _WHOLE's one
+# thread is its own bound, so the provider sees at most TTS_MAX_INFLIGHT + 1 requests at once.
 on_whole = None
 _WHOLE = cf.ThreadPoolExecutor(1, thread_name_prefix="voice-whole")
 _whole_n = itertools.count(1)
@@ -555,8 +557,7 @@ def _say_whole(token, text, opts, meta, heard, spoke_at):
     audio = b""
     try:
         provider = opts.get("provider") or TTS_PROVIDER
-        with TTS_SEM:
-            audio = b"".join(synthesize_stream(text, stats={}, **opts))
+        audio = b"".join(synthesize_stream(text, stats={}, **opts))
         tag = opts.get("el_tag") or opts.get("sx_tag")
         chars = len(text) + (len(tag) + 3 if tag else 0)
         _bump_usage(tts_chars=chars)
@@ -685,8 +686,11 @@ def _clause_tts_lines(part, opts, meta=None):
     yield from (_room_only(live) if token is not None else live)
     if whole:
         _WHOLE.submit(_say_whole, token, clip, said_opts, meta, say, spoke_at)
+    # Luna's score is only kept for the record here, so it is never waited for: it was asked before the
+    # clip was synthesized and is nearly always back by now. Waiting held this caption's next clip, its
+    # end (the website's audio goes out in caption order behind it), and its row's "end" time, up to 2 s.
     if imp is not None:
-        score = _score(imp, voice_shorten.IMP_TIMEOUT_S * 2)
+        score = _score(imp, 0)
         if score is not None:
             note["imp"] = score
     yield json.dumps({"type": "note", **note}) + "\n"

@@ -29,7 +29,7 @@ just run it) and **B. New machine** (standing it up from scratch).
 
 What a service needs is in one row: **Start listening**, **Translate into**,
 **Mic** (mute it for music), **Speak**, **Project**, **Clear wall** and, last,
-**Settings**, which holds everything else by pipeline stage: **1 Listen** (input / gain / **Pace** / **Gate music** /
+**Settings**, which holds everything else by pipeline stage: **1 Listen** (input / gain / **Pace** / **Gate music** and its **Talk over music** /
 **Extra ears**), **2 Translate** (**Model** and the **Decision Router**), **3
 Wall** (the projector's knobs, web captions, ProPresenter) and **4 Voice**. The
 lights across the top show each link of the pipe at a glance; **Download**

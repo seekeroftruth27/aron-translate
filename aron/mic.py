@@ -16,6 +16,7 @@ waits on time between readings, so the link's delays must not stretch it.
 """
 import math
 
+from . import talk as aron_talk
 from .js import js_round, to_fixed
 
 MODES = ("speaking", "singing", "prayer")
@@ -28,6 +29,13 @@ MD_ON, MD_OFF = 0.60, 0.40
 MD_MEDIAN_N, MD_ON_MS, MD_OFF_MS = 9, 2500, 1500
 MD_OFF_FAST_N = 4
 MD_FAST_ON_N, MD_FAST_ON_AT = 4, 0.8
+# Gate music on Loose lets someone talking over soft music through; on Tight (the gate as it was)
+# any music mutes. YAMNet's named classes cannot tell a voice talking over a guitar from one
+# singing with it (2026-12-08: Singing read 2% in a guest's songs, and Speech missed his voice
+# under the guitar in half his windows), so Loose lowers each window's vote by how much its
+# embedding sounds like talk (aron/talk.py), and the same median and windows decide. Not while
+# drums play: music with a drum kit is a song (the study: validation/results/2026-12-09-talk-over-music).
+DRUMS_AT, DRUMS_N = 0.3, 20        # drums this sure in one of the newest 20 windows (10 s)
 # Communal prayer, a reading every second: how deep the loudness dips between syllables,
 # and how clean the pitch is. Both low is a room. A few words of prayer on the wall are
 # fine, a speaker held back is not: one clear window blocks a hold, and a speaker coming
@@ -50,18 +58,45 @@ SILENT_DB, SILENT_S = -80.0, 8.0
 
 
 class Music:
-    """What the music detector has heard."""
+    """What the music detector has heard. Each window votes twice: as Tight, its share of music,
+    and as Loose, that share lowered as far as the window sounds like talk. `raw` is the one the
+    gate goes by."""
 
-    def __init__(self):
-        self.raw, self.score, self.on_since, self.off_since = [], 0, 0, 0
+    def __init__(self, loose=False):
+        self.votes = {False: [], True: []}
+        self.loose, self.score, self.on_since, self.off_since = loose, 0, 0, 0
+        self.raw = self.votes[loose]
+        self.drums = []
 
-    def read(self, music, speech):
+    def read(self, music, speech, talk=None, drums=None):
+        """talk: 0 (a song) to 1 (talk), or None (not known: Loose votes as Tight). drums: YAMNet's."""
+        self.drums = (self.drums + [drums or 0.0])[-DRUMS_N:]
         if max(music, speech) >= MIN_CONF:
-            self.raw = (self.raw + [music / (music + speech)])[-MD_MEDIAN_N:]
+            share = music / (music + speech)
+            free = talk is not None and max(self.drums) < DRUMS_AT
+            for loose, vote in ((False, share), (True, min(share, 1 - talk) if free else share)):
+                self.votes[loose] = (self.votes[loose] + [vote])[-MD_MEDIAN_N:]
+            self._use()
+
+    def use(self, loose):
+        """Loose or Tight from now. The other's newest votes are there already; its times start now."""
+        if loose != self.loose:
+            self.loose, self.on_since, self.off_since = loose, 0, 0
+            self._use()
+
+    def _use(self):
+        self.raw = self.votes[self.loose]
+        if self.raw:
             self.score = sorted(self.raw)[len(self.raw) >> 1]
 
     def heard(self):
+        """Music the gate would mute for, on Loose or Tight as it is."""
         return len(self.raw) >= 3 and self.score >= MD_ON
+
+    def playing(self):
+        """Music, talked over or not: what Tight would make of it."""
+        t = self.votes[False]
+        return len(t) >= 3 and sorted(t)[len(t) >> 1] >= MD_ON
 
 
 class Prayer:
@@ -113,12 +148,13 @@ def _score(windows):
 class Decider:
     """The state machine alone: no clock, no engine. What a call did is added to `did`."""
 
-    def __init__(self):
+    def __init__(self, loose=False):
         self.mode, self.by, self.manual = "speaking", "operator", False
         self.gates = {"music": False, "prayer": False}
+        self.loose = loose                               # Gate music on Loose, not Tight
         self.last_at = 0
         self.listening = False
-        self.music, self.prayer = Music(), Prayer()
+        self.music, self.prayer = Music(loose), Prayer()
         self.nudge = self.held_back = False
         self.did = []
 
@@ -126,7 +162,7 @@ class Decider:
         """A page goes on with what it had while the server was away. What it heard then is
         not known: the detectors start again."""
         gates = self.gates
-        self.__init__()
+        self.__init__(self.loose)
         self.gates, self.mode, self.by, self.manual, self.last_at, self.listening = gates, mode, by, manual, since, True
 
     def shift(self, ms):
@@ -141,14 +177,14 @@ class Decider:
     def start(self):
         """A listening session: what was heard before it is not this one's, and the
         Gates are in charge. The mode stays: it may be started muted."""
-        self.music, self.prayer = Music(), Prayer()
+        self.music, self.prayer = Music(self.loose), Prayer()
         self.manual = False
         self.listening = True
         self._remind()
 
     def stop(self):
         self.listening = False
-        self.music = Music()
+        self.music = Music(self.loose)
         self._remind()
 
     def set(self, mode, why, now):
@@ -206,9 +242,17 @@ class Decider:
             self.manual = False                          # no Auto left to hand it back to
         self._remind()
 
+    def set_loose(self, loose):
+        """Gate music on Loose or Tight. Both votes of the newest windows are kept, so it goes by
+        the other at once; how long one has stood is counted from now."""
+        if loose != self.loose:
+            self.loose = loose
+            self.music.use(loose)
+            self._remind()
+
     # ---- what the detectors hear ---------------------------------------------------
-    def hear_music(self, music, speech, now):
-        self.music.read(music, speech)
+    def hear_music(self, music, speech, now, talk=None, drums=None):
+        self.music.read(music, speech, talk, drums)
         self.decide_music(now)
 
     def hear_prayer(self, depth, harm, db, now):
@@ -224,11 +268,15 @@ class Decider:
             m.off_since, m.on_since = 0, m.on_since or now
         if m.score <= MD_OFF:
             m.on_since, m.off_since = 0, m.off_since or now
-        if self.manual or 0 <= now - self.last_at < GUARD_MS:
+        sure = len(m.raw) >= MD_FAST_ON_N and all(v >= MD_FAST_ON_AT for v in m.raw[-MD_FAST_ON_N:])
+        # On Loose, sure music mutes inside the guard too: Loose lets talk go more often, and a
+        # song begun within 5 s of that would put its first line on the wall.
+        early = 0 <= now - self.last_at < GUARD_MS and not (self.loose and sure and self.mode != "singing")
+        if self.manual or early:
             return
         pct = f"{js_round(m.score * 100)}%"
         if self.mode != "singing":
-            if len(m.raw) >= MD_FAST_ON_N and all(v >= MD_FAST_ON_AT for v in m.raw[-MD_FAST_ON_N:]):
+            if sure:
                 self._move("singing", f"music — {MD_FAST_ON_N} music windows", now, "music")   # the median may still be speech's (#220)
             elif m.on_since and now - m.on_since >= MD_ON_MS:
                 self._move("singing", "music " + pct, now, "music")
@@ -241,7 +289,7 @@ class Decider:
         """It holds only from speaking, and never over music: a song scores as prayer too.
         Its release comes before the guard, which only spaces out the holds."""
         p = self.prayer
-        p.voice_n = min(SPEAKER_N, p.voice_n + 1) if p.voice and not self.music.heard() else max(0, p.voice_n - 1)
+        p.voice_n = min(SPEAKER_N, p.voice_n + 1) if p.voice and not self.music.playing() else max(0, p.voice_n - 1)
         if p.voice_n >= SPEAKER_N:
             p.speaker = True
         elif not p.voice_n:
@@ -254,7 +302,7 @@ class Decider:
                               + to_fixed(p.fast or 0, 2), now, "prayer")
         if self.manual or 0 <= now - self.last_at < GUARD_MS:
             return
-        if self.mode == "speaking" and p.on_since and now - p.on_since >= PG_ON_MS and not self.music.heard():
+        if self.mode == "speaking" and p.on_since and now - p.on_since >= PG_ON_MS and not self.music.playing():
             self._move("prayer", "communal prayer, score " + to_fixed(p.score, 2), now, "prayer")
 
     # ---- -----------------------------------------------------------------------------
@@ -268,13 +316,16 @@ class Decider:
         self._remind()
 
     def hears(self):
-        return "music" if self.music.heard() else "prayer" if self.prayer.heard() else ""
+        """music: what the gate mutes for. talk: someone talking over music, which Loose lets
+        through. prayer: a praying room."""
+        m = self.music
+        return "music" if m.heard() else "talk" if self.loose and m.playing() else "prayer" if self.prayer.heard() else ""
 
     def _remind(self):
         """nudge: on Manual and on, while a Gate hears what it would mute for. held_back:
         muted by hand, and somebody is speaking. A Gate's own mute lets go by itself."""
         heard = self.hears()
-        nudge = self.listening and self.manual and self.mode == "speaking" and bool(heard) and self.gates[heard]
+        nudge = self.listening and self.manual and self.mode == "speaking" and self.gates.get(heard, False)
         held = self.listening and self.mode != "speaking" and self.by == "operator" and self.prayer.speaker
         if nudge and not self.nudge:
             self.did.append(("nudge", {"hears": heard}))
@@ -295,17 +346,17 @@ class Mic:
                                     `mic` is what it had while this server was away
     listen.stop
     mic.set {mode, why?} · mic.auto · mic.manual · gates.set {music, prayer}
-    sensor music {music, speech} · prayer {depth, harm, db}
+    sensor music {music, speech, drums?, emb?, top?} · prayer {depth, harm, db}
 
     Each carries the page's `t`. What it did is in `moves` too. Every method but `moves` is
     the engine thread's alone.
     """
 
-    def __init__(self, engine, keep=None, gates=(False, False), health=None):
+    def __init__(self, engine, keep=None, gates=(False, False), health=None, loose=False):
         """keep(music, prayer): the Gates were switched here (the settings hold them). health: what
-        is wrong with the input goes there (aron/health.py)."""
+        is wrong with the input goes there (aron/health.py). loose: Gate music on Loose."""
         self._engine, self._keep, self._health = engine, keep, health
-        self.d, self.page = Decider(), None
+        self.d, self.page = Decider(loose), None
         self.d.gates = dict(zip(("music", "prayer"), gates))
         self.moves = []                                  # replaced, never changed: any thread may read it
         self.watchers, self.did = [], []                 # fn(state, gone); what led to it
@@ -335,6 +386,11 @@ class Mic:
     def set_gates(self, music, prayer):
         """The settings changed, whoever changed them."""
         self.d.set_gates(music, prayer, self._now(None))
+        self._tell()
+
+    def set_loose(self, loose):
+        """Gate music on Loose or Tight (the settings' musicGate)."""
+        self.d.set_loose(loose)
         self._tell()
 
     # ---- commands --------------------------------------------------------------------
@@ -395,9 +451,12 @@ class Mic:
 
     # ---- readings: the listening page's ------------------------------------------------
     def _music(self, r, t=None):
+        """drums, emb and top are for Loose: a reading without them, or with them malformed, is
+        still Tight's."""
         if self._engine.by == self.page and _num(r.get("music"), 0, 1) and _num(r.get("speech"), 0, 1):
             self._read_at["music"] = self._engine.clock.mono()
-            self.d.hear_music(r["music"], r["speech"], self._now(t))
+            drums = r.get("drums") if _num(r.get("drums"), 0, 1) else None
+            self.d.hear_music(r["music"], r["speech"], self._now(t), aron_talk.talk(r.get("emb"), r.get("top")), drums)
 
     def _prayer(self, r, t=None):
         depth, harm, db = r.get("depth"), r.get("harm"), r.get("db")
@@ -436,7 +495,7 @@ class Mic:
                 not any(c.role == "operator" for c in self._engine.hub.clients):
             gates = self.d.gates
             self._stopped()
-            self.d = Decider()
+            self.d = Decider(self.d.loose)
             self.d.gates = gates
             self._base, self._t = None, (0.0, self._engine.clock.mono())
             self._tell(gone=True)

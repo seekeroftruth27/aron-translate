@@ -22,6 +22,7 @@ export const gainV=$('gainV'), paceV=$('paceV');
 
 export const langBtn=$('langBtn'), langMenu=$('langMenu'), swapBtn=$('swapBtn'), autoBtn=$('autoBtn');
 export const modeInd=$('modeInd'), micAutoBtn=$('micAuto'), autoModeBox=$('autoMode'), autoPrayerBox=$('autoPrayer'), hearChip=$('hearChip');
+export const musicGateSel=$('musicGate');
 export const levelEl=$('level');
 export const streamDot=$('streamDot'), mtDot=$('mtDot'), ttsDot=$('ttsDot');
 export const cacheDot=$('cacheDot');
