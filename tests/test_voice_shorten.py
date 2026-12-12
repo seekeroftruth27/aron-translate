@@ -3,6 +3,7 @@ words, and left out only on Luna's say-so; anything else, the clip as it was."""
 import json
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -422,3 +423,26 @@ class VoicePath(unittest.TestCase):
             out, _ = self.speak(8.0, web=True)
         self.assertEqual(self.wholes, [(out[0]["token"], b"")])
         self.assertEqual(self.said(), [SHORT])
+
+    def test_a_score_still_on_its_way_holds_nothing(self):
+        # The score after a clip is only for the record: the clip, the caption's next clip and its end
+        # (the website's audio, the row's end time) never wait for it.
+        slow = mock.Mock()
+        slow.result = mock.Mock(side_effect=TimeoutError())
+        with mock.patch.object(self.tts._SCORES, "submit", return_value=slow):
+            out, _ = self.speak(3.0)
+        self.assertEqual(self.said(), [LONG])
+        self.assertEqual(out[-1], {"type": "note", "chars": len(LONG), "behind": 3.0})
+        slow.result.assert_called_once_with(timeout=0)
+
+    def test_the_whole_clip_takes_no_slot_from_the_live_voice(self):
+        # Every live slot taken: the whole clip is still made (it would wait forever for a slot).
+        full = threading.BoundedSemaphore(1)
+        full.acquire()
+        self.rec.enabled = True
+        with mock.patch.object(self.tts, "TTS_SEM", full):
+            t = threading.Thread(target=self.speak, args=(8.0,), kwargs={"web": True}, daemon=True)
+            t.start()
+            t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual([kw["text"] for _, kw in self.rec.added], [LONG])

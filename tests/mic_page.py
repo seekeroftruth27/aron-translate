@@ -30,8 +30,9 @@ var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voi
 function el(){ const c=new Set(), on={};
   return {on, checked:false, dataset:{}, style:{}, textContent:'', hidden:false,
     classList:{add:x=>c.add(x), remove:x=>c.delete(x), contains:x=>c.has(x), toggle:(x,v)=>{ v?c.add(x):c.delete(x); }},
-    addEventListener(t,f){ on[t]=f; }, setAttribute(){}, querySelector(){ return {}; }, blur(){}}; }
-var modeInd=el(), micAutoBtn=el(), autoModeBox=el(), autoPrayerBox=el(), hearChip=el(), els={};
+    addEventListener(t,f){ on[t]=f; }, setAttribute(){}, querySelector(){ return {}; }, querySelectorAll(){ return []; }, blur(){}}; }
+var modeInd=el(), micAutoBtn=el(), autoModeBox=el(), autoPrayerBox=el(), hearChip=el(), musicGateSel=el(), els={};
+musicGateSel.value='tight';
 function $(id){ return els[id]||(els[id]=el()); }
 function jEvent(kind,data){ OUT.push([kind,data||{}]); }
 function log(level,msg){ const m=/^Mic is on Manual and (music|communal prayer) is playing/.exec(msg);
@@ -49,11 +50,12 @@ function micAsk(){ return false; }          // the server is not deciding here
 function micGates(){ return false; }
 function micOnChan(){ return false; }
 function micReading(){}
+function yamEmbedding(){ return null; }      // the embedding is the server's to judge
 var mdRing=null, mdW=0, mdFilled=0, mdSinceRun=0, mdAcc=0, mdAccN=0, ms=0;
 """
 
 CALLS = """
-function mdWindow(m,s){ %MDTAIL% }
+function mdWindow(m,s){ const drums=0, out={}; %MDTAIL% }
 function pgReading(f,db){ %PGTAIL% }
 var GATE={
   at(t){ NOW=t; },

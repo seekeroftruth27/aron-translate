@@ -581,8 +581,11 @@ def _channel_start():
     SETTINGS = aron_settings.Settings(e, OP_SETTINGS, _settings_q.put)
     threading.Thread(target=_settings_saver, daemon=True, name="settings").start()
     gates = lambda v: (v.get("autoMode") is True, v.get("autoPrayer") is True)      # noqa: E731
-    MIC = aron_mic.Mic(e, lambda m, p: SETTINGS.set({"autoMode": m, "autoPrayer": p}), gates(SETTINGS.values), HEALTH)
+    loose = lambda v: v.get("musicGate") == "loose"                                  # noqa: E731
+    MIC = aron_mic.Mic(e, lambda m, p: SETTINGS.set({"autoMode": m, "autoPrayer": p}), gates(SETTINGS.values), HEALTH,
+                       loose=loose(SETTINGS.values))
     SETTINGS.watchers.append(lambda v: MIC.set_gates(*gates(v)))
+    SETTINGS.watchers.append(lambda v: MIC.set_loose(loose(v)))
     if pp is not None and CT_PROPRESENTER_FOLLOW_MIC:
         FOLLOW = aron_pp.Follow(e, pp.out, _pp_show, _pp_look_state if CT_PROPRESENTER_LOOK else None,
                                 CT_PROPRESENTER_QUIET_S, MIC.moved)

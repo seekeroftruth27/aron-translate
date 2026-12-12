@@ -117,6 +117,9 @@ const YAM_MUSIC=[132,133,                     // Music, Musical instrument
                  147,148,149,150,151,152,153, // keyboard, piano, organ, synth
                  156,157,159];                // Percussion, Drum kit, Drum
 const YAM_SPEECH=[0,1,2,3,5];   // Speech, Child speech, Conversation, Narration, Speech synthesizer
+// Drums, and the window's embedding (1024 numbers, YAMNet's second output), are for Gate music on
+// Loose: the server judges from them whether someone is talking over the music (aron/talk.py).
+const YAM_DRUMS=[156,157,158,159,160,161,162,163,166,167];  // Percussion, Drum kit, machine, Drum, Snare, Rimshot, roll, Bass drum, Cymbal, Hi-hat
 // The server's Mic (aron/mic.py) votes with the share of music against speech, over a
 // median of windows, and moves the Mic: the reasons for its numbers are in the page that
 // decided them (validation/v2/index.html). A window where neither side clears this is no
@@ -163,16 +166,30 @@ export function mdFeed(frame,sampleRate){
     }
   }
 }
-// The music and speech classes of a run: the most any frame gave either.
+// The music, speech and drum classes of a run: the most any frame gave each.
 function yamClasses(out){
   const o=out[yamSession.outputNames[0]], d=o.data, nFr=o.dims[0], nCls=o.dims[1];
-  let m=0, s=0;
+  let m=0, s=0, dr=0;
   for(let f=0;f<nFr;f++){
     const base=f*nCls;
     for(const c of YAM_MUSIC){ const v=d[base+c]; if(v>m) m=v; }
     for(const c of YAM_SPEECH){ const v=d[base+c]; if(v>s) s=v; }
+    for(const c of YAM_DRUMS){ const v=d[base+c]; if(v>dr) dr=v; }
   }
-  return {music:m, speech:s};
+  return {music:m, speech:s, drums:dr};
+}
+// The run's embedding, its frames' mean, packed for the link: one byte a number, each
+// round(v / top * 255) (YAMNet's are never below 0), base64, and top. Null without one.
+export function yamEmbedding(out){
+  const name=Object.keys(out).find(n=>out[n] && out[n].dims && out[n].dims[1]===1024);
+  if(!name) return null;
+  const o=out[name], d=o.data, nFr=o.dims[0], e=new Float32Array(1024);
+  for(let f=0;f<nFr;f++) for(let i=0;i<1024;i++) e[i]+=d[f*1024+i]/nFr;
+  let top=0;
+  for(const v of e) if(v>top) top=v;
+  let bin='';
+  for(const v of e) bin+=String.fromCharCode(top>0?Math.round(Math.max(0,v)/top*255):0);
+  return {emb:btoa(bin), top};
 }
 // What YAMNet heard of the last `ms` (its runs every half second), for the voiceprint
 // (speaker.js): the mean of their music and speech, or null without runs.
@@ -215,13 +232,13 @@ async function mdRun(){
     const t0=performance.now();
     const out=await yamSession.run(feeds);
     const ms=performance.now()-t0;
-    const {music:m, speech:s}=yamClasses(out);
+    const {music:m, speech:s, drums}=yamClasses(out);
     const informative=Math.max(m,s)>=YAM_MIN_CONF;
-    mdFeat={music:m,speech:s,raw:informative?m/(m+s):null,ms,informative};
+    mdFeat={music:m,speech:s,drums,raw:informative?m/(m+s):null,ms,informative};
     const now=performance.now();
     yamHist.push({at:now, music:m, speech:s});
     while(yamHist.length && yamHist[0].at<now-YAM_HIST_MS) yamHist.shift();
-    micReading('music',{music:m,speech:s},now);
+    micReading('music',{music:m,speech:s,drums,...(yamEmbedding(out)||{})},now);
     mdRenderDiag();
   }catch(err){
     log('warn','music detector run failed: '+err.message);
@@ -243,7 +260,7 @@ export function mdRenderDiag(){
   }
   if(!mdFeat){ diagMusic.textContent='music detector  (ready — waiting for audio)'; return; }
   const p=x=>String(Math.round(x*100)).padStart(3)+'%';
-  diagMusic.textContent='music detector  YAMNet music '+p(mdFeat.music)+'  speech '+p(mdFeat.speech)
+  diagMusic.textContent='music detector  YAMNet music '+p(mdFeat.music)+'  speech '+p(mdFeat.speech)+'  drums '+p(mdFeat.drums)
     +'  this window '+(mdFeat.informative?p(mdFeat.raw):' — (too quiet to judge)')
     +'   '+mdFeat.ms.toFixed(0)+'ms/run   '+(!autoMode?'gate off':micManual?'MANUAL':'AUTO');
 }

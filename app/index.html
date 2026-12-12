@@ -665,6 +665,11 @@
       <p class="help" id="paceHelp"></p></div>
     <label class="f" title="A click on the Mic (or keys 1 and 2) pins it until the detector hears the same thing."><div>Gate music<p class="help">Mutes the mic while music plays.</p></div>
       <input type="checkbox" class="sw" id="autoMode"></label>
+    <div class="f col" title="What Gate music does when someone talks over music. Loose is learnt from one church's services so far."><span>Talk over music<span class="exp">Experimental</span></span>
+      <select id="musicGate" hidden><option value="tight" selected>Tight</option><option value="loose">Loose</option></select>
+      <div class="seg two" id="musicGateSeg" role="group" aria-label="Talk over music">
+        <button type="button" data-v="loose">Loose</button><button type="button" data-v="tight">Tight</button></div>
+      <p class="help" id="musicGateHelp"></p></div>
     <label class="f" title="Mutes the mic while the congregation prays aloud together (many voices at once), measured from the sound itself. Experimental: tuned on one service so far."><div>Gate prayer<span class="exp">Experimental</span><p class="help">Mutes the mic during communal prayer.</p></div>
       <input type="checkbox" class="sw" id="autoPrayer"></label>
     <div class="f col hide" id="earsRow" title="Extra recognizers on the same audio. On lines the Decision Router sends on, their readings go to the translator as clues. Each ticked ear is billed for the whole service.">

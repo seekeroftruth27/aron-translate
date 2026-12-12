@@ -1,5 +1,48 @@
 # Changelog
 
+## [v3.1.1] — 2026-12-12
+
+**A speaker talking over soft music can stay on the wall**, with Gate music's new *Talk over
+music: Loose* (experimental; *Tight*, the default, is the gate as it was), and the room voice no
+longer waits on things it only keeps for the record. Nothing to change in `.env` to update.
+
+### Fixed
+- **The voice waited on a score it only keeps for the record.** With *When behind* on *Say it
+  shorter* or *Leave out what matters least*, every clip waited up to 2 s after its audio for Luna's
+  score before the caption's next clip, its end, and the website's audio (sent in caption order)
+  could go on, on time or not. The score is now taken if it is back, and never waited for; it was
+  asked before the clip was made, so it nearly always is. Leaving a clip out past 12 s behind still
+  waits for its score, as it must.
+- **The whole clip for the website and recording took a live voice slot.** A clip the room heard
+  shorter or not at all is made whole again for the website and recording, exactly when the room
+  is behind; it held one of the live voice's `CT_TTS_MAX_INFLIGHT` slots while it was made, so a
+  live clip could wait for it. It now runs beside them, one at a time as before (the provider sees
+  at most one request more at once).
+
+### Added
+- **Gate music can let a speaker talk over soft music: Talk over music, Loose.** On 2026-12-08 a
+  guest spoke three times over his accompanist's guitar, and Gate music kept the Mic on for 29% of
+  it. It muted his greeting and cut a two-minute talk into pieces. The operator unmuted by hand and
+  left the Mic on Manual through his next song, which went to the wall and the voice.
+  **Settings › 1 Listen › Talk over music**, under Gate music: **Tight**, the default, is the gate
+  as it was; **Loose** keeps someone talking over soft music on and still mutes songs.
+  - **How it tells them apart:** YAMNet's named classes cannot. It called the guest's singing
+    *Singing* 2% of the time, and missed his voice under the guitar in half his windows. So the
+    page now sends YAMNet's embedding with each reading. The server judges from it whether someone
+    is talking, with a small model trained on seven of the church's services; the study and the
+    script that trains it are in `validation/results/2026-12-09-talk-over-music`.
+  - **What still mutes on Loose:** music with drums is a song, and four sure music windows mute even
+    within 5 s of the last move. Soniox's word rate was tried as a check for singing; a slow preacher
+    read as singing too often, so it is not used.
+  - **Results**, each service judged by a model that never heard it: on 12-08 the guest's talk stays on
+    96% of the time (Tight: 29%), and the Mic moves 36 times instead of 54. On six other services, Loose
+    let through 584 s that Tight held. Transcripts show 11 s of it was singing, from one hymn; the rest
+    was speech or had no words.
+  - **Experimental:** it has learnt from one church's music only. Unaccompanied singing is its blind spot:
+    a carol on 12-08 stayed on 66% of the time, against Tight's 50%.
+  - **On the page:** the label beside the level bar reads **Talk** while Loose lets talk through,
+    and the session record names the setting. Journals grow by about 1.4 KB a reading, for the embedding.
+
 ## [v3.1.0] — 2026-12-08
 
 **A fast preacher no longer leaves the voice half a minute behind**, and Áron can speak each

@@ -1,7 +1,7 @@
 // The operator's settings. The server keeps them (aron/settings.py), and its copy counts; this
 // browser keeps one for the first paint. The drawer, the knobs and the extra ears.
 import {$, autoModeBox, autoPrayerBox, cloneAccent, cloneCapture, cloneDel, cloneStrength, cloneTest,
-        delayEl, deviceSel, earsBox, elVoice, exprTags, gainEl, gainV, langBtn, modelSel, paceEl, paceV,
+        delayEl, deviceSel, earsBox, elVoice, exprTags, gainEl, gainV, langBtn, modelSel, musicGateSel, paceEl, paceV,
         ppStream, routerBox, speedEl, speedV, steadyBox, sxModelSel, sxVoice, ttsBox, ttsOutSel, ttsProv,
         voiceFit, voiceprintMatch, webStream} from './dom.js';
 import {chan} from './chan.js';
@@ -107,7 +107,7 @@ function readSettings(){
            langs:langs.join(','),autoFlip,
            // autoMode (may a detector move the badge?) persists; serviceMode
            // itself deliberately does not -- see setServiceMode.
-           autoMode,autoPrayer,attendant,
+           autoMode,musicGate:musicGateSel.value,autoPrayer,attendant,
            model:modelSel.value,
            speed:speedEl.value,voiceDelay:delayEl.dataset.saved?delayEl.value:null,
            elVoice:elVoice.value,ttsOut:ttsOutSel.value,
@@ -163,7 +163,7 @@ function applySettings(ch){
     wallWps:v=>put(wallWps,v), wallDwell:v=>put(wallDwell,v), wallHighlight:v=>put(wallHighlight,v), wallLines:v=>put(wallLines,v),
     langs:v=>{ if(langs.join(',')!==v) setLangs(v.split(',')); }, autoFlip:v=>{ if(autoFlip!==v) setAutoFlip(v); },
     model:v=>put(modelSel,v), router:v=>{ if(!routerBox.disabled) tick(routerBox,v); },
-    autoMode:v=>tick(autoModeBox,v), autoPrayer:v=>tick(autoPrayerBox,v), attendant:v=>tick($('attendant'),v),
+    autoMode:v=>tick(autoModeBox,v), musicGate:v=>put(musicGateSel,v), autoPrayer:v=>tick(autoPrayerBox,v), attendant:v=>tick($('attendant'),v),
     webstream:v=>{ if(webStream) tick(webStream,v); }, ppstream:v=>{ if(ppStream) tick(ppStream,v); },
     tts:v=>tick(ttsBox,v), ttsProv:v=>put(ttsProv,v), sxVoice:v=>put(sxVoice,v), elVoice:v=>put(elVoice,v),
     exprTags:v=>tick(exprTags,v), voiceSteady:v=>tick(steadyBox,v), ttsOut:v=>put(ttsOutSel,v), device:v=>put(deviceSel,v),
@@ -223,6 +223,7 @@ export function loadSettings(){
   if(s.langs)langBtn.dataset.want=s.langs;
   if(s.autoFlip!=null)savedAutoFlip(s.autoFlip);
   savedGates(s.autoMode,s.autoPrayer);
+  if(s.musicGate==='loose'||s.musicGate==='tight') musicGateSel.value=s.musicGate;
   if(s.attendant!=null)savedAttendant(s.attendant);
   // Stashed rather than applied: the xAI options don't exist until /caps
   // lands, so a persisted Grok pick is re-applied in buildXaiOptions (same

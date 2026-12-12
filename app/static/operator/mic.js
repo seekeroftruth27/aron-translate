@@ -1,7 +1,7 @@
 // The Mic (aron/mic.py): the server decides it from what the detectors measure and what the
 // operator does. This page sends both, and shows the verdict: the Mic button, the operator's
 // Auto / Manual and the Gates.
-import {$, autoModeBox, autoPrayerBox, hearChip, micAutoBtn, modeInd} from './dom.js';
+import {$, autoModeBox, autoPrayerBox, hearChip, micAutoBtn, modeInd, musicGateSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {renderLights} from './lights.js';
@@ -240,19 +240,41 @@ export function renderModeUI(){
     ? 'Auto is off: you move the Mic; '+gates+' only watch. Tap to hand it back (3).'
     : 'Auto: '+gates+' move the Mic. Muting or unmuting it yourself turns Auto off.';
   autoModeBox.checked=autoMode; autoPrayerBox.checked=autoPrayer;
+  renderMusicGate();
   renderLights();
 }
+// Talk over music, Gate music's Loose or Tight: two stops over the hidden #musicGate, which the
+// settings keep. The server's Mic decides with it (aron/mic.py); this only shows and sets it.
+const MUSIC_GATE_HELP={loose:'Someone talking over soft music stays on. Songs, and music with drums, still mute the mic.',
+                      tight:'Any music mutes the mic, someone talking over it too.'};
+export function renderMusicGate(){
+  const v=musicGateSel.value==='loose'?'loose':'tight', seg=$('musicGateSeg');
+  seg.classList.toggle('locked',!autoMode);
+  for(const b of seg.querySelectorAll('button')){ b.setAttribute('aria-pressed',b.dataset.v===v?'true':'false'); b.disabled=!autoMode; }
+  $('musicGateHelp').textContent=autoMode?MUSIC_GATE_HELP[v]:'Gate music is off.';
+}
+for(const b of $('musicGateSeg').querySelectorAll('button')) b.addEventListener('click',()=>{
+  if(!autoMode || musicGateSel.value===b.dataset.v) return;
+  musicGateSel.value=b.dataset.v;
+  musicGateSel.dispatchEvent(new Event('change'));
+});
+musicGateSel.addEventListener('change',()=>{
+  saveSettings();
+  renderMusicGate();
+  log('info','talk over music: '+(musicGateSel.value==='loose'?'LOOSE — someone talking over soft music stays on':'TIGHT — any music mutes the mic'));
+});
 // The label right of the level bar: what the detectors hear, as the server judges their
 // readings (aron/mic.py). Speech by default while listening; hidden (its place kept) when
 // not. A Gate's own mute wins; otherwise music before prayer (a song scores as prayer too,
 // and the music detector is the one that owns it).
 export function renderHearChip(){
   let label='', holding=false, why='';
-  const srv=micSrv||{}, music=srv.hears==='music', prayer=srv.hears==='prayer', held=!!srv.held_back;
+  const srv=micSrv||{}, music=srv.hears==='music', prayer=srv.hears==='prayer', talk=srv.hears==='talk', held=!!srv.held_back;
   if(listening && serviceMode==='singing' && modeByDetector===true){ label='Music'; holding=true; why='Gate music is muting the mic for music.'; }
   else if(listening && serviceMode==='prayer'){ label='Prayer'; holding=true; why='Gate prayer is muting the mic for communal prayer.'; }
   else if(listening && music){ label='Music?'; why=micManual&&autoMode?'Music heard. The Mic\'s Auto is off, so Gate music leaves it: tap Auto to let it mute.':autoMode?'Music heard: Gate music mutes the mic if it lasts.':'Music heard. Gate music is off, so the mic stays on.'; }
   else if(listening && prayer){ label='Prayer?'; why=micManual&&autoPrayer?'Communal prayer heard. The Mic\'s Auto is off, so Gate prayer leaves it: tap Auto to let it mute.':autoPrayer?'Communal prayer heard: Gate prayer mutes the mic if it lasts.':'Communal prayer heard. Gate prayer is off, so the mic stays on.'; }
+  else if(listening && talk){ label='Talk'; why='Someone is talking over music: Gate music, on Loose (Talk over music), lets it through.'; }
   else if(held){ label='Speech'; why='One voice is speaking and the Mic is muted by hand: tap the Mic (1) to unmute.'; }
   else if(listening){ label='Speech'; why='Neither music nor communal prayer heard.'; }
   if(hearChip.textContent!==label) hearChip.textContent=label;
