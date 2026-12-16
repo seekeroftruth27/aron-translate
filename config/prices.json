@@ -10,6 +10,7 @@
     "gpt-6-sol":             {"in": 2.00, "cached": 0.20, "out": 10.00},
     "gpt-6.1-terra-fast":    {"in": 2.00, "cached": 0.10, "out": 10.00},
     "gpt-6.1-terra":         {"in": 1.00, "cached": 0.05, "out": 5.00},
+    "gpt-6-luna-fast":       {"in": 0.20, "cached": 0.02, "out": 1.00},
     "gpt-6-luna":            {"in": 0.10, "cached": 0.01, "out": 0.50},
     "gemini-3.6-flash":      {"in": 0.75, "cached": 0.075, "out": 3.75},
     "gemini-3.8-flash":      {"in": 0.75, "cached": 0.075, "out": 3.75},

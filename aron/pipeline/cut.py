@@ -56,6 +56,7 @@ _MARK = re.compile("([.!?…,;:])" + _CLOSE + "\\Z")
 _NUMBER = re.compile("[0-9][.,;:]" + _CLOSE + "\\Z")    # "120." with nothing after: a number still arriving
 _TERM = re.compile("[.!?…]" + _CLOSE + "\\Z")
 _CLAUSE = re.compile("[,;:]" + _CLOSE + "\\Z")
+TURN_LETTERS, TURN_SHARE = 12, 0.8
 
 
 def b_norm(w):
@@ -81,6 +82,35 @@ class Bound:
     def __init__(self, **kw):
         for k, v in kw.items():
             setattr(self, k, v)
+
+
+def turn(text, letters, going=""):
+    """Where another speaker begins: a sentence ended, and from there it is another language, with
+    enough of one on either side to go by. 0: nowhere. letters: [(language, how many)] a word.
+    going: the language of the unit before, whose speaker's the first words are however few: the
+    end of a sentence cut at its comma. A phrase quoted in another language is none: in a bilingual
+    service of three hours the language changed 53 times after a sentence's end, each a speaker's
+    turn, and 7 times within one, each a quotation (2026-12-15)."""
+    spans, own = js.word_spans(text), {}
+    for k, (lang, n) in enumerate(letters):
+        was = max(own, key=own.get, default=None)
+        if (lang and was and lang != was and own[was] >= max(0 if was == going else TURN_LETTERS, TURN_SHARE * sum(own.values()))
+                and _TERM.search(text[:spans[k - 1][1]]) and _goes_on(letters[k:], lang)):
+            return spans[k - 1][1]
+        if lang:
+            own[lang] = own.get(lang, 0) + n
+    return 0
+
+
+def _goes_on(letters, lang):
+    so_far = 0
+    for x, n in letters:
+        if x and x != lang:
+            return False
+        so_far += n
+        if so_far >= TURN_LETTERS:
+            return True
+    return False
 
 
 class Heard:
@@ -155,6 +185,24 @@ class Heard:
     def conf(self, p, cut):
         """Its least sure piece: one shaky syllable makes another word."""
         return self.each(p, cut, "conf", lambda n, o: n < o)
+
+    def places(self, p, cut):
+        """Where each word ended in the page's audio."""
+        return self.each(p, cut, "at", lambda n, o: n > o)
+
+    def first(self, place):
+        """The first word that ends after a place: where it begins, and its middle, or None."""
+        t = next((t for a, b, t in self.segs if t.at is not None and t.at > place and None not in (t.s, t.e)
+                  and js.has_letnum(self.full[max(a, 0):b])), None)
+        return None if t is None else (t.at - (t.e - t.s), t.at - (t.e - t.s) / 2)
+
+    def last(self):
+        """Where the last word heard ends in the page's audio."""
+        return max((t.at for a, b, t in self.segs if t.at is not None and js.has_letnum(self.full[max(a, 0):b])), default=0.0)
+
+    def upto(self, p, place):
+        """How much of p ends by there."""
+        return max((b for (_, b), at in zip(js.word_spans(p), self.places(p, len(p))) if at is not None and at <= place), default=0)
 
     def langs(self, p, cut):
         return [x for x in self.each(p, cut, "lang", lambda n, o: False) if x]

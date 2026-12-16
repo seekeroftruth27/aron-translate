@@ -29,17 +29,27 @@
      upward, so the reading line is a fixed spot on the wall: lines are added
      and retired ABOVE it and the eye never has to follow the text down the
      screen. */
-  #capWin { position:relative; width:100%; height:0;
-            font-size:calc(clamp(24px, 4.6vh, 56px) * var(--scale,1)); line-height:1.3;
-            color:#f2f2ee; font-weight:500; letter-spacing:.01em;
-            font-family:"Segoe UI", system-ui, -apple-system, sans-serif;
-            --live:1; --dim:.5; }   /* dim applies only when highlight < the sentences on screen */
+  .win { position:relative; width:100%; height:0;
+         font-size:var(--font, calc(clamp(24px, 4.6vh, 56px) * var(--scale,1))); line-height:1.3;
+         color:#f2f2ee; font-weight:500; letter-spacing:.01em;
+         font-family:"Segoe UI", system-ui, -apple-system, sans-serif;
+         --live:1; --dim:.5; }   /* dim applies only when highlight < the sentences on screen */
+  .win.fill { height:100%; }      /* a fixed box (CT_PROJECTOR_H / _MAX_H): the reading line on its bottom */
+  /* Several bands, one above the other (three languages or more), the first at the
+     bottom: each a box of its own lines, its reading line fixed. What leaves a box's
+     top is cut there, not drawn over the band above. The bands above the first are
+     warm, and a small tag in the gutter says each one's language. */
+  .win.stacked { height:calc(var(--lines,2) * 1.3em); clip-path:inset(0 -50vw 0 -50vw); }
+  .win.stacked.alt { color:#f3dcae; margin-bottom:.55em; }
+  .win .tag { display:none; position:absolute; right:100%; bottom:.45em; margin-right:.9em;
+              font-size:.3em; font-weight:600; letter-spacing:.1em; color:#6d7482; }
+  .win.stacked .tag { display:block; }
   /* ONE paragraph. Every word is a span with its own trailing space, so the
      browser wraps greedily and a change at the END never re-breaks the lines
      above it. (No text-wrap:pretty: it rebalances earlier lines, which is
      exactly the motion this strip exists to avoid.) */
-  #capRows { position:absolute; bottom:0; left:0; right:0; text-align:left;
-             text-wrap:wrap; }
+  .rows { position:absolute; bottom:0; left:0; right:0; text-align:left;
+          text-wrap:wrap; }
   /* Default state is VISIBLE -- the fade is only an entrance. If the host never
      runs transitions (some render targets, e.g. a page shown inside another
      app's web object, don't), the word still shows at full opacity.
@@ -54,15 +64,16 @@
   /* --fade is set from the pace (setPace): the entrance spans ~FADE_WORDS words,
      so at a slow pace several words are mid-fade at once -- a soft gradient
      trailing the reading point rather than one word popping in at a time. */
-  #capRows .w { position:relative; opacity:var(--live); transition:opacity var(--fade,.55s) ease; }
-  #capRows .w.dim  { opacity:var(--dim); }   /* sentences before the one being read (same tone now) */
-  #capRows .w.exit { opacity:0; transition-duration:.55s; }            /* the line falling off the top */
+  .rows .w { position:relative; opacity:var(--live); transition:opacity var(--fade,.55s) ease; }
+  .rows .w.dim  { opacity:var(--dim); }   /* sentences before the one being read (same tone now) */
+  .rows .w.exit { opacity:0; transition-duration:.55s; }            /* the line falling off the top */
 </style>
 </head>
 <body>
   <div id="cap">
-    <div id="capWin">
-      <div id="capRows"></div>
+    <div id="capWin" class="win">
+      <div id="capRows" class="rows"></div>
+      <span class="tag"></span>
     </div>
   </div>
 <script type="module" src="/static/projector/main.js"></script>

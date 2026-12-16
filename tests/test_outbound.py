@@ -252,6 +252,15 @@ class Sockets(Case):
                 voice_stream._Conn("k", "v", "m", KEY)
         self.assertEqual(other.got, [])
 
+    def test_the_openai_translators_socket_refuses_a_redirect(self):
+        import openai_socket
+        host, other = self.redirecting(307, scheme="ws")
+        with mock.patch.object(openai_socket, "URL", "ws" + host.url[4:] + "/v1/responses"), mock.patch.object(openai_socket, "_free", []) as free, \
+                mock.patch.object(openai_socket, "_opening", 1), mock.patch.object(openai_socket, "_not_before", 0.0):
+            openai_socket._open(KEY)
+            self.assertGreater(openai_socket._not_before, 0)
+        self.assertEqual((other.got, free), ([], []))
+
 
 class Claude(Case):
     def test_the_claude_translator_refuses_a_redirect(self):

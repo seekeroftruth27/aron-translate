@@ -19,8 +19,9 @@ translate_claude pins Sonnet 5 to "low":
 translation of a spoken sentence rarely benefits from reasoning, and every
 reasoning token is caption latency.
 
-Uses the Chat Completions endpoint over plain `requests` (already a project
-dependency) -- no OpenAI SDK needed. GPT-5 reasoning models reject sampling
+Streams over a WebSocket kept open where it can (openai_socket.py: half the time
+a caption), else over the Chat Completions endpoint with plain `requests` (already
+a project dependency) -- no OpenAI SDK needed. GPT-5 reasoning models reject sampling
 params (temperature/top_p), so none are sent; the `temperature` argument is
 accepted for interface parity and ignored.
 
@@ -38,6 +39,7 @@ import sys
 import threading
 import time
 
+import openai_socket
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
 from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_turns,
@@ -53,15 +55,18 @@ from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_t
 # Sol fast's 20) at half Sol's price, 0.79 s to the first word against Sol
 # fast's 0.70 (scratchpad probe, not committed). gpt-6.1-terra on the default
 # tier joined the same day, as Sol did: the same model at the standard price.
-OPENAI_MODELS = ("gpt-6-luna", "gpt-6-sol", "gpt-6-sol-fast", "gpt-6.1-terra", "gpt-6.1-terra-fast",
-                 "gpt-5.2")
+# gpt-6-luna-fast joined 2026-12-16 with the WebSocket: the quickest there is.
+OPENAI_MODELS = ("gpt-6-luna", "gpt-6-luna-fast", "gpt-6-sol", "gpt-6-sol-fast", "gpt-6.1-terra",
+                 "gpt-6.1-terra-fast", "gpt-5.2")
 
 # Picker ids sent as a real model on OpenAI's fast service tier (billed at a
 # premium). gpt-6-sol on the default tier is 0.69 s to the first word with a
 # 1.17 s p90; fast trims that to 0.59 / 0.62 (2026-10-02), and on the mis-hear
 # lab (validation/scripts/unsure_lab.py, 2026-10-05) it fixed 20/22 planted
 # near-homophones unaided, 21/22 with Soniox's confidence hint.
-FAST_TIER = {"gpt-6-sol-fast": "gpt-6-sol", "gpt-6.1-terra-fast": "gpt-6.1-terra"}
+FAST_TIER = {"gpt-6-luna-fast": "gpt-6-luna", "gpt-6-sol-fast": "gpt-6-sol", "gpt-6.1-terra-fast": "gpt-6.1-terra"}
+# Those asked over the WebSocket; the figures are in validation/results/2026-12-16-openai-socket.
+ON_SOCKET = ("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra")
 DEFAULT_MODEL = "gpt-6-luna"
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
@@ -141,7 +146,7 @@ def last_cache_stats():
     return getattr(_cache_stats, "last", None)
 
 
-def _note_usage(usage):
+def _note_usage(usage, way=""):
     if not isinstance(usage, dict):
         return
     details = usage.get("prompt_tokens_details") or {}
@@ -153,8 +158,18 @@ def _note_usage(usage):
                          "input": LAST_USAGE["prompt"] or 0,
                          "output": LAST_USAGE["completion"] or 0}
     print(f"[openai] tokens: prompt {LAST_USAGE['prompt']} "
-          f"(cached {LAST_USAGE['cached']}) + completion {LAST_USAGE['completion']}",
+          f"(cached {LAST_USAGE['cached']}) + completion {LAST_USAGE['completion']}{way}",
           file=sys.stderr)
+
+
+def _note_response(response):
+    """The same, of an answer that came over the WebSocket."""
+    use = response.get("usage")
+    if use:
+        _note_usage({"prompt_tokens": use.get("input_tokens"), "completion_tokens": use.get("output_tokens"),
+                     "prompt_tokens_details": use.get("input_tokens_details")}, " (WebSocket)")
+    if (response.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+        print("[openai] WARNING: translation truncated at max_output_tokens", file=sys.stderr)
 
 
 _session = None
@@ -170,10 +185,11 @@ def _get_session():
 
 
 def warm():
-    """Pre-open the pooled TLS connection to the API host (unauthenticated
-    GET; any response counts -- urllib3 pools it with no idle-time expiry).
-    Called at server startup so the first GPT translation doesn't pay the
-    handshake. Best-effort."""
+    """Pre-open the WebSocket, and the pooled TLS connection to the API host
+    (unauthenticated GET; any response counts -- urllib3 pools it with no
+    idle-time expiry). Called at server startup so the first GPT translation
+    doesn't pay the handshake. Best-effort."""
+    openai_socket.prepare()
     try:
         from urllib.parse import urlsplit
         u = urlsplit(OPENAI_URL)
@@ -206,6 +222,20 @@ def _build_payload(text, history, model, target_lang, stream, draft=None, pair=N
         # so cache behavior is observable on the live streaming path too.
         payload["stream_options"] = {"include_usage": True}
     return payload
+
+
+def _as_response(payload):
+    """The same request as the Responses API has it. The cache is told where the part that never changes
+    ends, so it is not asked to keep each caption's history as well."""
+    def said(m):
+        mine = m["role"] == "assistant"
+        return {"type": "message", "role": "developer" if m["role"] == "system" else m["role"],
+                "content": [{"type": "output_text" if mine else "input_text", "text": m["content"]}]}
+    turns = [said(m) for m in payload["messages"]]
+    turns[0]["content"][0]["prompt_cache_breakpoint"] = {"mode": "explicit"}
+    return {"model": payload["model"], "input": turns, "store": False, "reasoning": {"effort": payload["reasoning_effort"]},
+            "max_output_tokens": payload["max_completion_tokens"], "prompt_cache_options": {"mode": "explicit"},
+            **({"service_tier": payload["service_tier"]} if "service_tier" in payload else {})}
 
 
 def _post(payload, stream):
@@ -261,13 +291,19 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
                      draft: str = None, pair=None, expressive=False):
-    """Like translate(), but yields the response text incrementally (SSE
-    stream) -- same contract as translate_claude.translate_stream(): raw model
-    output only, no meta-suppression (the caller does that on the full text)."""
+    """Like translate(), but yields the response text incrementally (over the
+    WebSocket, else an SSE stream) -- same contract as translate_claude.translate_stream():
+    raw model output only, no meta-suppression (the caller does that on the full text)."""
     import requests
-    r = _post(_build_payload(text, history, model, target_lang, True, draft, pair,
-                             expressive),
-              stream=True)
+    payload = _build_payload(text, history, model, target_lang, True, draft, pair, expressive)
+    if payload["model"] in ON_SOCKET:
+        try:
+            yield from openai_socket.stream(_as_response(payload), _note_response)
+            return
+        except openai_socket.Unanswered as exc:
+            if str(exc):
+                print(f"[openai] asked again over HTTPS: {exc}", file=sys.stderr)
+    r = _post(payload, stream=True)
     finish = None
     try:
         it = r.iter_lines(decode_unicode=True)

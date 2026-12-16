@@ -117,8 +117,8 @@ from aron.voices import (_el_delete_voice, _el_voices, _elevenlabs_clone, _eleve
                          EL_CLONE_CAPABLE, SX_CLONE_MAX_SECONDS)
 from aron.attendant import _verse_enable, _verse_live, _verse_status
 from aron.status import _caps, _key_health, _netdiag, _pipeline_env
-from aron.channel import (_Hears, _page_gone_later, _PROJ_SEEN, _sample_now, _session_files, _session_rec,
-                          _stream_opened, ENGINE, PRINTS, RECORD, TRANSCRIPT, WALL)
+from aron.channel import (_Hears, _LaneHears, _page_gone_later, _PROJ_SEEN, _sample_now, _session_files,
+                          _session_rec, _stream_opened, ENGINE, PRINTS, RECORD, TRANSCRIPT, WALL)
 
 PORT = int(os.environ.get("CT_PORT", "5000"))
 
@@ -352,7 +352,8 @@ def stt_stream(ws):
                             "ears": [...], "engine": {"client", "session", ...}}
          answered {"engine": true}, or {"error": why}; nothing else comes down;
       2. then binary frames = PCM audio; text frames = control
-         {"type":"page","engine":{...}} (a setting that opens no new stream) | {"type":"stop","why"}"""
+         {"type":"page", ...} (a setting changed: all of the first message but whose stream it is;
+         the engine opens Soniox's streams anew when it has to) | {"type":"stop","why"}"""
     import json
     if not HAS_SONIOX_KEY:
         try:
@@ -384,16 +385,34 @@ def _engine_stream(ws, hello, gen):
     the engine's transcript."""
     import json
     stopped = False
-    config, hints, sample_rate, desc = _soniox_config(hello)
-    ears = _ears_wanted(hello)
 
-    def connect():
-        sx = outbound.socket(SONIOX_WS_URL, open_timeout=15)
-        sx.send(json.dumps(config))
-        print(f"[stream] Soniox RT open {desc} (the engine's)", flush=True)
-        return sx
+    def streams(page):
+        """Soniox's streams, as the page has things: (what they are told, to compare; connect, hears, lane)."""
+        config, hints, sample_rate, desc = _soniox_config(page)
+        ears = _ears_wanted(page)
 
-    src = aron_soniox.Source(ENGINE, connect, lambda conn: _Hears(sample_rate, hints, ears), sample_rate)
+        def connect():
+            sx = outbound.socket(SONIOX_WS_URL, open_timeout=15)
+            sx.send(json.dumps(config))
+            print(f"[stream] Soniox RT open {desc} (the engine's)", flush=True)
+            return sx
+
+        def lane(lang):
+            """A language's own stream: the same audio, translated into it (aron/pipeline/sxlane.py)."""
+            own = {**config, "translation": {"type": "one_way", "target_language": lang}}
+
+            def connect_lane():
+                sx = outbound.socket(SONIOX_WS_URL, open_timeout=15)
+                sx.send(json.dumps(own))
+                print(f"[stream] Soniox RT open for {lang} alone (one way into it)", flush=True)
+                return sx
+            return aron_soniox.Source(ENGINE, connect_lane, lambda conn: _LaneHears(), sample_rate)
+        told = {k: v for k, v in config.items() if k != "api_key"}
+        return (told, list(ears)), connect, lambda conn: _Hears(sample_rate, hints, ears), lane
+
+    key, connect, hears, lane = streams(hello)
+    src = aron_soniox.Source(ENGINE, connect, hears, int(hello.get("sample_rate") or 16000), lane=lane)
+    src.key = key
     try:
         ws.send(json.dumps({"engine": True}))
     except Exception:
@@ -425,7 +444,11 @@ def _engine_stream(ws, hello, gen):
             if JOURNAL is not None:
                 JOURNAL.add("ctl", conn=gen, raw=data)
             if typ == "page" and isinstance(m.get("engine"), dict):
-                ENGINE.post("audio", ev="page", src=src, engine=m["engine"])
+                try:
+                    now = streams({**m, "sample_rate": hello.get("sample_rate")}) if "hints" in m else None
+                except (TypeError, ValueError):
+                    continue                          # no settings at all: as it was
+                ENGINE.post("audio", ev="page", src=src, engine=m["engine"], streams=now)
             elif typ == "stop":
                 stopped = True
                 ENGINE.post("audio", ev="stop", src=src, why=m.get("why"))

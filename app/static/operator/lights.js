@@ -4,7 +4,7 @@ import {$, cacheDot, deviceSel, modelSel, routerBox, streamDot, ttsBox, ttsProv}
 import {log} from './diag.js';
 import {LAT_WINDOW, renderStageLat, routerSlow, scheduleLatRender} from './latency.js';
 import {caps} from './caps.js';
-import {allHeard} from './languages.js';
+import {allHeard, several} from './languages.js';
 import {micDeaf, modeByDetector, renderHearChip, translatingNow} from './mic.js';
 import {canHear} from './settings.js';
 import {listening} from './listen.js';
@@ -116,10 +116,22 @@ function nvFast(){ return modelSel.value==='none-fast'; }   // …one final segm
 // Router (STT panel): Soniox's translation is the caption as under none, fast,
 // but each segment is checked first (gpt-6-luna's decision API) and a doubtful
 // one goes to the translator chosen in Model. Off under none, fast.
-export function routerOn(){ return !!(routerBox && routerBox.checked && caps.router) && !nativeMode() && allHeard(); }
-export function sxCaption(){ return nativeMode() || routerOn(); }   // Soniox segments drive the captions
+// With three languages or more, under none, fast and the Router alike, each language Soniox
+// writes has a stream of its own (aron/pipeline/sxlane.py); under the Router, one it does not
+// write keeps its translator.
+export function routerOn(){ return !!(routerBox && routerBox.checked && caps.router) && !nativeMode() && (several() || allHeard()); }
+// Soniox writes the captions (none, fast and the Router). Each caption goes by the language its
+// words were in, so the source follows the speaker by itself, and Swap and Auto would only move the
+// labels (the server's Pipeline.soniox_writes).
+export function sonioxWrites(){ return nativeMode() || routerOn(); }
+// ...and every one of them: no language ticked is left to the Model. Then no caption is cut by the
+// Pace, which rests (listen.js pace, settings.js syncCutLock).
+export function sonioxWritesAll(){ return sonioxWrites() && allHeard(); }
+// ...and this page's stream's own segments make them. Not with three languages or more: each has a
+// stream of its own, and this one is cut into the rows (caption_mode).
+export function sxCaption(){ return sonioxWrites() && !several(); }
 function mtChipLabel(){
-  if(nvFast()) return 'Soniox · live translation, final segments (no LLM)';
+  if(nvFast()) return 'Soniox · live translation, final segments (no LLM)'+(several()?', a stream for each language':'');
   if(nativeMode()) return 'Soniox · live translation (no LLM)';
   return mtProvider(modelSel.value)+' · '+modelSel.value+(canHear()?' + audio':'')+' (cloud)';
 }
@@ -147,6 +159,7 @@ export function voiceLabel(){ return TTS_CHOICES[ttsProv.value]||'Voice'; }
 function routerTip(){
   return !caps.router ? 'Decision Router: needs an OpenAI key'
        : routerOn() ? 'Decision Router: '+(caps.router_model||'gpt-6-luna')+' checks each line'
+                      +(several()?', a Soniox stream for each language':'')
        : 'Decision Router is off';
 }
 export function renderRouterLight(){

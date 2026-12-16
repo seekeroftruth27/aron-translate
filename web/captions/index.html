@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Live Translation</title>
 <style>
-  /* ---- config knob: the heading shown above the captions ------------------ */
+  /* The look: dark by default, light with the phone's light mode. */
   :root{
-    --bg:#0b0d10; --panel:#111418; --text:#f2f4f7; --dim:#9aa4b2;
-    --live:#ffffff; --accent:#6ba7ff; --ok:#4caa5b; --bad:#d1584f;
+    --bg:#0b0d10; --panel:#111418; --text:#f2f4f7; --dim:#9aa4b2; --line:rgba(128,128,128,.35);
+    --live:#ffffff; --accent:#6ba7ff; --on-accent:#0b0d10; --accent-soft:rgba(107,167,255,.16);
+    --ok:#4caa5b; --bad:#d1584f;
   }
   @media (prefers-color-scheme: light){
     :root{ --bg:#f6f7f9; --panel:#ffffff; --text:#14181d; --dim:#5b6572;
-           --live:#0b0d10; --accent:#2f6fed; }
+           --live:#0b0d10; --accent:#2f6fed; --on-accent:#ffffff; --accent-soft:rgba(47,111,237,.12); }
   }
   *{ box-sizing:border-box; }
   html,body{ height:100%; margin:0; }
@@ -23,36 +24,47 @@
   header{ flex:0 0 auto; display:flex; align-items:center; gap:.6rem;
           padding:.7rem 1rem; padding-top:calc(.7rem + env(safe-area-inset-top));
           border-bottom:1px solid rgba(128,128,128,.18); }
-  header .name{ font-weight:700; font-size:1rem; letter-spacing:.01em; }
+  header .name{ font-weight:700; font-size:1.1rem; letter-spacing:.01em; }
   header .dot{ width:9px; height:9px; border-radius:50%; background:var(--dim);
                transition:background .3s; }
   header .dot.on{ background:var(--ok); }
   header .dot.off{ background:var(--bad); }
-  /* "Listen" toggle: hidden until the service actually sends audio, so a
-     text-only service shows no dead control. Tapping it is also the gesture
-     mobile browsers require before any sound may play. */
-  header .listen{ margin-left:auto; display:none; align-items:center; gap:.4rem;
-                  border:1px solid var(--accent); color:var(--accent);
-                  background:transparent; font:inherit; font-size:.9rem; font-weight:600;
-                  padding:.32rem .7rem; border-radius:999px; cursor:pointer;
-                  -webkit-tap-highlight-color:transparent; }
-  header .listen.show{ display:inline-flex; }
-  header .listen.on{ background:var(--accent); color:#fff; }
-  header .listen .ic{ font-size:.95em; line-height:1; }
+  header .state{ font-size:.9rem; color:var(--dim); }
+  /* What the reader picks: the language, when the website has several, and Listen. */
+  .controls{ flex:0 0 auto; display:flex; flex-direction:column; gap:.5rem; padding:.75rem 1rem .1rem; }
+  .controls[hidden], .langs[hidden], .listen[hidden]{ display:none; }
+  .langs{ display:grid; grid-template-columns:repeat(auto-fit, minmax(5.5rem, 1fr)); gap:.5rem; }
+  .langs button, .listen{ height:3rem; border-radius:.75rem; font:inherit; font-size:1rem; font-weight:600;
+                          cursor:pointer; color:var(--text); background:transparent; border:1px solid var(--line);
+                          -webkit-tap-highlight-color:transparent; }
+  .langs button{ padding:0 .4rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .langs button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  /* "Listen": shown when the reader's language has a voice (config.php's SITE_SPEECH, or
+     once its audio comes), so a text-only language shows no dead control. Tapping it is
+     also the gesture mobile browsers require before any sound may play. */
+  .listen{ display:flex; align-items:center; justify-content:center; gap:.6rem; background:var(--panel); }
+  .listen.on{ background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+  .listen svg{ width:1.15rem; height:1.15rem; flex:none; }
   /* Scrolling caption river: newest at the bottom, like subtitles. */
-  main{ flex:1 1 auto; overflow-y:auto; padding:1rem 1.1rem 2rem;
-        padding-bottom:calc(2rem + env(safe-area-inset-bottom));
+  main{ flex:1 1 auto; overflow-y:auto; padding:1rem 1.1rem 1rem;
         display:flex; flex-direction:column; justify-content:flex-end;
         scroll-behavior:smooth; -webkit-overflow-scrolling:touch; }
-  #river{ display:flex; flex-direction:column; gap:.55rem; }
-  .seg{ font-size:clamp(1.35rem, 4.6vw, 2.1rem); line-height:1.45;
+  #river{ display:flex; flex-direction:column; gap:.6rem; }
+  .seg{ font-size:clamp(1.15rem, 4.3vw, 1.7rem); line-height:1.45;
         color:var(--dim); transition:color .4s, opacity .4s; opacity:.9;
         overflow-wrap:anywhere; }
-  .seg.live{ color:var(--live); opacity:1; }          /* the sentence in progress */
+  .seg.newest, .seg.live{ color:var(--live); opacity:1; }   /* the newest, and a sentence in progress */
+  .seg.newest{ font-size:clamp(1.4rem, 5.6vw, 2.1rem); font-weight:600; line-height:1.35; }
   .seg.fresh{ animation:fade .45s ease-out; }
   @keyframes fade{ from{ opacity:0; transform:translateY(4px); } to{ opacity:1; transform:none; } }
+  .note{ margin:.9rem 0 0; padding:.85rem 1rem; border-radius:.75rem; background:var(--panel);
+         color:var(--dim); font-size:1rem; line-height:1.5; }
+  .note[hidden]{ display:none; }
   #empty{ margin:auto; color:var(--dim); font-size:1.05rem; text-align:center;
           padding:2rem 1rem; }
+  footer{ flex:0 0 auto; padding:.35rem 1rem calc(.6rem + env(safe-area-inset-bottom));
+          text-align:center; font-size:.8rem; color:var(--dim); }
+  footer a{ color:inherit; }
   @media (prefers-reduced-motion: reduce){
     main{ scroll-behavior:auto; } .seg.fresh{ animation:none; }
   }
@@ -61,30 +73,56 @@
 <body>
   <header>
     <span class="name" id="chName">Live Translation</span>
-    <button class="listen" id="listen" type="button" aria-pressed="false"
-            title="Hear the translated voice, live">
-      <span class="ic">🔊</span><span id="listenTxt">Listen</span>
-    </button>
-    <span class="dot" id="conn" title="connection"></span>
+    <span class="dot" id="conn" title="Connection"></span>
+    <span class="state" id="state"></span>
   </header>
+  <nav class="controls" id="controls" hidden>
+    <div class="langs" id="langs" role="group" aria-label="Language" hidden></div>
+    <button class="listen" id="listen" type="button" aria-pressed="false" hidden
+            title="Hear the translated voice, live">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+      <span id="listenTxt">Listen</span>
+    </button>
+  </nav>
   <main id="scroller">
     <div id="empty">Waiting for the service to begin…</div>
     <div id="river" hidden></div>
+    <p class="note" id="spoken" hidden></p>
   </main>
+  <footer>Captions by <a href="https://arontranslate.com" target="_blank" rel="noopener">Áron</a></footer>
 <script>
 // ---- viewer -----------------------------------------------------------------
 // Polls feed.php ~1x/second and renders the caption river. State is a Map keyed
 // by segment id, so an edit (re-published under the same id) updates in place and
 // never duplicates. An epoch change (the operator pressed Clear) resets the
 // screen. Everything here is read-only; the page holds no secrets.
-const CHURCH_NAME = 'Live Translation';   // <-- change to your church's name
+const CHURCH_NAME = 'Live Translation';   // the heading, unless config.php sets SITE_TITLE
 
 const scroller = document.getElementById('scroller');
 const river    = document.getElementById('river');
 const emptyEl  = document.getElementById('empty');
 const connDot  = document.getElementById('conn');
-document.getElementById('chName').textContent = CHURCH_NAME;
-document.title = CHURCH_NAME;
+const stateEl  = document.getElementById('state');
+const chName   = document.getElementById('chName');
+const controls = document.getElementById('controls');
+const langsEl  = document.getElementById('langs');
+const spokenEl = document.getElementById('spoken');
+function setTitle(t){
+  const name = t || CHURCH_NAME;
+  if(chName.textContent !== name){ chName.textContent = name; document.title = name; }
+}
+setTitle('');
+const lc = c => String(c || '').toLowerCase();
+
+// The page's own settings, from config.php by way of feed.php: its heading, the languages
+// its readers pick from, and those they can listen to. Every one optional.
+let site = {title:'', langs:[], speech:[]};
+function takeSite(x){
+  if(!x || typeof x !== 'object') return;
+  const codes = v => Array.isArray(v) ? v.map(lc).filter(Boolean) : [];
+  site = {title: typeof x.title === 'string' ? x.title : '', langs: codes(x.langs), speech: codes(x.speech)};
+  setTitle(site.title);
+}
 
 const segs = new Map();     // id -> {el, text, done, audio}
 let rev = -1, epoch = null;
@@ -102,6 +140,7 @@ const listenBtn = document.getElementById('listen');
 const listenTxt = document.getElementById('listenTxt');
 let listening = false;
 let audioSeen = false;      // has this service produced any audio at all?
+const audioIn = new Set();  // the languages it has produced audio in
 const heard = new Set();    // segment ids already queued/played
 const clipQ = [];           // pending clip URLs, in order
 // Two <audio> elements taking turns: while one plays, the next clip is already
@@ -167,18 +206,14 @@ function stopAudio(){
   clipQ.length = 0; playing = false;
   for(const d of decks){ try{ d.el.pause(); }catch(e){} d.el.removeAttribute('src'); d.url = null; }
 }
-// Per segment, every render: reveal Listen once a service has any audio, and
-// (while listening) queue each finished clip we haven't heard yet.
+// Per segment shown, every render: while listening, queue each finished clip not yet heard.
 function noteAudio(x){
-  if(!x.audio) return;
-  if(!audioSeen){ audioSeen = true; listenBtn.classList.add('show'); }
-  if(listening && x.done) queueClip(x.id);
+  if(x.audio && listening && x.done) queueClip(x.id);
 }
 listenBtn.addEventListener('click', () => {
   listening = !listening;
   listenBtn.classList.toggle('on', listening);
   listenBtn.setAttribute('aria-pressed', listening ? 'true' : 'false');
-  listenTxt.textContent = listening ? 'Listening' : 'Listen';
   if(listening){
     // Join live: mark everything already on screen as heard, prime the element
     // inside this tap so the browser unlocks audio, then play only what's next.
@@ -187,6 +222,7 @@ listenBtn.addEventListener('click', () => {
   }else{
     stopAudio();
   }
+  drawControls();
 });
 
 function nearBottom(){
@@ -194,14 +230,99 @@ function nearBottom(){
 }
 function toBottom(){ scroller.scrollTop = scroller.scrollHeight; }
 
-function reset(){
-  segs.clear(); river.textContent = ''; river.hidden = true; emptyEl.hidden = false;
-  stopAudio(); heard.clear();   // a new service (Clear pressed): drop the old queue
+// ---- the reader's language -----------------------------------------------------
+// A website with several languages (config.php's SITE_LANGS, or a service of three or more,
+// whose captions each say their band) shows one on each phone: the one its reader picks
+// (remembered), at first the phone's own when the website has it. Otherwise every caption.
+let pick = '', shown = '', offered = [], last = [];
+try{ pick = lc(localStorage.getItem('ct_caption_lang')); }catch(e){}
+const mine = (navigator.languages || [navigator.language || '']).map(x => lc(x).split('-')[0]);
+function nameOf(c){
+  try{ const n = new Intl.DisplayNames([c], {type:'language'}).of(c); return n ? n[0].toUpperCase() + n.slice(1) : c; }
+  catch(e){ return c; }
 }
-function render(list){
-  if(list.length && emptyEl.hidden === false){ emptyEl.hidden = true; river.hidden = false; }
+function offeredLangs(all){
+  if(site.langs.length) return site.langs;
+  const seen = [];
+  for(const x of all){ const l = lc(x.lang); if(x.band != null && l && !seen.includes(l)) seen.push(l); }
+  return seen;
+}
+// The language this phone shows, or '' for every caption.
+function shownLang(all){
+  const list = offeredLangs(all);
+  if(list.join() !== offered.join()){ offered = list.slice(); drawLangs(); }
+  if(!offered.length) return '';
+  return offered.includes(pick) ? pick : offered.find(c => mine.includes(c.split('-')[0])) || offered[0];
+}
+function drawLangs(){
+  langsEl.textContent = '';
+  for(const c of offered){
+    const b = document.createElement('button');
+    b.type = 'button'; b.lang = c; b.dataset.lang = c; b.textContent = nameOf(c);
+    b.addEventListener('click', () => choose(c));
+    langsEl.appendChild(b);
+  }
+}
+function canListen(lang){
+  return lang ? site.speech.includes(lang) || audioIn.has(lang) : audioSeen;
+}
+function choose(code){
+  pick = code;
+  try{ localStorage.setItem('ct_caption_lang', code); }catch(e){}
+  if(code === shown) return;
+  if(listening){
+    stopAudio();
+    if(canListen(code)){                  // the new language joins live, as Listen does
+      for(const x of last) if(lc(x.lang) === code && x.audio && x.done) heard.add(x.id);
+    }else{                                // nothing to hear in it
+      listening = false;
+      listenBtn.classList.remove('on');
+      listenBtn.setAttribute('aria-pressed', 'false');
+    }
+  }
+  firstPaint = true;                      // another language: its captions as they stand, no fade
+  render(last);
+  toBottom();
+}
+function drawControls(){
+  for(const b of langsEl.children) b.setAttribute('aria-pressed', b.dataset.lang === shown ? 'true' : 'false');
+  langsEl.hidden = !offered.length;
+  listenBtn.hidden = !(listening || canListen(shown));
+  listenTxt.textContent = !listening ? 'Listen' : shown ? 'Listening in ' + nameOf(shown) : 'Listening';
+  controls.hidden = langsEl.hidden && listenBtn.hidden;
+}
+// The reader's language being spoken: nothing comes for it while the others go on. Two
+// rows of the others' captions since its last one say so.
+function spokenNow(all){
+  if(!shown || offered.length < 2) return false;
+  let others = 0;
+  for(let i = all.length - 1; i >= 0; i--){
+    const l = lc(all[i].lang);
+    if(l === shown) return false;
+    if(offered.includes(l) && ++others >= 2 * (offered.length - 1)) return true;
+  }
+  return false;
+}
+
+function reset(){
+  segs.clear(); river.textContent = ''; river.hidden = true;
+  stopAudio(); heard.clear();   // a new service (Clear pressed): drop the old queue
+  audioSeen = false; audioIn.clear();
+  last = [];
+  render([]);
+}
+function render(all){
+  last = all;
+  for(const x of all) if(x.audio){ audioSeen = true; if(x.lang) audioIn.add(lc(x.lang)); }
+  shown = shownLang(all);
+  const list = shown ? all.filter(x => lc(x.lang) === shown) : all;
+  const spoken = spokenNow(all);
+  river.hidden = !list.length;
+  spokenEl.hidden = !spoken;
+  if(spoken) spokenEl.textContent = 'The speaker is speaking ' + nameOf(shown) + ' now. Captions come back when another language is spoken.';
+  emptyEl.hidden = list.length > 0 || spoken;
+  emptyEl.textContent = all.length && shown ? 'Waiting for ' + nameOf(shown) + '…' : 'Waiting for the service to begin…';
   const stick = nearBottom();
-  // Mark none live until we re-flag the last not-done below.
   for(const [id, s] of segs){
     const incoming = list.find(x => x.id === id);
     if(!incoming){ s.el.remove(); segs.delete(id); }
@@ -211,6 +332,7 @@ function render(list){
     if(!s){
       const el = document.createElement('div');
       el.className = 'seg' + (firstPaint ? '' : ' fresh');
+      if(x.lang) el.lang = x.lang;
       el.textContent = x.text;
       river.appendChild(el);
       s = {el, text:x.text, done:!!x.done, audio:!!x.audio};
@@ -221,13 +343,18 @@ function render(list){
     s.done = !!x.done;
     s.audio = s.audio || !!x.audio;       // the clip may arrive a beat after the text
     s.el.classList.toggle('live', !x.done);
-    noteAudio(x);                         // reveal Listen / queue the clip
+    s.el.classList.toggle('newest', i === list.length - 1);
+    noteAudio(x);                         // queue the clip
   });
+  drawControls();
   firstPaint = false;
   if(stick) toBottom();
 }
 
 let timer = null, backoff = 1000;
+// "Live" beside the name while captions are coming: the last within two minutes.
+const LIVE_MS = 120000;
+let news = 0, online = false;
 async function poll(){
   try{
     const r = await fetch('feed.php?since=' + rev, {cache:'no-store'});
@@ -236,11 +363,17 @@ async function poll(){
     connDot.className = 'dot on';
     backoff = 1000;
     if(d.epoch !== epoch){ epoch = d.epoch; reset(); rev = -1; }   // Clear pressed
-    if(d.changed){ rev = d.rev; render(d.segs || []); }
+    if(d.changed){
+      if(rev >= 0 && d.rev !== rev) news = Date.now();             // not what was there when the page opened
+      rev = d.rev; takeSite(d.site); render(d.segs || []);
+    }
+    online = true;
   }catch(e){
     connDot.className = 'dot off';
+    online = false;
     backoff = Math.min(backoff * 1.6, 8000);
   }finally{
+    stateEl.textContent = online && Date.now() - news < LIVE_MS ? 'Live' : '';
     timer = setTimeout(poll, backoff);
   }
 }

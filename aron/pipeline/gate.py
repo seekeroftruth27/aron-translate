@@ -18,8 +18,8 @@ UNCLEAR_CONF, UNCLEAR_WORDS = 0.08, 5
 # After tongues a short fragment is the same speech, not a quoted word: for this long the
 # floor on letters is gone. A lone "Shalom" in a sermon still needs it.
 TONGUE_STICKY_MS = 10000
-# The room's languages: a pair says them; one way says only the captions', so what is spoken
-# is learned, and once learned is replaced only on far more evidence. At the same bar, 65% of
+# The room's languages: two or more ticked say them; one way says only the captions', so what
+# is spoken is learned, and once learned is replaced only on far more evidence. At the same bar, 65% of
 # a short service in tongues became the room's language and the Romanian was held.
 HOME_WORDS, HOME_SHARE, HOME_SWAP_WORDS, HOME_SWAP_SHARE = 30, 0.6, 300, 0.8
 
@@ -36,16 +36,17 @@ def clear_language(text, langs, share):
 class Gate:
     def __init__(self, home=""):
         self.home, self._tally, self._total, self._tongue_at = home, {}, 0, -1e9
+        self.ticked = set()                              # earlier in this service: whoever spoke one speaks on
 
     def room(self, langs):
-        if len(langs) == 2:
+        if len(langs) >= 2:
             return set(langs)
-        return {*langs, self.home} if self.home else None
+        return {*langs, self.home, *self.ticked} if self.home else None
 
     def heard(self, langs, cfg):
         """Every unit while translating. True: the room's language is another now. Words in the
         captions' language do not count: a service may open with an announcement in it."""
-        if len(cfg.langs) == 2:
+        if len(cfg.langs) >= 2:
             return False
         for x in langs or ():
             if x and x not in cfg.langs:
@@ -93,7 +94,7 @@ class Gate:
     def same_language(self, text, langs, cfg):
         """One way only: what is already in the captions' language needs no translating. Too
         short to judge passes: a line that did not need it costs less than a silent gap."""
-        if len(cfg.langs) == 2 or js.length(text or "") < min(LID_MIN_CHARS, cfg.min_chars):
+        if len(cfg.langs) >= 2 or js.length(text or "") < min(LID_MIN_CHARS, cfg.min_chars):
             return None
         got = clear_language(text, langs, SAME_LANG_SHARE)
         if not got or got[0] != cfg.langs[0]:
