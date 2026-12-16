@@ -1,6 +1,9 @@
 # Changelog
 
-## [v3.2.0] — 2026-12-16
+## [v3.2.0-alpha.1] — 2026-12-16
+
+> **Development build** (pre-release, private only): the multi-language work before it reaches
+> `master`. It was first published as v3.2.0 by mistake; v3.2.0 itself will come from `master`.
 
 **Up to five languages in one page, a tag each.** Each language of the service is a tag beside
 the transcript, with its own column, its own projector and its own website (captions and speech
