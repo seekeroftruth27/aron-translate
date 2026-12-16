@@ -1,6 +1,6 @@
 // What the server offers (/caps): languages, models, voices and outputs. loadCaps fills the
 // menus from it, then opens the channel.
-import {$, elWrap, modelSel, ppStream, ppWrap, routerBox, statusEl, sxModelSel, ttsProv, webStream, webWrap} from './dom.js';
+import {$, elWrap, modelSel, ppStream, ppWrap, routerBox, statusEl, sxModelSel, ttsProv, webWrap} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {renderStageModels} from './lights.js';
@@ -111,17 +111,14 @@ export async function loadCaps(){
   }
   castPace();
   // External caption streaming is only offered when the server has a relay
-  // configured; remember the operator's last choice across restarts.
+  // configured: each language's tag says whether it goes there (lanes.js).
   webWrap.classList.toggle('hide', !caps.publish);
-  if(caps.publish && localStorage.getItem('ct_webstream')==='1') webStream.checked=true;
   // ProPresenter projection, same deal: only offered when the server has it
   // configured, and the last choice is remembered.
   ppWrap.classList.toggle('hide', !caps.propresenter);
   if(caps.propresenter && localStorage.getItem('ct_ppstream')==='1') ppStream.checked=true;
   // Router: offered when the server can reach OpenAI's Decisions API.
   $('routerWrap').classList.toggle('hide', !caps.router);
-  $('routerHelp').textContent='Shows Soniox’s translation at once; '+(caps.router_model||'gpt-6-luna')
-                              +' sends doubtful lines to the model.';
   routerBox.checked = !!caps.router && localStorage.getItem('ct_router')==='1';
   syncRouterUI();
   syncCutLock();

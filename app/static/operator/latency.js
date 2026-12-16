@@ -224,21 +224,22 @@ export function renderStageLat(){
   renderRouterLight();
   renderInkLat();
 }
-// The Translation header: mic -> wall, the one figure that spans every stage
-// and both translators. p50 is the typical word, p90 the slow tail the room
-// notices, avg what a stage change moves. Falls back to mic -> caption, and says
-// so, while no local projector window is reporting.
+// At the end of the line under the ribbon (Pace, Voice, Wall): mic -> wall, the one
+// figure that spans every stage and both translators. p50 is the typical word, p90
+// the slow tail the room notices, avg what a stage change moves (left out where the
+// line has no room). Falls back to mic -> caption, and says so, while no local
+// projector window is reporting.
 const _sec=v=>(v/1000).toFixed(1)+'s';
-function inkTriple(st){ return 'p50 <b>'+_sec(st.p50)+'</b> · p90 <b>'+_sec(st.p90)+'</b> · avg <b>'+_sec(st.avg)+'</b>'; }
+function inkTriple(st){ return '<span class="p50">p50 </span><b>'+_sec(st.p50)+'</b> · p90 <b>'+_sec(st.p90)+'</b><span class="avg"> · avg <b>'+_sec(st.avg)+'</b></span>'; }
 function renderInkLat(){
   const w=wStats('w_wall'), c=wStats('w_cap');
   let h='';
   if(w){
     h='mic → wall&nbsp; '+inkTriple(w);
-    inkLat.title='Per word, last 2 minutes: spoken → shown on the projector.';
+    inkLat.title='Per word, last 2 minutes: spoken → shown on the projector. p50 the typical word, p90 the slow ones, then the average.';
   } else if(c){
     h='mic → caption&nbsp; '+inkTriple(c);
-    inkLat.title='Per word, last 2 minutes: spoken → translated. Open Project to time it to the wall.';
+    inkLat.title='Per word, last 2 minutes: spoken → translated (p50 the typical word, p90 the slow ones, then the average). Open Project to time it to the wall.';
   }
   inkLat.innerHTML=h;
 }

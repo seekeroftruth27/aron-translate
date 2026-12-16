@@ -27,13 +27,18 @@ just run it) and **B. New machine** (standing it up from scratch).
    key already covers Soniox's voices).
 6. To stop: click **Stop**, then close the console window.
 
-What a service needs is in one row: **Start listening**, **Translate into**,
-**Mic** (mute it for music), **Speak**, **Project**, **Clear wall** and, last,
+What a service needs is in one row: **Start listening**, **Swap** and **Auto** (the language
+being spoken), **Mic** (mute it for music), **Speak**, **Project**, **Clear wall** and, last,
 **Settings**, which holds everything else by pipeline stage: **1 Listen** (input / gain / **Pace** / **Gate music** and its **Talk over music** /
 **Extra ears**), **2 Translate** (**Model** and the **Decision Router**), **3
-Wall** (the projector's knobs, web captions, ProPresenter) and **4 Voice**. The
+Wall** (the projector's knobs, ProPresenter) and **4 Voice**. The
 lights across the top show each link of the pipe at a glance; **Download**
 (the session record, the spoken audio) sits beside them.
+
+**The languages** are the tags beside the transcript, up to five: **+** adds one, and the tag
+picked shows its column. Its header opens its own **Projector** and turns its **Website**
+captions and **Speech on phones** on and off; its settings hold its projector's address and
+**Remove**.
 
 **The health light** appears beside the name when anything is wrong anywhere in
 the pipe (nothing wrong, no light): amber is worth a look, red is broken — and red

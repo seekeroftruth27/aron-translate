@@ -89,6 +89,22 @@ EL_TTS_HOST = "https://api.elevenlabs.io"
 # landed in 3s never will, while generation itself legitimately takes seconds.
 TIMEOUT = (3, 30)
 
+# A provider at its limit of voices at once answers 429 straight away. Soniox counts them across the
+# whole organisation (7 at once on one account, 2026-12-13), so two or three Arons speaking together
+# can meet it, each allowed CT_TTS_MAX_INFLIGHT of its own. A clip lasts a few seconds, so one ends
+# soon: the sentence is asked for again after these waits, rather than going unsaid.
+BUSY_WAITS_S = (0.4, 0.8, 1.6)
+
+
+def busy_wait(s):
+    """The pause before asking again. A test replaces this, never time.sleep: that one is every
+    thread's, and with it gone the voice's tickers spin and fill the memory (2026-12-13)."""
+    time.sleep(s)
+
+
+class Busy(RuntimeError):
+    """The provider is at its limit (HTTP 429): worth asking again in a moment."""
+
 _session = None
 
 
@@ -208,7 +224,7 @@ def _elevenlabs_tts(text, voice_id, settings=None, model=None, fmt=AUDIO_FMT,
         r.close()
         r = post(body)
     if r.status_code != 200:
-        raise RuntimeError(f"ElevenLabs TTS {r.status_code}: {r.text[:200]}")
+        raise (Busy if r.status_code == 429 else RuntimeError)(f"ElevenLabs TTS {r.status_code}: {r.text[:200]}")
     return r
 
 
@@ -260,7 +276,7 @@ def _soniox_tts(text, voice_id, language, settings=None, model=None, fmt=AUDIO_F
             detail = r.json().get("error_message") or detail
         except ValueError:
             pass
-        raise RuntimeError(f"Soniox TTS {r.status_code}: {detail}")
+        raise (Busy if r.status_code == 429 else RuntimeError)(f"Soniox TTS {r.status_code}: {detail}")
     return r
 
 
@@ -295,13 +311,24 @@ def synthesize_stream(text, chunk_bytes=16384, stats=None, **kw):
       open_ms     request sent -> response headers back
       ttfb_ms     request sent -> first audio chunk in hand
       first_bytes size of that first chunk
+      busy        how often the provider said it was at its limit first (BUSY_WAITS_S)
     open_ms and ttfb_ms are separated because they fail differently: a slow
     open_ms is the provider thinking (or a cold connection), while a gap between
     the two is audio we are waiting on. first_bytes settles the third
     possibility -- if it comes back at exactly chunk_bytes, the wait was our own
     HTTP layer filling a buffer and not the provider being slow at all."""
     t0 = time.monotonic()
-    r = _open_stream(text, **kw)
+    for i, wait in enumerate(BUSY_WAITS_S + (None,)):
+        try:
+            r = _open_stream(text, **kw)
+            break
+        except Busy as exc:
+            if wait is None:
+                raise
+            print(f"[tts] busy ({str(exc)[:60]}): asking again in {wait:g} s", flush=True)
+            if stats is not None:
+                stats["busy"] = i + 1
+            busy_wait(wait)
     if stats is not None:
         stats["open_ms"] = round((time.monotonic() - t0) * 1000)
         # ElevenLabs names every generation; the next clip can cite it as context
