@@ -12,7 +12,6 @@ from collections import deque
 import soundfile as sf
 
 import languages
-from aron.pipeline.model import MAX_LANGS
 from translate_claude import SOURCE_LANGUAGES
 from witness_align import (packet_state as witness_state, reaches_end as witness_reaches_end,
                            stale as witness_stale)
@@ -44,14 +43,12 @@ EARS_ENABLED = os.environ.get("CT_EARS", "1").strip().lower() not in ("0", "fals
 
 
 def parse_hints(raw):
-    """Normalize a language-hint request into a list of at most five valid codes.
+    """Normalize a language-hint request into a list of at most two valid codes.
 
     Accepts a list, a comma-separated string, or a single code; "auto" and
     anything not in SOURCE_LANGUAGES is dropped, as are duplicates. The result's
     LENGTH is what the rest of the pipeline switches on: 0 = auto-detect,
-    1 = a pinned one-way hint, 2 = a bilingual pair with automatic direction,
-    3 to 5 = the room's languages, each translated into all the others (Soniox
-    only hears them: the translators write every caption)."""
+    1 = a pinned one-way hint, 2 = a bilingual pair with automatic direction."""
     if isinstance(raw, str):
         raw = raw.split(",")
     elif not isinstance(raw, (list, tuple)):
@@ -61,7 +58,7 @@ def parse_hints(raw):
         code = str(h or "").strip().lower()
         if code and code != "auto" and code in SOURCE_LANGUAGES and code not in out:
             out.append(code)
-    return out[:MAX_LANGS]
+    return out[:2]
 
 
 def _soniox_lang_config(hints):
@@ -404,10 +401,18 @@ def _hears_clip(req):
     return tap.clip(max(0.0, start), e + HEARS_PAD_AFTER_MS)
 
 
+def soniox_auth():
+    """The key, sent with the connection: in the handshake's Authorization header. Soniox
+    deprecated the start request's api_key and refuses a connection whose key is only there
+    from 15 January 2027 (docs.soniox.com/guides/authentication/migrate-websocket-authentication).
+    Sending it here keeps it out of every message, so nothing that logs one can show it."""
+    return {"Authorization": f"Bearer {os.environ['SONIOX_API_KEY']}"}
+
+
 def _soniox_config(hello):
     """What Soniox is told when one of the page's streams opens, from the page's first message:
-    (config, hints, sample rate, how the log names it). The config holds the key, for Soniox
-    alone."""
+    (config, hints, sample rate, how the log names it). The key is not in it: it goes with the
+    connection (soniox_auth), the only way Soniox takes it from 15 January 2027."""
     hints = parse_hints(hello.get("hints") or hello.get("source"))
     sample_rate = int(hello.get("sample_rate") or 16000)
     endpoint_ms = int(hello.get("endpoint_ms") or 0)
@@ -418,7 +423,6 @@ def _soniox_config(hello):
     # translation_status="translation" (originals stay "original").
     translate_to = (hello.get("translate_to") or "").lower()
     config = {
-        "api_key": os.environ["SONIOX_API_KEY"],
         "model": sx_model,
         "audio_format": "pcm_s16le",
         "sample_rate": sample_rate,

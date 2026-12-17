@@ -37,12 +37,6 @@
   .ear.sent i { color:var(--accent); border-color:var(--accent); }
   .was { display:block; color:var(--faint); text-decoration:line-through; font-size:.85rem; margin-top:.2rem; }
   .was.sx { text-decoration:none; }
-  /* Three languages or more: a caption for each band in the row, each with its language. */
-  .band { display:block; }
-  .band + .band { margin-top:.35rem; padding-top:.35rem; border-top:1px dashed var(--line); }
-  .band > i { font-style:normal; font-size:.72rem; color:var(--faint); border:1px solid var(--line); border-radius:4px;
-              padding:0 .3rem; margin-right:.4rem; }
-  .band.err { color:var(--bad); }
   .chip { display:inline-block; font-size:.75rem; border-radius:5px; padding:0 .4rem; margin:0 .25rem .2rem 0;
           border:1px solid var(--line); white-space:nowrap; }
   .chip.by { color:var(--soft); }
@@ -111,8 +105,6 @@ const sec=ms=>(ms/1000).toFixed(1)+' s';
 function quant(xs,q){ if(!xs.length) return null; const s=[...xs].sort((a,b)=>a-b); return s[Math.min(s.length-1,Math.floor(q*s.length))]; }
 
 const rows=(S.rows||[]).filter(r=>r.src||r.tgt||r.error), events=S.events||[], srv=S.server||{};
-// A row's captions in the bands after the first (three languages or more), in band order.
-const bandsOf=r=>Object.entries(r.more||{}).filter(([,m])=>m&&(m.tgt||m.error||m.joined)).sort((a,b)=>(a[1].band||0)-(b[1].band||0));
 const last=Math.max(S.saved||0,...rows.map(r=>r.shown||r.heard||0));
 document.title='Áron · Session '+new Date(S.started).toLocaleString();
 $('sub').textContent=new Date(S.started).toLocaleString()+' – '+hms(last)+' · '+dur(last-S.started)
@@ -129,7 +121,7 @@ const kept=routed.filter(r=>r.route.kept).length;
 const clueCut=(srv.warnings||[]).filter(w=>w.kind==='clue').length;   // replies that copied the Router's clue (cut by the server)
 const withEars=rows.filter(r=>r.ears&&Object.keys(r.ears).length);
 const earsSent=rows.filter(r=>r.ears_sent&&Object.keys(r.ears_sent).length);
-const edited=rows.filter(r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length));
+const edited=rows.filter(r=>r.edits&&r.edits.length);
 const errors=rows.filter(r=>r.error||r.src_kind==='err');
 const lags=shown.filter(r=>r.word_lag_ms!=null).map(r=>r.word_lag_ms);
 const cost=srv.cost&&srv.cost.total;
@@ -227,22 +219,11 @@ function rowHtml(r){
     src+='<span class="ear'+(sent[label]!=null?' sent':'')+'">'+esc(sent[label]!=null?sent[label]:text)+'<i>'+esc(label)+(sent[label]!=null?' · sent':'')+'</i></span>';
   for(const [label,text] of Object.entries(sent)) if(!(r.ears||{})[label])
     src+='<span class="ear sent">'+esc(text)+'<i>'+esc(label)+' · sent</i></span>';
-  const withRow=x=>x.joined?'<span class="none">translated with row '+x.joined+'</span>':'';
-  let tgt=esc(r.tgt||'')+withRow(r);
+  let tgt=r.joined?'<span class="none">translated with row '+r.joined+'</span>':esc(r.tgt||'');
   if(r.edits&&r.edits.length) tgt+='<span class="was">'+esc(r.edits[0].from)+'</span>';
   if(r.soniox_en) tgt+='<span class="was sx">Soniox: '+esc(r.soniox_en)+'</span>';
-  // Three languages or more: the row's caption is the first band's; the others are its `more`.
-  const more=bandsOf(r);
-  if(more.length){
-    tgt='<span class="band"><i>'+esc(r.lang||'')+'</i>'+tgt+'</span>';
-    for(const [lang,m] of more)
-      tgt+='<span class="band'+(m.error?' err':'')+'"><i>'+esc(lang)+'</i>'
-        +esc(m.tgt||(m.joined?'':m.error)||'')+withRow(m)
-        +(m.edits&&m.edits.length?'<span class="was">'+esc(m.edits[0].from)+'</span>':'')+'</span>';
-  }
-  const into=[r.lang,...more.map(([lang])=>lang)].filter(Boolean).join(', ');
   return '<tr class="'+(r.error?'err':'')+'"><td class="n">'+r.n+'</td><td class="t">'+hms(r.heard||r.opened)
-    +(r.src_lang?'<div class="meta">'+esc(r.src_lang)+(into?' → '+esc(into):'')+'</div>':'')
+    +(r.src_lang?'<div class="meta">'+esc(r.src_lang)+(r.lang?' → '+esc(r.lang):'')+'</div>':'')
     +'</td><td class="src">'+src+'</td><td class="tgt">'+tgt+'</td><td>'+tags(r)+'</td></tr>';
 }
 const keep={
@@ -250,13 +231,13 @@ const keep={
   routed:r=>r.route&&r.route.sent,
   llm:r=>r.by&&r.by!=='Soniox',
   ears:r=>(r.ears&&Object.keys(r.ears).length)||(r.ears_sent&&Object.keys(r.ears_sent).length),
-  edited:r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length),
+  edited:r=>r.edits&&r.edits.length,
   voice:r=>((r.voice&&r.voice.clips)||[]).some(c=>c.left||c.now),
-  err:r=>r.error||r.src_kind==='err'||bandsOf(r).some(([,m])=>m.error),
+  err:r=>r.error||r.src_kind==='err',
 };
 function render(){
   const f=keep[$('filter').value], q=$('q').value.trim().toLowerCase(), withEv=$('showEv').checked;
-  const list=rows.filter(r=>f(r) && (!q || ((r.src||'')+' '+(r.tgt||'')+' '+bandsOf(r).map(([,m])=>m.tgt||'').join(' ')).toLowerCase().includes(q)));
+  const list=rows.filter(r=>f(r) && (!q || ((r.src||'')+' '+(r.tgt||'')).toLowerCase().includes(q)));
   const items=list.map(r=>({at:r.heard||r.opened,html:rowHtml(r)}));
   if(withEv && !q) for(const e of events) items.push({at:e.at,ev:true,html:'<tr class="ev"><td></td><td class="t">'+hms(e.at)+'</td><td colspan="3">'+evText(e)+'</td></tr>'});
   items.sort((a,b)=>a.at-b.at);

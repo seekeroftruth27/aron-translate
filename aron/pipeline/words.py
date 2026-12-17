@@ -11,12 +11,11 @@ from .. import js
 
 class Token:
     """One final token: where it lies (a to b), when it was said (s to e, ms of the stream's
-    audio; `said`, epoch ms; `at`, the place in the page's audio where it ends), how sure Soniox
-    was and in what language."""
-    __slots__ = ("a", "b", "s", "e", "said", "at", "conf", "lang")
+    audio; `said`, epoch ms), how sure Soniox was and in what language."""
+    __slots__ = ("a", "b", "s", "e", "said", "conf", "lang")
 
-    def __init__(self, a, b, tk, said, at=None):
-        self.a, self.b, self.s, self.e, self.said, self.at = a, b, tk.get("start_ms"), tk.get("end_ms"), said, at
+    def __init__(self, a, b, tk, said):
+        self.a, self.b, self.s, self.e, self.said = a, b, tk.get("start_ms"), tk.get("end_ms"), said
         self.conf, self.lang = tk.get("confidence"), tk.get("language")
 
 
@@ -35,8 +34,8 @@ class Words:
         """The last character said is no space: what comes next may be welded to it."""
         return not js.space(self._last)
 
-    def add(self, text, tk, said, at=None):
-        self.toks.append(Token(self.end, self.end + len(text), tk, said, at))
+    def add(self, text, tk, said):
+        self.toks.append(Token(self.end, self.end + len(text), tk, said))
         self.text += text
         self._last = text[-1:] or self._last
         if tk.get("language"):
@@ -53,18 +52,6 @@ class Words:
         while self.toks and self.toks[0].b <= self.sent:
             self.toks.popleft()
         return got
-
-    def forget_after(self, place):
-        """What was said after this place of the page's audio is gone from here: it is heard again."""
-        keep = []
-        for t in self.toks:
-            if t.at is None or t.at > place:
-                break
-            keep.append(t)
-        self.toks = collections.deque(keep)
-        self.text = self.text[:keep[-1].b - self.sent] if keep else ""
-        self._last = self.text[-1:] or " "
-        self.langs = [t.lang for t in keep if t.lang]
 
     # ---- the evidence under the next n characters, word by word -------------------------
     def each(self, n, key, better):
@@ -85,16 +72,6 @@ class Words:
     def said(self, n):
         """When each word was said: its latest end."""
         return self.each(n, "said", lambda v, best: v > best)
-
-    def place(self, n):
-        """Where the last of them ended in the page's audio, or None."""
-        return max((v for v in self.each(n, "at", lambda v, best: v > best) if v is not None), default=None)
-
-    def first(self, n):
-        """The first word of them: where it begins in the page's audio, and its middle, or None."""
-        t = next((t for t in self.toks if t.a - self.sent < n and None not in (t.s, t.e, t.at)
-                  and js.has_letnum(self.text[max(0, t.a - self.sent):t.b - self.sent])), None)
-        return None if t is None else (t.at - (t.e - t.s), t.at - (t.e - t.s) / 2)
 
     def conf(self, n):
         """Soniox's confidence in each word: its least sure piece, since one shaky syllable is

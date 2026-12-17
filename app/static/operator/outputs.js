@@ -1,21 +1,20 @@
 // Where the captions go besides this page: the wall (the projectors), the website, YouTube and
 // ProPresenter. The server sends to them; this page sets the wall's pace and the switches.
-import {$, ppStream} from './dom.js';
+import {$, ppStream, webStream} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {resetLat} from './latency.js';
+import {renderLights} from './lights.js';
 import {caps} from './caps.js';
 import {pushSettings, renderStrip, saveSettings} from './settings.js';
 import {ytStartGuess} from './listen.js';
-import {langs, several} from './languages.js';
-import {webOn} from './lanes.js';
-import {engHere} from './transcript.js';
+import {castSeq} from './transcript.js';
 
 // ---- clearing the wall -----------------------------------------------------
 // The server clears what it shows everywhere: the projectors, the website, ProPresenter and
 // YouTube (aron/transcript.py). The caption in flight stays off the wall too.
 export function clearOutputs(wallOnly){
-  chan.cmd('transcript.clear',wallOnly?{wall:true}:{}).catch(e=>log('warn','clear: '+e.message));
+  chan.cmd('transcript.clear',{upto:castSeq,...(wallOnly?{wall:true}:{})}).catch(e=>log('warn','clear: '+e.message));
 }
 export function clearWall(){
   clearOutputs(true);
@@ -29,39 +28,21 @@ $('clearWall').addEventListener('click',clearWall);
 // how many lines the wall keeps. The server keeps it, so a projector that opens
 // later starts with it rather than its .env default (aron/outputs/wall.py).
 export const wallWps=$('wallWps'), wallDwell=$('wallDwell'), wallHighlight=$('wallHighlight'),
-             wallLines=$('wallLines'), wallBands=$('wallBands');
+             wallLines=$('wallLines');
 // The text size follows the lines (% of the screen's default): 3 lines is the
 // reference, 2 lines a little larger so they fill about the same space.
 export function wallFont(){ return wallLines.value==='2' ? 115 : 100; }
-// With three languages or more, how many bands the wall shows one above the other (4: all
-// there are); one language or two, the one band there is. Another screen can show others: its
-// address says which (/projector?band=2, ?lang=hu). While the server listens they are the bands
-// its captions are in (transcript.state): it takes a language up, or away, in the gap after a
-// sentence, and that sentence goes where it belonged.
-export function wallBandsN(){
-  const there=engHere && engHere.listening ? (engHere.bands||[]).length : several() ? langs.length-1 : 1;
-  return Math.max(1, Math.min(+wallBands.value||4, there));
-}
-export let castBands=1;
 export function castPace(){
-  castBands=wallBandsN();
   chan.cmd('wall.pace',{wps:+wallWps.value||0,dwell:+wallDwell.value||0,highlight:+wallHighlight.value||12,
-                        lines:+wallLines.value||3,font:wallFont(),bands:castBands}).catch(e=>{ if(e.message!=='no answer') log('warn','wall: '+e.message); });
-}
-// The languages changed, here (setLangs) or as the server has them (engState): the Bands knob shows
-// with three or more, and the wall is told when the bands it shows are others now.
-export function wallBandsFollow(){
-  $('bandsWrap').classList.toggle('hide', !several());
-  if(wallBandsN()!==castBands) castPace();
-  renderStrip();
+                        lines:+wallLines.value||3,font:wallFont()}).catch(e=>{ if(e.message!=='no answer') log('warn','wall: '+e.message); });
 }
 chan.on('welcome',()=>castPace());                 // a server started since keeps it again
-for(const el of [wallWps,wallDwell,wallHighlight,wallLines,wallBands]) el.addEventListener('change',()=>{
+for(const el of [wallWps,wallDwell,wallHighlight,wallLines]) el.addEventListener('change',()=>{
   if(el===wallDwell) wallDwell.dataset.saved='1';
   if(el===wallHighlight) wallHighlight.dataset.saved='1';
   if(el===wallLines) wallLines.dataset.saved='1';
   saveSettings(); castPace(); renderLinesSeg(); renderStrip();
-  log('info','wall: '+(+wallWps.value?wallWps.value+' words/s':'sentence at once')+', '+(+wallDwell.value?'hold '+wallDwell.value+' ms a line':'no hold')+', '+(+wallHighlight.value>=4?'all':wallHighlight.value)+' bright, '+wallLines.value+' lines, size '+wallFont()+'%'+(several()?', '+wallBandsN()+' band(s)':''));
+  log('info','wall: '+(+wallWps.value?wallWps.value+' words/s':'sentence at once')+', '+(+wallDwell.value?'hold '+wallDwell.value+' ms a line':'no hold')+', '+(+wallHighlight.value>=4?'all':wallHighlight.value)+' bright, '+wallLines.value+' lines, size '+wallFont()+'%');
 });
 // Lines as two stops over the hidden #wallLines, which everything else still reads.
 export function renderLinesSeg(){
@@ -77,9 +58,9 @@ for(const b of $('linesSeg').querySelectorAll('button')) wireLinesStop(b);
 // External web relay (optional): forward a finalized caption to the operator's
 // own website so phones anywhere can read it. Fire-and-forget through the local
 // server (which holds the token) -- a relay failure only logs and never disturbs
-// the in-room captions. Only sent when the server advertises a relay, for the
-// languages whose tag has the website on (lanes.js).
-export function webPublishing(){ return !!caps.publish && webOn(); }
+// the in-room captions. Only sent when the server advertises a relay AND the Web
+// box is ticked.
+export function webPublishing(){ return caps.publish && webStream.checked; }
 function ytStatus(){
   fetch('/youtube').then(r=>r.json()).then(d=>{
     const h=$('ytHelp'); if(!h) return;
@@ -112,6 +93,11 @@ if($('ytDl')){
   $('ytWrap').addEventListener('focusin',()=>{ ytDefaultStart(); ytStatus(); });
   $('ytWrap').addEventListener('mouseenter',()=>{ ytDefaultStart(); ytStatus(); });
 }
+if(webStream) webStream.addEventListener('change',()=>{
+  localStorage.setItem('ct_webstream', webStream.checked?'1':'0'); pushSettings();
+  log('info', webStream.checked?'web captions ON — streaming to your site':'web captions OFF');
+  renderLights();
+});
 
 // ProPresenter projection, the auditorium-screen twin of the website relay: the
 // local server drives ProPresenter's on-screen Message (it holds the LAN address;

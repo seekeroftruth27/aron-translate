@@ -17,9 +17,8 @@ Model not yet measured the 29 offered since launch
 (`validation/results/2026-10-25-caption-languages/`, full table in
 [docs/languages.md](docs/languages.md)); and each voice *speaks*
 its own list (Soniox 63, ElevenLabs v3/v4 85, v2 29). A language Soniox does
-not hear is captioned by the Model and never the one spoken: it joins the others
-(Swap passes it by), and with one or two languages the Decision Router is off. One the
-voice cannot say is captioned and not spoken. The language menu marks the first with an
+not hear is one-way only (no bilingual pair, no Decision Router); one the voice cannot
+say is captioned and not spoken. The language menu marks the first with an
 asterisk ("Target not supported by Soniox translation: use a more capable
 Model") and the second with "no voice".
 
@@ -40,72 +39,6 @@ have fixed roles — left is always **Original** (whatever's heard, in whatever
 language), right is always **Translation** (in the chosen target) — so a
 listener just watches the Translation column regardless of who's speaking or
 in what language.
-
-## Up to five languages: a tag each
-
-Each language of the service is a **tag** beside the transcript (EN, RO, ES…), up to five. The
-**+** under the tags adds one; **Remove** in its settings takes it away. For more than five,
-caption the rest on a second computer. Everything is one page in one browser tab, listening to one
-microphone: the languages share what is heard, the translator, Soniox, the pace, the wall, the
-voice in the room and the Gates (all in Settings), and each language has its own column and its
-own outputs.
-
-- **The tag picked** shows its language's column beside the Original. A row spoken in that
-  language has nothing for it: its cell rests, and while that language is being spoken its
-  column says so. The tag of the language being spoken says *source*; the one the room's voice is
-  saying says *voice*. **Swap** in the ribbon names the language being spoken (and turns Auto
-  off); **Auto** follows the speaker. Where Soniox writes the captions (none, none fast, the
-  Decision Router) each caption goes by the language its words were in: the source follows the
-  speaker by itself there, and Swap and Auto rest.
-- **Each language's header** opens its own **Projector** (`/projector?lang=es`, that language
-  alone) and turns its **Website** captions and its **Speech on phones** on and off. Its
-  **settings** have the projector's address to copy (for another computer, or a browser source in
-  OBS or ProPresenter), the same two switches, and Remove. A language added starts with its
-  website off: turn on what it needs.
-- **Speech on phones** for a language comes from the room's voice when it is saying that
-  language, and is otherwise spoken for the phones alone, each caption whole (it costs voice
-  characters, one clip per caption). It needs a voice (an ElevenLabs or Soniox key) and the
-  website.
-- **One language**: everything spoken is translated into it. **Two**: a bilingual service, each
-  side translated into the other. **Three to five**: whatever is spoken in one goes into all the
-  others at once.
-
-With three or more, the Model menu and the Decision Router choose as with two:
-
-- **A Model** gives each language a translator lane of its own, with its own context, so a slow
-  one holds up none of the others. Three languages cost twice the translator calls of two, and
-  five cost four times as many.
-- **none, fast** has no model to pay for. Each language gets a Soniox stream of its own,
-  translating into it (a Soniox stream translates into one language), and what it says is the
-  caption. Soniox costs once for each language and once for the original: four streams for RO,
-  EN, UK, about $0.70 an hour at list prices. The same 80 seconds of a service cost more than
-  three times as much with gpt-6.1-terra on the fast tier, with or without the Router
-  (2026-12-15). Only languages Soniox writes can be ticked under it.
-- **The Decision Router** uses the same streams and sends doubtful captions to the Model, in
-  their language; it checks each language's lines. A language Soniox does not write keeps its
-  translator lane.
-- Under **none, fast** and the Router, a caption sits beside the row its last word was said in.
-  Each stream cuts its own segments, so two can share a row. The **Pace** is greyed out, as with one
-  or two languages: Soniox's segments set the captions. With a language Soniox does not write it
-  is used for that one alone.
-- **The main projector, the room's voice, ProPresenter and YouTube** follow the order of the
-  tags: the second language, or the first while the second is being spoken. So with RO, EN, ES
-  (Romanian first), Romanian spoken is voiced in English, and English spoken in Romanian.
-- **The main wall** (the Project button) stacks the languages being captioned in bands, the
-  second tag's at the bottom, two lines each. **Settings › 3 Wall › Bands** sets how many: all,
-  or the first one to three. `/projector?band=2` shows other bands, and each language's own
-  projector (its tag's settings) shows that language alone.
-- **Phones** (On the web) show one language, the reader's, with a button for each: the phone's
-  own when the service has it, otherwise the first one, and a pick is remembered. The website's
-  `config.php` can list the languages and those with Listen, so the buttons are there before the
-  service starts (`web/captions/README.md`, *Several languages*).
-
-**Any of this may change in the middle of a service,** and of a sentence: a language added or taken
-away, the Model, the Decision Router, the recognizer, the input, another window taking over.
-Whoever makes a language's captions next goes on from the last word captioned. Changing the
-languages may make one sentence of the Original, or of the room's voice, come again for the new
-one. When another window takes the service over, what was said in the last two seconds or so is
-dropped.
 
 ## Models in the pipeline
 
@@ -477,8 +410,8 @@ are `CT_RECORD*` in `.env` (see `.env.example`).
 
 ## On the web — captions, live voice, and an archive (optional)
 
-The service doesn't have to stay in the room. Turn on **Website** in a language's header (beside
-the transcript) and each finalized translation in that language is streamed to a page on **your own web host**, so people
+The service doesn't have to stay in the room. Turn on **Web captions** (Settings › Wall) and each
+finalized translation is streamed to a page on **your own web host**, so people
 read it on their phones from anywhere — a QR code in the bulletin is enough. It's a
 server-to-server relay: the operator app POSTs each caption (and any hand-edit) to
 your host, phones poll it about once a second, and **Clear wall** (or clearing
@@ -486,7 +419,7 @@ the transcript) wipes their screens too. While it is on, a **Web** light shows
 whether the last relay reached your site. The publish token stays on the server; the operator app never goes on the
 public internet, and your host only ever sees finalized caption text.
 
-- **Live voice — "Listen."** With **Speech on phones** on for a language, the same stream carries the *spoken*
+- **Live voice — "Listen."** With TTS on, the same stream carries the *spoken*
   translation: each finished sentence's mp3 is sent alongside its text, and a
   **Listen** button appears on the phone page (it shows only once a service has
   audio; the tap is also what lets a phone play sound). Tapping it hears the
@@ -498,7 +431,7 @@ public internet, and your host only ever sees finalized caption text.
   (`archive.php?k=…`), the stored files are never directly reachable, and the
   newest 20 services are kept automatically.
 
-Nothing here is on by default and nothing runs locally for it: with every language's Website
+Nothing here is on by default and nothing runs locally for it: with the Web toggle
 off — or with no relay configured — the app behaves exactly as before.
 
 **Setting it up (once).** Put the `web/captions/` folder on your PHP host, create

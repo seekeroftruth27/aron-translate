@@ -227,35 +227,6 @@ class _Hears:
             ear.close()
 
 
-class _LaneHears:
-    """What hears a language's own stream (three languages or more under "none, fast" or the Router,
-    aron/pipeline/sxlane.py): the credit meter alone. The ears, the audio tap, the push watchdog and
-    the Attendant hear the page's own stream."""
-    tap = None
-
-    def __init__(self):
-        self._proc = 0.0
-
-    def feed(self, pcm):
-        pass
-
-    def said(self, j):
-        proc = float(j.get("total_audio_proc_ms") or 0)
-        if proc > self._proc:
-            _bump_usage(stt_secs=(proc - self._proc) / 1000.0)
-            costs.stt_seconds((proc - self._proc) / 1000.0)
-            self._proc = proc
-        xl = sum(1 for t in j.get("tokens") or () if t.get("is_final") and t.get("translation_status") == "translation")
-        if xl:
-            costs.soniox_text_tokens(xl)
-
-    def packet(self, seq, text, prev, send):
-        pass
-
-    def close(self):
-        pass
-
-
 # Projector pages seen polling /caption-feed: page id (or address) -> when.
 _PROJ_SEEN = {}
 
@@ -599,13 +570,10 @@ def _channel_start():
         OUTPUTS["propresenter"] = pp
     OUTPUTS["youtube"] = aron_youtube.YouTube(_youtube_put)
     WALL = aron_wall.Wall(e, CT_PROJECTOR_STALE_S, list(OUTPUTS.values()), _wd_caption, CT_PROJECTOR_LINES)
-    phones = None
     if TTS_CAPABLE:
         VOICE = aron_voice.Voice(e, lambda job, at: _speak_lines(_speak_push(job, at)), web=web_audio)
         e.command("voice.say", VOICE.say)
         VOICE.start()
-        if web_audio is not None:                        # Website › Speech, in a language the room's voice is not saying
-            phones = aron_web.PhoneSpeech(aron_tts.phone_clip, web_audio.whole)
     RECORD = aron_record.Record(e, _record_q.put if SESSION_SAVE else None,
                                 JOURNAL.session if JOURNAL is not None else lambda sid: None)
     threading.Thread(target=_record_writer, daemon=True, name="record").start()
@@ -635,7 +603,7 @@ def _channel_start():
         e, WALL, RECORD, VOICE, MIC, _engine_providers(), _pipeline_env,
         lambda params, lang: _voice_can(_tts_opts(params, lang), lang),
         (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights(),
-        health=HEALTH, phones=phones)
+        health=HEALTH)
     status.set("instances", {"pages": 0, "others": []})
     if _env_on("CT_INSTANCES", "1"):
         mine = aron_instances.me(int(os.environ.get("CT_PORT") or 5000), APP_VERSION)

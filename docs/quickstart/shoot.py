@@ -4,18 +4,15 @@ Drives a headless Edge over the DevTools protocol against a running server
 (default http://localhost:5001), in light mode with demo caption rows, and
 saves PNGs beside this script. Then build.sh renders quick-start.html to the PDF.
 
-    python docs/quickstart/shoot.py [http://localhost:5001 [overview.png ...]]
-
-Pictures named after the address are the only ones taken. QS_BROWSER: another browser than Edge.
+    python docs/quickstart/shoot.py [http://localhost:5001]
 """
 import base64, json, os, subprocess, sys, tempfile, time, urllib.request
 
 from websockets.sync.client import connect
 
-EDGE = os.environ.get("QS_BROWSER") or r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 HERE = os.path.dirname(os.path.abspath(__file__))
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5001"
-ONLY = sys.argv[2:]
 PORT = 9333
 
 ROWS = [
@@ -26,10 +23,16 @@ ROWS = [
 BASE = r"""
 (async () => {
   await new Promise(r => setTimeout(r, 2500));
-  if (aron.health) aron.health.issues().forEach(i => aron.health.clearLocal(i.key));    // a key or network missing here is no part of the guide
   if (document.documentElement.dataset.theme !== 'light') document.getElementById('themeToggle').click();
-  // Rows as the server sends them (static/operator/transcript.js).
-  aron.transcript.engView({from: 1, rows: ROWS.map(([ro, en], i) => ({n: i + 1, seq: i + 1, src: ro, src_lang: 'ro', lang: 'en', tgt: en}))});
+  // Rows as the page draws the server's (static/operator/transcript.js), newest at the top.
+  const grid = document.getElementById('transcript');
+  ROWS.forEach(([ro, en]) => {
+    const src = document.createElement('div'), tgt = document.createElement('div');
+    src.className = 'line src heard'; src.textContent = ro;
+    const badge = aron.transcript.langBadge('ro'); if (badge) src.appendChild(badge);
+    tgt.className = 'line tgt'; tgt.textContent = en;
+    grid.insertBefore(tgt, grid.firstChild); grid.insertBefore(src, tgt);
+  });
   return 'ok';
 })()
 """.replace("ROWS", json.dumps(ROWS, ensure_ascii=False))
@@ -50,7 +53,7 @@ PINS = r"""
 (() => { const [X, Y, W, H] = OVERVIEW; const at = s => { const b = document.querySelector(s).getBoundingClientRect();
     return [s, +((b.x + b.width / 2 - X) / W * 100).toFixed(1), +((b.y + b.height / 2 - Y) / H * 100).toFixed(1)]; };
   return ['#listen', '#langBtn', '#modeInd', '#speakBtn', '#project', '#clearWall', '#setBtn', '.lights',
-          '#costBox', '#dlBtn', '#helpBtn', '#srcHead', '#laneName', '.tag'].map(at); })()
+          '#costBox', '#dlBtn', '#helpBtn', '.phead h2', '.phead h2 + h2'].map(at); })()
 """
 
 TICK = r"""
@@ -107,8 +110,6 @@ def main():
                           f"return [b.x,b.y,b.width,b.height]}})()")
 
             def shot(name, x, y, w, h):
-                if ONLY and name not in ONLY:
-                    return
                 d = cdp("Page.captureScreenshot", format="png",
                         clip={"x": x, "y": y, "width": w, "height": h, "scale": 1})
                 open(os.path.join(HERE, name), "wb").write(base64.b64decode(d["data"]))

@@ -7,7 +7,7 @@ export const ttsBox=$('tts'), deviceSel=$('device'), driftEl=$('drift'), ttsOutS
 export const modelSel=$('model');
 export const speedEl=$('speed'), speedV=$('speedV'), delayEl=$('voiceDelay');
 export const elWrap=$('elWrap');
-export const webWrap=$('webWrap');
+export const webWrap=$('webWrap'), webStream=$('webStream');
 export const ppWrap=$('ppWrap'), ppStream=$('ppStream');
 export const elVoice=$('elVoice');
 export const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags'), steadyBox=$('voiceSteady');

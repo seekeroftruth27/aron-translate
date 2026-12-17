@@ -571,26 +571,6 @@ def _say_whole(token, text, opts, meta, heard, spoke_at):
             on_whole(token, audio)
 
 
-def phone_clip(text, data, lang):
-    """Website › Speech for a language the room's voice is not saying: the caption `text` whole, in
-    the voice the page picked (`data`: its voice's params), as one mp3; b"" when that voice cannot
-    say the language. Not the room's: no TTS_SEM slot (the room's voice is never kept waiting for
-    the phones), no recording and no voice context. Raises what the provider raised."""
-    lang = str(lang or "").lower()
-    if lang not in TARGET_LANGUAGES:
-        return b""
-    opts, _ = _matched(data, _tts_opts(data, lang))
-    if not text.strip() or not _voice_can(opts, lang):
-        return b""
-    provider = opts.get("provider") or TTS_PROVIDER
-    audio = b"".join(synthesize_stream(text, stats={}, **opts))
-    tag = opts.get("el_tag") or opts.get("sx_tag")
-    chars = len(text) + (len(tag) + 3 if tag else 0)
-    _bump_usage(tts_chars=chars)
-    costs.tts(provider, chars, opts.get("el_model") or EL_TTS_MODEL)
-    return audio
-
-
 def _room_only(lines):
     """Audio lines for the room alone: the website gets the clip whole instead (_say_whole)."""
     for line in lines:

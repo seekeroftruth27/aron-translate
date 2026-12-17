@@ -211,28 +211,17 @@ def ask_key_in_terminal(path):
         return False
 
 
-def port_free(port):
-    """No program listens on this port. On Linux a server that just closed leaves its port waiting
-    (TIME_WAIT) for about a minute; the server binds it anyway (SO_REUSEADDR), so this look does too,
-    or Áron started again at once would move to the next port, and its projector's address with it.
-    Not elsewhere: on Windows that option binds a port another program is listening on."""
-    import socket
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if sys.platform.startswith('linux'):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(('127.0.0.1', port))
-        sock.close()
-        return True
-    except OSError:
-        return False
-
-
 def find_free_port(start=5000, end=5100):
     """Find an available TCP port."""
+    import socket
     for port in range(start, end):
-        if port_free(port):
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(('127.0.0.1', port))
+            sock.close()
             return port
+        except OSError:
+            continue
     raise RuntimeError("No free port found in range 5000-5100")
 
 

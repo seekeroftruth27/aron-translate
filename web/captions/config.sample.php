@@ -41,17 +41,3 @@ const KEEP_SESSIONS = 20;               // prune older services beyond this many
 // browse every archived service, so treat the archive link as unlisted-but-shared.
 // Generate one with: php -r "echo bin2hex(random_bytes(16));"
 const ARCHIVE_KEY = 'CHANGE_ME_TO_A_DIFFERENT_LONG_RANDOM_STRING';
-
-// ---- The page (optional) ----------------------------------------------------
-// The heading on the viewers' page (index.html): your church's name, say.
-const SITE_TITLE = '';
-// A website with more than one language: the languages its readers pick from, as
-// buttons from the moment the page opens, in this order, as Áron names them (for
-// example 'en,ro,es'; five at most). Each phone shows the one its reader picks, at first
-// the phone's own when it is one of these. Empty: the page offers the languages the
-// service sends, once it sends them (three or more), and otherwise shows every caption.
-const SITE_LANGS = '';
-// Of those, the ones whose readers can listen: their Listen button is there from the
-// start. Turn on "Speech on phones" for the same languages in Áron. Empty: Listen
-// shows once the service sends audio in the reader's language.
-const SITE_SPEECH = '';

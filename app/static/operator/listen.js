@@ -4,18 +4,17 @@ import {$, deviceSel, gainEl, levelEl, listenBtn, modelSel, mtDot, paceEl, statu
         ttsDot, ttsOutSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {renderStageModels, routerOn, setDot, setStreamLight, sonioxWrites, sonioxWritesAll, sxCaption} from './lights.js';
+import {renderStageModels, routerOn, setDot, setStreamLight, sxCaption} from './lights.js';
 import {caps} from './caps.js';
-import {activeSrc, autoFlip, dirLabel, follows, homeLang, langs, sessionPair, several, sttHints} from './languages.js';
+import {autoFlip, dirLabel, homeLang, langs, sessionPair, sttHints} from './languages.js';
 import {gatesInCharge, micHeldHere, micListen, translatingNow} from './mic.js';
 import {renderStrip, saveSettings, selectedEars, settingsFilled} from './settings.js';
 import {mdFeed, mdReset, pgFeed, pgReset} from './sensors.js';
 import {vpFeed, vpReset} from './speaker.js';
 import {castSeq, engHere, resetSegCount, segCount, seqCounter} from './transcript.js';
 import {clearLocal, localIssue, otherListening} from './health.js';
-import {J, jListen, optText} from './record.js';
+import {J, jListen} from './record.js';
 import {projecting, webPublishing} from './outputs.js';
-import {laneOut} from './lanes.js';
 import {ttsParams} from './voice.js';
 import {clauseMode, resetAudioTickets, SINK_OK, voiceDelayS} from './player.js';
 
@@ -89,19 +88,18 @@ function tickClock(){
   $('liveClock').textContent=[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,'0')).join(':');
 }
 setInterval(tickClock,1000);
-// Soniox translates only when something reads it: under "none, fast" and the Router its
-// translation IS the caption. Otherwise it is not asked for (it costs extra). Nothing of it is ever
-// shown provisionally.
+// Soniox translates only when something reads it: under "none, fast" its
+// translation IS the caption, and under the Soniox segments cut rules only where
+// each of its runs begins is used. Otherwise it is not asked for (it costs extra).
+// Nothing of it is ever shown provisionally. It is set in the Soniox handshake,
+// so a change while listening needs a fresh socket. The mic/audio graph is
+// untouched -- same cost as a reconnect blip (a second of captions), not a restart.
+let sxTranslating=null;   // what the open socket was asked for
 export function sonioxTranslateWanted(){ return sxCaption(); }
-// With three languages or more each has a stream of its own there (the server's, aron/pipeline/
-// sxlane.py), and the page's stream is for the Original. It translates too, into a language that is not
-// ticked, and nobody reads it: a stream that only hears does not hear the same. Soniox v6 left out what
-// the room answers ("Da.", "Amin."), and captions had words the Original had not (2026-12-16). Nor does
-// one that translates into the language being spoken: there is nothing for it to translate.
-const ASIDE=['en','es','fr','de','it','pt'];                    // one more than can be ticked
-function sonioxInto(){
-  if(sonioxTranslateWanted()) return sessionPair()?'auto':langs[0];
-  return several()&&sonioxWrites()?ASIDE.find(c=>!langs.includes(c)):null;
+export function syncSonioxTranslation(){
+  const want=sonioxTranslateWanted();
+  if(listening && sxTranslating!==want)
+    restartSonioxSocket(want?'Soniox translation on':'Soniox translation off');
 }
 // ---- listening state -------------------------------------------------------
 export let listening=false, micStream=null;
@@ -191,14 +189,7 @@ const PACE=[
   {name:'Lento',    min:40, comma:100, clause:1200, pause:2200, hold:0, runon:28,   // whole sentences
    words:{min:10, from:14, decay:0.05, cap:21}},                                     // ~10-14 words
 ];
-// Where Soniox's own segments make every caption the bar rests (settings.js syncCutLock), and what it
-// was left on counts for nothing. With three languages or more one thing is still cut, the Original's
-// rows: as Moderato cuts them. They used to follow the bar, so the page said "Pronto" under the Router
-// while no caption did (2026-12-15).
-const MODERATO=2;
-function paceStop(){ return sonioxWritesAll() ? MODERATO : Math.max(0,Math.min(PACE.length-1, parseInt(paceEl.value,10)||0)); }
-export function pace(){ return PACE[paceStop()]; }
-export function paceName(){ return sonioxWritesAll() ? 'Soniox segments' : pace().name; }
+export function pace(){ return PACE[Math.max(0,Math.min(PACE.length-1, parseInt(paceEl.value,10)||0))]; }
 function minUnitChars(){ return pace().min; }        // dispatch floor -- NOT the LID floor
 // How long Soniox itself waits in a silence before it declares the utterance
 // over (max_endpoint_delay_ms). When it does, it finalises the words with a
@@ -260,45 +251,9 @@ export async function refreshDevices(){
 }
 if(navigator.mediaDevices && navigator.mediaDevices.addEventListener)
   navigator.mediaDevices.addEventListener('devicechange',refreshDevices);
-deviceSel.addEventListener('change',()=>{ saveSettings(); renderStrip(); if(listening) swapMic(); });
-sxModelSel.addEventListener('change',()=>{ sxModelSel.dataset.want=sxModelSel.value; syncSxModelHelp(); saveSettings(); });
-
-function openMic(id){
-  return navigator.mediaDevices.getUserMedia({
-    audio:{ deviceId:id?{exact:id}:undefined, channelCount:1,
-            echoCancellation:false, noiseSuppression:false, autoGainControl:false }});
-}
-// Another input picked while listening takes the old one's place in the audio graph, and the
-// service goes on (until 2026-12-15 it stopped and started again, and stayed stopped when the new
-// input did not open). The newest pick wins; one that does not open leaves the old one listening.
-let micId='', micAsk=0;                       // the input in use; the newest pick
-async function swapMic(){
-  const ask=++micAsk, id=deviceSel.value, ctx=sonioxCtx;
-  if(id===micId) return;
-  let got;
-  try{ got=await openMic(id); }
-  catch(err){
-    if(ask!==micAsk || ctx!==sonioxCtx) return;
-    localIssue('mic','warn','That input could not be opened: '+err.message,'The one before is still listening. Check that the new one is plugged in.');
-    log('err','input not opened: '+err.message+'; the one before stays');
-    deviceSel.value=micId; saveSettings(); renderStrip();
-    return;
-  }
-  if(ask!==micAsk || ctx!==sonioxCtx || !ctx){ got.getTracks().forEach(t=>t.stop()); return; }   // another was picked, or Stop
-  let src;
-  try{ src=ctx.createMediaStreamSource(got); src.connect(sonioxNode); }
-  catch(err){                                  // a browser may not take one of another sample rate: from the start, then
-    got.getTracks().forEach(t=>t.stop());
-    log('warn','input swap: '+err.message+'; starting again with it');
-    stop(); start();
-    return;
-  }
-  try{ sonioxSrc.disconnect(); }catch(e){}
-  micStream.getTracks().forEach(t=>t.stop());
-  micStream=got; sonioxSrc=src; micId=id;
-  clearLocal('mic');
-  log('info','input → '+(optText(deviceSel)||'Default device'));
-}
+deviceSel.addEventListener('change',()=>{ saveSettings(); renderStrip(); if(listening){ stop(); start(); } });
+sxModelSel.addEventListener('change',()=>{ sxModelSel.dataset.want=sxModelSel.value; syncSxModelHelp(); saveSettings();
+  if(listening){ stop(); start(); } });
 
 let starting=false;
 export async function start(){
@@ -330,18 +285,18 @@ let sonioxWS=null, sonioxCtx=null, sonioxNode=null, sonioxSrc=null;
 // shuts it through a mute and keeps its last seconds for the reopen. The microphone, the
 // AudioWorklet and the detectors run from Start to Stop, mute or not.
 //
-// While no socket is open (a retry) the newest PREROLL_MS of audio is kept here, and the next
-// socket is sent it first. The server keeps what it was sent as long (aron/soniox.py Tape), so a
-// new socket goes on from the last word captioned. No setting needs a new one (engineTell).
-const PREROLL_MS=20000;
-let preroll=[], prerollMs=0;
-function prerollReset(){ preroll=[]; prerollMs=0; }
+// While the socket is down (a retry) the newest PREROLL_MS of audio is kept here, and the
+// new socket is sent it first: the server has what it was sent, and gets what it never was.
+const PREROLL_MS=3000;
+let preroll=[], prerollMs=0, prerollArmed=false;
+function prerollReset(arm){ preroll=[]; prerollMs=0; prerollArmed=!!arm; }
 
 async function startSonioxStream(){
   try{
     const id=deviceSel.value;
-    micStream=await openMic(id);
-    micId=id;
+    micStream=await navigator.mediaDevices.getUserMedia({
+      audio:{ deviceId:id?{exact:id}:undefined, channelCount:1,
+              echoCancellation:false, noiseSuppression:false, autoGainControl:false }});
   }catch(err){ statusEl.textContent='Mic error: '+err.message;
     localIssue('mic','error','The microphone could not be opened: '+err.message,
       'Check the input in Settings, that it is plugged in, and that this browser may use it.');
@@ -369,13 +324,12 @@ async function startSonioxStream(){
   vpReset();
   gatesInCharge();
   sxFirst=true; sxResumed=false; sxStartedAt=performance.now();
-  prerollReset();          // last session's held audio is not this one's
+  prerollReset(false);     // last session's held audio is not this one's
   clearSonioxRetry(); sonioxRetries=0; sonioxWhy='';
   listening=true; setListenUI(true); jListen(true); micListen(true);
   connectSonioxSocket();
   log('info','listening · Soniox streaming · '
       +dirLabel());
-  if(deviceSel.value!==micId) swapMic();              // another was picked while this one was opening
 }
 
 // The streaming socket. A drop (network blip, server restart) doesn't lose the
@@ -389,43 +343,29 @@ const SONIOX_RETRY_BASE_MS=1000, SONIOX_RETRY_MAX_MS=5000;   // 1, 2, 4, then ev
 function clearSonioxRetry(){ if(sonioxRetryTimer){ clearTimeout(sonioxRetryTimer); sonioxRetryTimer=null; } }
 // What the server's pipeline has to know of a stream (aron/transcript.py): how this page has
 // things, and whether it is the first since Start or comes after a mute.
-let sxFirst=false, sxResumed=false, sxStartedAt=0, toldWas='', telling=null;
-function engineState(){ return {langs, model:modelSel.value, router:routerOn(), auto_flip:autoFlip, min_chars:minUnitChars(), pace:paceStop(), ears:selectedEars(),
-  voice:voiceState(), out:{web:!!webPublishing(), project:!!projecting(), ...laneOut()}}; }
+let sxFirst=false, sxResumed=false, sxStartedAt=0, engineWas='';
+function engineState(){ return {langs, model:modelSel.value, router:routerOn(), auto_flip:autoFlip, min_chars:minUnitChars(), pace:PACE.indexOf(pace()), ears:selectedEars(),
+  voice:voiceState(), out:{web:!!webPublishing(), project:!!projecting()}}; }
 // How this page would speak a caption: the server's voice takes the same (aron/transcript.py).
 function voiceState(){
   const {voice_lag,...params}=ttsParams();
   return {on:!!(ttsBox.checked&&caps.tts), clauses:clauseMode(), delay_s:voiceDelayS(), params};
 }
-// How this page has things: what Soniox is to be told, and the server's pipeline.
-// Both pair members go over as hints; the server switches language identification on for two of
-// them, which bilingual mode needs (the direction engine reads per-token language). Under "none,
-// fast" Soniox translates too: translate_to:'auto' means "in whichever direction you hear" (its
-// two_way mode), and the one-way path names its single target (sonioxInto).
-function pageSays(){
-  return {hints:sttHints(), endpoint_ms:SX_ENDPOINT_MS, ep_adjust:epAdjust(), ep_sens:epSensitivity(), sx_model:sxModel(),
-          translate_to:sonioxInto(), ears:selectedEars(), engine:engineState()};
+function engineHello(){
+  engineWas='';
+  try{
+    const now=engineState(), engine={client:chan.client, session:J.id, first:sxFirst, resumed:sxResumed, seq:seqCounter, rows:J.rows.length,
+      caps:castSeq, home:homeLang, ...now, ...(sxFirst?{ago:Math.round(performance.now()-sxStartedAt)}:{})};
+    engineWas=JSON.stringify(now); sxFirst=sxResumed=false;
+    return {engine};
+  }catch(e){ return {}; }
 }
-// The first message of a stream: that, whose stream it is, and where this page stands.
-function streamHello(){
-  // source: the language spoken, where a hand set it. A Start begins at the first ticked, and with Auto
-  // off nothing would set it right (2026-12-15: a Swap made before Start was undone by it).
-  const now=pageSays(), engine={client:chan.client, session:J.id, first:sxFirst, resumed:sxResumed, seq:seqCounter, rows:J.rows.length,
-    caps:castSeq, home:homeLang, ...(langs.length<2||follows()?{}:{source:activeSrc}), ...now.engine, ...(sxFirst?{ago:Math.round(performance.now()-sxStartedAt)}:{})};
-  toldWas=JSON.stringify(now); sxFirst=sxResumed=false;
-  return {sample_rate:sonioxCtx.sampleRate, ...now, engine};
-}
-// A setting changed: told on the stream, whatever it was, once for each press, as the press leaves
-// things. The server finds out what it changes, and when: one that needs Soniox's streams opened
-// anew waits for the gap after a sentence (aron/transcript.py _page_said). Until 2026-12-15 the page
-// closed the stream and opened another, and the server never had the two together.
+// A setting that opens no new stream, told on the stream.
 export function engineTell(){
-  if(telling===null) telling=setTimeout(()=>{
-    telling=null;
-    const ws=sonioxWS; if(!toldWas || !ws || ws.readyState!==1) return;       // the next one's first message says it
-    const now=JSON.stringify(pageSays());
-    if(now!==toldWas){ toldWas=now; ws.send(JSON.stringify({type:'page', ...JSON.parse(now)})); }
-  },0);
+  try{
+    const now=engineWas && JSON.stringify(engineState()), ws=sonioxWS;
+    if(now && now!==engineWas && ws && ws.readyState===1){ engineWas=now; ws.send(JSON.stringify({type:'page', engine:JSON.parse(now)})); }
+  }catch(e){}
 }
 // The page closes the stream, and why.
 function stopMsg(why){ return JSON.stringify({type:'stop',why}); }
@@ -438,13 +378,30 @@ function connectSonioxSocket(){
   }catch(err){ log('err','stream WS '+err.message); return scheduleSonioxRetry('WS create failed'); }
   sonioxWS=ws;
   ws.onopen=()=>{
-    try{ ws.send(JSON.stringify(streamHello())); }catch(e){}
+    // Both pair members go over as hints; the server switches language
+    // identification on for two of them, which bilingual mode needs (the
+    // direction engine reads per-token language). Under "none, fast" Soniox
+    // translates too: translate_to:'auto' means "in whichever direction you
+    // hear" (its two_way mode), and the one-way path names its single target.
+    const p=sessionPair();
+    sxTranslating=sonioxTranslateWanted();
+    try{ ws.send(JSON.stringify({hints:sttHints(),
+                     sample_rate:sonioxCtx.sampleRate,
+                     endpoint_ms:SX_ENDPOINT_MS,
+                     ep_adjust:epAdjust(), ep_sens:epSensitivity(),
+                     sx_model:sxModel(),
+                     translate_to:sxTranslating?(p?'auto':langs[0]):null,
+                     ...(selectedEars().length?{ears:selectedEars()}:{}), ...engineHello()})); }catch(e){}
     log('info','Soniox stream open · '+sxModel()+' · '+sonioxCtx.sampleRate+'Hz · '
         +dirLabel());
-    // What was heard while no socket was open goes first, back to back.
-    try{ for(const fr of preroll) ws.send(fr.pcm.buffer); }catch(e){}
-    if(sonioxRetries && preroll.length) log('info','replayed '+(prerollMs/1000).toFixed(1)+' s from before the reopen');
-    prerollReset();
+    // Reopened after a retry: the kept audio goes first, back to back.
+    if(prerollArmed && preroll.length){
+      try{
+        for(const fr of preroll) ws.send(fr.pcm.buffer);
+        log('info','replayed '+(prerollMs/1000).toFixed(1)+' s from before the reopen');
+      }catch(e){}
+    }
+    prerollReset(false);
     if(!sonioxRetries) setStreamLight('live','Soniox streaming connected');
   };
   ws.onmessage=ev=>{ if(!ws.told){ ws.told=true; engineTook(ws,ev); } else tookOver(ws,ev); };   // whose stream it is; or {taken}
@@ -452,9 +409,23 @@ function connectSonioxSocket(){
   ws.onclose=()=>{ if(listening) scheduleSonioxRetry(sonioxWhy||'socket closed'); };
 }
 
+// Re-handshake without disturbing the mic/audio graph: used when a setting that
+// lives in the Soniox config (Soniox's own translation, its target) changes while
+// listening. Not an error path -- no retry budget is spent.
+export function restartSonioxSocket(why){
+  log('info','Soniox re-handshake ('+why+')');
+  try{ if(sonioxWS){ sonioxWS.onclose=null; if(sonioxWS.readyState===1) sonioxWS.send(stopMsg('restart')); sonioxWS.close(); } }catch(e){}
+  sonioxWS=null;
+  connectSonioxSocket();
+}
+
 function scheduleSonioxRetry(why){
   if(!listening) return;                        // user already stopped; nothing to reconnect
   sonioxRetries++;
+  // The server keeps what it was sent; what the microphone hears from now on is kept here
+  // for the next socket. On a second try the last socket never opened, so what is kept
+  // already holds the wait since the first.
+  if(!prerollArmed) prerollReset(true);
   const delay=Math.min(SONIOX_RETRY_MAX_MS, SONIOX_RETRY_BASE_MS*Math.pow(2,Math.min(sonioxRetries,4)-1));
   if(sonioxRetries<=3 || sonioxRetries%12===0)           // about one line a minute in a long outage
     log('warn','Soniox stream lost ('+why+') — reconnecting in '+(delay/1000)+' s (try '+sonioxRetries+')');
@@ -488,8 +459,8 @@ function onPcmFrame(e){
   vpFeed(f, sonioxCtx ? sonioxCtx.sampleRate : 48000);   // who is speaking (Voiceprint match)
   const held = micHeldHere();                       // muted here, the server not told: nothing goes
   const open = !held && !!sonioxWS && sonioxWS.readyState===1;
-  // No socket open: still converted, into the pre-roll the next one gets first.
-  const keep = !held && !open && listening;
+  // The socket down: still converted, into the pre-roll the reopened socket gets first.
+  const keep = !held && !open && prerollArmed;
   const pcm = (open || keep) ? new Int16Array(f.length) : null;
   let sum=0;
   for(let i=0;i<f.length;i++){
