@@ -6,8 +6,7 @@ come from .env by way of /caps).
 """
 import re
 
-LANGS = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?(,[a-z]{2,3}(-[A-Za-z0-9]{2,8})?){0,4}")   # one to five
-LANG = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+LANGS = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?(,[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?")
 FLAGS = {"router": "ct_router", "webstream": "ct_webstream", "ppstream": "ct_ppstream"}   # in the file's `keys`
 
 
@@ -47,33 +46,18 @@ def _names(v):
     return [_text(32)(x) for x in v]
 
 
-def _codes(v):
-    """Languages, each at most once: those of the service that something is on for."""
-    if not isinstance(v, list) or len(v) > 5:
-        raise ValueError("up to five languages")
-    out = []
-    for x in v:
-        if not isinstance(x, str) or not LANG.fullmatch(x):
-            raise ValueError("a language code")
-        if x not in out:
-            out.append(x)
-    return out
-
-
 SCHEMA = {
     "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
     "wallWps": _num(0, 1000), "wallDwell": _num(0, 10000), "wallHighlight": _num(1, 12),
-    "wallLines": _num(1, 12), "wallBands": _num(1, 4),
+    "wallLines": _num(1, 12),
     "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
-    "langs": _text(64, LANGS), "autoFlip": _bool, "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
+    "langs": _text(32, LANGS), "autoFlip": _bool, "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
     "autoPrayer": _bool,
     "attendant": _bool, "tts": _bool, "ttsProv": _text(64), "elVoice": _text(), "sxVoice": _text(),
     "speed": _num(70, 120), "voiceDelay": _num(6, 12), "exprTags": _bool, "voiceSteady": _bool, "ears": _names,
     "voiceFit": _text(16, choices={"condense", "luna", "late"}), "voiceprintMatch": _bool,
     "cloneAccent": _bool, "cloneStrength": _text(16, choices={"light", "medium", "strong"}),
     "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool, "ppstream": _bool,
-    # Under each language's tag: its captions on the website, and its speech for phones.
-    "webText": _codes, "webSpeech": _codes,
 }
 NULLABLE = {"voiceDelay"}          # null: back to the server's own
 
@@ -123,12 +107,6 @@ def migrate(settings, keys=None):
     for k, old in FLAGS.items():
         if isinstance(keys, dict) and keys.get(old) is not None:
             s[k] = str(keys[old]) == "1"
-    # Before each language had its own (2026-12-14), one Web switch sent every language's captions,
-    # and the voice's speech with them while it spoke.
-    if "webText" not in s and s.get("webstream") is True and isinstance(s.get("langs"), str):
-        s["webText"] = s["langs"].split(",")
-        if "webSpeech" not in s and s.get("tts") is True:
-            s["webSpeech"] = s["langs"].split(",")
     out = {}
     for k, v in s.items():
         try:

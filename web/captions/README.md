@@ -50,48 +50,26 @@ sees finalized caption text. The publish token stays server-side.
    CT_PUBLISH_URL=https://yourchurch.org/captions/publish.php
    CT_PUBLISH_TOKEN=<the same token as in config.php>
    ```
-   Restart the app. Each language's header beside the transcript then has a
-   **Website** switch (only when these are set). Turn it on to stream that
-   language; the choice is remembered.
-4. **Set the page heading** (optional) — `SITE_TITLE` in `config.php`, your
-   church's name, say. (Editing `CHURCH_NAME` in `index.html` still works, but a
-   redeploy would undo it; `config.php` is never overwritten.)
+   Restart the app. A **Web** checkbox appears in the top bar (only when these are
+   set). Tick it to stream; the choice is remembered.
+4. **Set the page heading** (optional) — edit `CHURCH_NAME` near the top of
+   `index.html`'s script to your church's name.
 5. Make sure the folder is writable by PHP so `captions.json` — and, if you use
    audio/archive, the `clips/` and `archive/` subfolders — can be created
    (typically automatic on cPanel/Bluehost, where PHP runs as your user).
 
 ## Using it
 
-- Turn on **Website** for a language before or during a service. Each finalized
+- Tick **Web** in the operator app before or during a service. Each finalized
   caption — and any hand-edit — appears on the viewer within ~1 second.
 - **Clear** in the app wipes the viewer wall too (and rolls the finished service
   into the archive — see below).
 - Share `https://yourchurch.org/captions/` (a QR code in the bulletin works well).
 
-## Several languages (optional)
-
-When the website carries more than one language (each language's **Website** switch
-in Áron), every phone shows one language: the one its reader picks, remembered, at
-first the phone's own when the website has it. Set them in `config.php`:
-
-```php
-const SITE_TITLE  = 'Your Church';
-const SITE_LANGS  = 'en,ro,es';   // buttons from the moment the page opens, in this order
-const SITE_SPEECH = 'en,es';      // these show Listen from the start
-```
-
-- `SITE_LANGS` empty: the page offers the languages the service sends once it sends
-  them (with three or more), and otherwise shows every caption, as it always has.
-- `SITE_SPEECH` should match the languages with **Speech on phones** on in Áron;
-  a language left out still shows Listen once its audio comes.
-- While the reader's own language is being spoken, nothing comes for it, and the
-  page says so until another language is spoken.
-
 ## Spoken audio (optional)
 
 If the operator app also has **TTS configured** (`ELEVENLABS_API_KEY` or Soniox),
-a language's **Speech on phones** switch streams its translated **voice** as well
-as the text. Each
+ticking **Web** streams the translated **voice** as well as the text. Each
 finished sentence's mp3 is sent to `clip.php` and stored under
 `clips/<epoch>/<id>.mp3`; the viewer page shows a **Listen** button once a service
 has audio. Tapping it (the tap is also what lets mobile browsers play sound) hears

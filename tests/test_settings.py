@@ -27,10 +27,9 @@ KEYS = {"ct_router": "1", "ct_webstream": "1", "ct_ppstream": "0"}
 class Schema(unittest.TestCase):
     def test_a_v2_file_migrates_whole(self):
         got = settings.migrate(V2, KEYS)
-        self.assertEqual(set(got), set(V2) - {"paceV"} | {"router", "webstream", "ppstream", "webText", "webSpeech"})
+        self.assertEqual(set(got), set(V2) - {"paceV"} | {"router", "webstream", "ppstream"})
         self.assertEqual((got["gain"], got["pace"], got["wallDwell"], got["langs"], got["router"], got["ppstream"]),
                          (2, 1, 0, "en,ro", True, False))
-        self.assertEqual((got["webText"], got["webSpeech"]), (["en", "ro"], ["en", "ro"]))   # the one Web switch, for each
 
     def test_round_trip(self):
         got = settings.migrate(V2, KEYS)
@@ -58,37 +57,12 @@ class Schema(unittest.TestCase):
 
     def test_refused(self):
         for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 0},
-                   {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es,de,fr,it"}, {"langs": "EN"}, {"device": "x" * 300},
+                   {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es"}, {"langs": "EN"}, {"device": "x" * 300},
                    {"model": "a\nb"}, {"ears": "x"}, {"ears": ["x"] * 9}, {"ears": [1]}, {"cloneStrength": "huge"},
                    {"voiceDelay": 5}, {"voiceFit": "fast"}, {"voiceFit": 2}, {"nope": 1}, {}, [], None,
                    {"gain": None}, {3: 1}):
             with self.assertRaises(ValueError, msg=ch):
                 settings.check(ch)
-
-    def test_up_to_five_languages_and_four_bands(self):
-        for v in ("en", "en,ro", "en,ro,hu", "en,ro,hu,de,zh-Hant"):
-            self.assertEqual(settings.check({"langs": v}), {"langs": v})
-        self.assertEqual(settings.check({"wallBands": 2}), {"wallBands": 2})
-        for ch in ({"wallBands": 0}, {"wallBands": 5}, {"langs": "en,,ro"}, {"langs": "en,ro,"}):
-            with self.assertRaises(ValueError, msg=ch):
-                settings.check(ch)
-
-    def test_each_languages_website(self):
-        for v in ([], ["en"], ["en", "ro", "hu", "de", "zh-Hant"]):
-            self.assertEqual(settings.check({"webText": v, "webSpeech": v}), {"webText": v, "webSpeech": v})
-        self.assertEqual(settings.check({"webText": ["en", "en"]}), {"webText": ["en"]})
-        for ch in ({"webText": "en"}, {"webText": ["EN"]}, {"webText": ["en,ro"]}, {"webText": [1]}, {"webSpeech": None},
-                   {"webSpeech": ["en", "ro", "hu", "de", "fr", "es"]}):
-            with self.assertRaises(ValueError, msg=ch):
-                settings.check(ch)
-
-    def test_the_one_web_switch_becomes_each_languages(self):
-        m = settings.migrate
-        self.assertEqual({k: v for k, v in m({"langs": "ro,en,es", "tts": False}, {"ct_webstream": "1"}).items()
-                          if k.startswith("web")}, {"webstream": True, "webText": ["ro", "en", "es"]})
-        self.assertNotIn("webText", m({"langs": "ro,en"}, {"ct_webstream": "0"}))
-        self.assertEqual(m({"langs": "ro,en", "tts": True, "webText": ["en"], "webSpeech": []}, {"ct_webstream": "1"})
-                         ["webText"], ["en"])                    # chosen since: kept
 
     def test_when_behind_takes_its_three(self):
         for v in ("condense", "luna", "late"):

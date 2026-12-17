@@ -1,20 +1,19 @@
 // The session record: this page's copy, the server's (aron/record.py) that it keeps in step,
 // picking a service up again on a reopened page, and the downloads.
 import {$, deviceSel, elVoice, musicGateSel, exprTags, gainEl, modelSel, ppStream, speedEl, steadyBox, sxVoice,
-        transcript, ttsBox, ttsOutSel, ttsProv} from './dom.js';
+        transcript, ttsBox, ttsOutSel, ttsProv, webStream} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {LAT, REASONS, RT} from './latency.js';
-import {routerOn, sonioxWrites} from './lights.js';
-import {caps, LANG_NAMES} from './caps.js';
-import {autoFlip, homeLang, langs, several} from './languages.js';
+import {routerOn} from './lights.js';
+import {caps} from './caps.js';
+import {autoFlip, homeLang, langs} from './languages.js';
 import {autoMode, autoPrayer} from './mic.js';
 import {earLabels, earsEnabled, earWaitMs, hearOn, selectedEars} from './settings.js';
-import {paceName, sonioxTranslateWanted, sxModel} from './listen.js';
-import {engSnap, engView, fillCells, KEEP_ROWS, langBadge, laneCells, placeRow, srcRows} from './transcript.js';
-import {laneOut} from './lanes.js';
+import {pace, sonioxTranslateWanted, sxModel} from './listen.js';
+import {engSnap, engView, KEEP_ROWS, langBadge, srcRows} from './transcript.js';
 import {recAutoBox, recBox} from './recording.js';
-import {wallBands, wallDwell, wallFont, wallHighlight, wallLines, wallWps} from './outputs.js';
+import {wallDwell, wallFont, wallHighlight, wallLines, wallWps} from './outputs.js';
 import {elModelId, sxModelId, ttsProvider, voiceFitMode} from './voice.js';
 import {matchOn} from './speaker.js';
 // Settings › Voice › When behind, as the record names it (what the voice did, after the keys had their say).
@@ -63,9 +62,9 @@ function jConfig(){
     'Gate prayer (experimental)':autoPrayer,
     'Input device':optText(deviceSel)||'Default device',
     'Gain':gainEl.value+' dB',
-    'Pace':paceName(),
+    'Pace':pace().name,
     'Speech-to-text':'Soniox '+sxModel()+' (stream)',
-    'Soniox translation':several()&&sonioxWrites()?'a stream for each language':sonioxTranslateWanted(),
+    'Soniox translation':sonioxTranslateWanted(),
     'Tongues gate':(caps.tongue_gate||'drop')+(homeLang?' · home '+homeLang:''),
     'Decision Router':routerOn()?'on · '+(caps.router_model||'gpt-6-luna')+' · threshold '+Math.round(100*(caps.router_th||0.2))+'%'
       +(caps.router_pronoun?' · pronouns '+Math.round(100*caps.router_pronoun)+'%':''):'off',
@@ -75,8 +74,8 @@ function jConfig(){
     'Translator':modelSel.value==='none-fast'?'none, fast (Soniox)':modelSel.value,
     'Translator hears the audio':hearOn(),
     'Wall typing':optText(wallWps), 'Wall hold':optText(wallDwell), 'Wall bright':optText(wallHighlight),
-    'Wall lines':optText(wallLines), 'Wall size':wallFont()+'%', ...(several()?{'Wall bands':optText(wallBands)}:{}),
-    'Website':webSummary(),
+    'Wall lines':optText(wallLines), 'Wall size':wallFont()+'%',
+    'Web stream':!!(caps.publish&&webStream.checked),
     'ProPresenter':!!(caps.propresenter&&ppStream.checked),
     'Speak':tts,
   };
@@ -243,19 +242,12 @@ export async function resumeService(){
 }
 function restoreRow(r){
   if(!r || (!r.src && !r.tgt)) return;
-  const el=document.createElement('div'), cells=laneCells(r);
+  const el=document.createElement('div'), tgtEl=document.createElement('div');
   el.className='line src'; el.textContent=r.src||'';
   const lb=langBadge(r.src_lang); if(lb) el.appendChild(lb);
-  fillCells(cells, r);                                      // its captions, each in its language's cell
-  placeRow(el, cells, true);                                // newest at the top, as live rows are
-}
-// Each language's website, for the record's settings: "English, Română (speech: English)".
-function webSummary(){
-  if(!caps.publish) return 'not set up';
-  const o=laneOut(), name=c=>LANG_NAMES[c]||c;
-  return o.text.length||o.speech.length
-    ? (o.text.map(name).join(', ')||'no captions')+(o.speech.length?' (speech: '+o.speech.map(name).join(', ')+')':'')
-    : 'off';
+  tgtEl.className='line tgt'+(r.tgt?'':' pending'); tgtEl.textContent=r.tgt||'';
+  transcript.insertBefore(tgtEl, transcript.firstChild);    // newest at the top, as live rows are
+  transcript.insertBefore(el, tgtEl);
 }
 function showResumeNote(since, n){
   const note=document.createElement('div'); note.className='resume-note'; note.setAttribute('role','status');

@@ -7,11 +7,6 @@ A caption is put as
     fix      a rewrite of one already shown (a seam, a quotation mark): not ProPresenter,
              whose Message only ever takes new lines
     edit     the operator's own correction
-
-The wall keeps each caption's language, so a projector can show one language alone
-(/projector?lang=es: each language's own, under its tag on the page). With three languages or
-more each caption has a band too (aron/pipeline/direction.py): a projector shows the bands it is
-set to, one above the other; ProPresenter takes the first band alone.
 """
 import collections
 import threading
@@ -67,8 +62,7 @@ CT_PROJECTOR_HIGHLIGHT = _pp_int_env("CT_PROJECTOR_HIGHLIGHT", 12, 1, 12)
 
 
 KINDS = {"partial", "final", "fix", "edit"}
-SEGS, REMEMBER = 40, 500           # captions kept for the projectors, of each band; their languages and times
-BANDS = 4                          # bands a projector may show one above the other
+SEGS, REMEMBER = 40, 500
 
 
 def _seg(cap):
@@ -107,11 +101,8 @@ class Wall:
             return
         text = text[:2000]
         m = self._remember(a)
-        # its language, for a projector showing one alone (/projector?lang=es), and with three or
-        # more its band
-        where = {k: m[k] for k in ("band", "lang") if k in m}
-        self._store(a["cap"], text, kind != "partial", where)
-        self._engine.hub.publish("wall", "wall.caption", {"cap": a["cap"], "text": text, "final": kind != "partial", **where})
+        self._store(a["cap"], text, kind != "partial")
+        self._engine.hub.publish("wall", "wall.caption", {"cap": a["cap"], "text": text, "final": kind != "partial"})
         if kind != "partial":
             c = {"cap": a["cap"], "text": text, "kind": kind, **m}
             for out in self._outputs:
@@ -119,13 +110,9 @@ class Wall:
 
     def _remember(self, a):
         m = self._meta.setdefault(a["cap"], {})
-        lang, src, t, band = a.get("lang"), a.get("src"), a.get("t"), a.get("band")
+        lang, src, t = a.get("lang"), a.get("src"), a.get("t")
         if isinstance(lang, str) and lang.strip():
             m["lang"] = lang.strip().lower()[:12]
-        if a.get("kind") in ("partial", "final"):        # the band it last said: they move as a language comes or goes
-            m.pop("band", None)
-        if isinstance(band, int) and not isinstance(band, bool) and 0 <= band < 16:
-            m["band"] = band
         if isinstance(src, str) and src.strip() and "src" not in m:
             m["src"] = src.strip()[:2000]
         if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 < t < 2 ** 53 and "t" not in m:
@@ -134,21 +121,16 @@ class Wall:
             self._meta.popitem(last=False)
         return m
 
-    def _store(self, cap, text, done, where=None):
+    def _store(self, cap, text, done):
         with self._lock:
             now = self._engine.clock.mono()
             seg = next((s for s in self.segs if s["id"] == cap), None)
             if seg is not None:
                 if seg["done"] and not done:
                     return                              # never back to a partial
-                seg.pop("band", None)
-                seg.update(text=text, done=done, at=now, **(where or {}))
+                seg.update(text=text, done=done, at=now)
             else:
-                band = (where or {}).get("band", 0)
-                self.segs.append({"id": cap, "text": text, "done": done, "at": now, **(where or {})})
-                mine = [x for x in self.segs if x.get("band", 0) == band]
-                if len(mine) > SEGS:
-                    self.segs.remove(mine[0])            # the oldest of its band
+                self.segs = (self.segs + [{"id": cap, "text": text, "done": done, "at": now}])[-SEGS:]
             self.rev += 1
         if text:
             self._on_store()                             # a caption reached the wall (an empty one is none)
@@ -176,7 +158,7 @@ class Wall:
             return int(max(lo, min(hi, v)))
         p = {"wps": num("wps", 0, 1000, 0), "dwell": num("dwell", 0, 10000, 0),
              "highlight": num("highlight", 1, 12, 12), "lines": num("lines", 1, 12, self._lines),
-             "font": num("font", 30, 300, 100), **({"bands": num("bands", 1, BANDS, 1)} if a.get("bands") is not None else {})}
+             "font": num("font", 30, 300, 100)}
         with self._lock:
             if p == self.pace:
                 return
@@ -219,8 +201,7 @@ class Wall:
         with self._lock:
             self._prune()
             return {"rev": self.rev, "epoch": self.epoch, "pace": self.pace,
-                    "segs": [{"id": s["id"], "text": s["text"], "done": s["done"], **{k: s[k] for k in ("band", "lang") if k in s}}
-                             for s in self.segs]}
+                    "segs": [{"id": s["id"], "text": s["text"], "done": s["done"]} for s in self.segs]}
 
     def feed(self, since):
         """What a polling projector is told (/caption-feed)."""

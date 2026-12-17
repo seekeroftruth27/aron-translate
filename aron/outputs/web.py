@@ -2,9 +2,7 @@
 from .worker import Output
 
 import os
-import queue
 import re
-import threading
 import time
 
 from outbound import Redirected
@@ -71,8 +69,8 @@ class WebText:
 
     def caption(self, c, a):
         if a.get("web") is True:
-            self.out.put({"id": c["cap"], "text": c["text"], "done": True,      # band: three languages or more
-                          **{k: c[k] for k in ("lang", "src", "t", "band") if k in c}}, key=c["cap"])
+            self.out.put({"id": c["cap"], "text": c["text"], "done": True,
+                          **{k: c[k] for k in ("lang", "src", "t") if k in c}}, key=c["cap"])
 
     def clear(self):
         self.out.drop_waiting()
@@ -148,65 +146,3 @@ class WebAudio:
         audio = self._join(b"".join(p for p in parts if p)) if any(parts) else b""
         if audio and len(audio) <= self._limit:
             self.out.put((x[1], audio))
-
-    def whole(self, seg, audio):
-        """A caption's clip made whole for the phones alone (PhoneSpeech). Any thread."""
-        audio = self._join(audio) if audio else b""
-        if audio and len(audio) <= self._limit:
-            self.out.put((seg, audio))
-
-
-class PhoneSpeech:
-    """Website › Speech, for a language the room's voice is not saying (aron/transcript.py
-    _for_phones): each caption made whole (make: aron/tts.py phone_clip) and sent to the website
-    as its clip (send: WebAudio.whole). A language has a thread of its own, so its clips go in the
-    order its captions came, and none waits for another language's. One that falls WAITING_MAX
-    behind lets its oldest go: a phone is told the newest, not a sentence a minute old. AT_ONCE are
-    made at a time, all languages together: Soniox takes 7 at once for an account (2026-12-13), the
-    room's voice up to 4 of them."""
-
-    WAITING_MAX, AT_ONCE = 8, 2
-
-    def __init__(self, make, send, log=print):
-        self._make, self._send, self._log = make, send, log
-        self._lock = threading.Lock()
-        self._q = {}                            # lang -> its captions waiting
-        self._slots = threading.BoundedSemaphore(self.AT_ONCE)
-        self._epoch = 0                         # a Clear: what was waiting is not made
-        self.made = self.dropped = self.failed = 0
-
-    def say(self, seg, text, lang, params):
-        with self._lock:
-            q = self._q.get(lang)
-            if q is None:
-                q = self._q[lang] = queue.Queue()
-                threading.Thread(target=self._run, args=(lang, q), daemon=True, name=f"phones {lang}").start()
-            while q.qsize() >= self.WAITING_MAX:
-                try:
-                    q.get_nowait()
-                except queue.Empty:
-                    break
-                self.dropped += 1
-                if self.dropped % 20 == 1:
-                    self._log(f"[phones] {lang}: too far behind, the oldest left out ({self.dropped} so far)", flush=True)
-            q.put((self._epoch, seg, text, params))
-
-    def clear(self):
-        with self._lock:
-            self._epoch += 1
-
-    def _run(self, lang, q):
-        while True:
-            epoch, seg, text, params = q.get()
-            if epoch != self._epoch:
-                continue
-            try:
-                with self._slots:                        # cleared while it waited its turn: not made
-                    audio = self._make(text, params, lang) if epoch == self._epoch else None
-            except Exception as exc:            # noqa: BLE001 -- one caption's speech; the next is tried
-                self.failed += 1
-                self._log(f"[phones] {lang}: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
-                continue
-            if audio and epoch == self._epoch:
-                self.made += 1
-                self._send(seg, audio)

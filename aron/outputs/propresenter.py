@@ -299,8 +299,8 @@ class ProPresenter:
         self.out = Output("propresenter", self._do, latest=True, log=log, retry_s=RETRY_S if follow_mic else 0.0)
 
     def caption(self, c, a):
-        if a.get("project") is not True or self._follow or c["kind"] == "fix" or c.get("band"):
-            return                                       # following the Mic, it takes no text; of bands, the first
+        if a.get("project") is not True or self._follow or c["kind"] == "fix":
+            return                                       # following the Mic, it takes no text
         if (c["cap"], c["text"]) == self._last:
             return                                       # the same line, sent again
         self._last = (c["cap"], c["text"])

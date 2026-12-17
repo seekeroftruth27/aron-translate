@@ -1,59 +1,15 @@
 # Changelog
 
-## [v3.2.0-alpha.1] — 2026-12-16
+## [v3.1.2] — 2026-12-17
 
-> **Development build** (pre-release, private only): the multi-language work before it reaches
-> `master`. It was first published as v3.2.0 by mistake; v3.2.0 itself will come from `master`.
+**Update before 15 January 2027:** from that day Soniox refuses the way earlier versions send its
+key, and Start would bring no captions. OpenAI's captions also come about 0.3 s sooner. Nothing to
+change in `.env` to update.
 
-**Up to five languages in one page, a tag each.** Each language of the service is a tag beside
-the transcript, with its own column, its own projector and its own website (captions and speech
-for phones). With three or more, whatever is heard is captioned into all the others at the same
-time. One browser tab, one microphone; one or two languages work as before.
-
-### Added
-- **A tag for each language** beside the transcript, up to five. **+** adds one (the language
-  menu moved there from the ribbon), and the tag picked shows its language's column beside the
-  Original. A row spoken in a language rests in that language's column. The tags say which
-  language is being spoken and which the room's voice is saying. A sixth language is refused
-  rather than pushing the first out.
-- **Each language's outputs**, in its header and its settings: its own projector
-  (`/projector?lang=es`, address to copy), its **Website** captions, and its **Speech on phones**.
-  A language the room's voice is not saying is spoken for the phones alone, each caption whole, on
-  a thread of its own per language, so none waits for another (`aron/outputs/web.py`
-  PhoneSpeech). A language added starts with its website off; Remove takes its settings with it.
-- **Three to five languages at once.** Whatever is heard goes into all the others, each language
-  in its own translator lane with its own context (the Model in Settings), so a slow language
-  holds up none of the others.
-- **none, fast with three to five languages: no model to pay for.** Each language gets a Soniox
-  stream of its own, translating into it (`aron/pipeline/sxlane.py`), and what it says is the
-  caption. Soniox costs once for each language and once for the original, and the line under the
-  Model says so: about $0.70 an hour for three languages at list prices, where the same clip
-  cost more than three times as much with gpt-6.1-terra on the fast tier. It needs a Soniox key
-  alone. The Original's stream translates as well, into a language that is not ticked, and nobody
-  reads it: on `stt-rt-v6` a stream that only hears left out what the room answers ("Da.",
-  "Amin."), so captions had a "Yes." or an "Amen." the Original had not. In the same two minutes
-  it heard 13 of some 370 words otherwise than the caption streams; two streams that both
-  translate, 2 (`stt-rt-v5`: 2 and 0).
-- **The Decision Router with three to five languages.** The same streams: their captions show at
-  once, and gpt-6-luna sends doubtful ones to the Model, in that language. A language Soniox does
-  not write keeps its translator lane. A caption sits beside the row its last word was said in;
-  two can share a row. Under both the Pace is greyed out, as with one or two languages: Soniox's
-  segments set the captions. With a language Soniox does not write it is used for that one alone.
-- **An × on each tag**, shown while the pointer is over it, takes its language away (Delete on
-  the tag does too). While listening it asks first: a second click within four seconds.
-- **gpt-6-luna on the fast tier** in the Model menu: the quickest caption there is, at twice the
-  standard tier's price (about 11 cents for 600 captions).
-- **Stacked bands on the main wall:** Settings › 3 Wall › Bands (all, or the first one to three),
-  two lines each; `/projector?band=2` for others. The main wall, the room's voice, ProPresenter and
-  YouTube follow the order of the tags.
-- **A button for each language on phones** (On the web), and a full-width Listen under them.
-  Each phone shows the language its reader picks, remembered, at first the phone's own. The
-  website's `config.php` can name the page and its languages and those with Listen, so the buttons
-  are there before the service starts (`SITE_TITLE`, `SITE_LANGS`, `SITE_SPEECH`). While the reader's
-  language is being spoken, the page says so. The newest caption is the largest. Without those
-  settings, a service of one or two languages shows every caption, as before. Update the
-  website's `publish.php`, `feed.php` and `index.html` to have it, and move a heading set in
-  `index.html` (`CHURCH_NAME`) to `SITE_TITLE` in `config.php`.
+### Fixed
+- **Soniox's key goes with the connection.** Soniox has deprecated the key inside the first message
+  of a speech-to-text stream, and from 15 January 2027 refuses a connection whose key is only there.
+  Áron now sends it in the connection's `Authorization` header, and no message carries it.
 
 ### Changed
 - **OpenAI's captions come about 0.3 s sooner.** They are asked over a WebSocket that stays open
@@ -61,73 +17,21 @@ time. One browser tab, one microphone; one or two languages work as before.
   gpt-6.1-terra and gpt-6-sol 0.54 s where it was 0.84, and gpt-6-luna 0.30 where it was 0.55
   (`validation/results/2026-12-16-openai-socket`). Where none is open yet, or a network lets none
   through, the caption goes over HTTPS as before. A socket carries one caption at a time and is
-  thrown away unless its answer ended properly, so no caption can hold another's words.
-- **Any setting may change at any word of a service.** Languages, the Model, the Decision Router,
-  the recognizer, the ears and the input: whoever makes a language's captions next goes on from
-  the last word that was captioned, so the sentence being said is neither lost nor said twice. A
-  change that needs other Soniox streams (a language, the recognizer, the ears, who writes the
-  captions) is taken up in the gap after the sentence, four seconds later at most: made in
-  mid-sentence, the captions came late for a minute after. The server keeps the newest 20 s of the
-  page's audio for it, and every Soniox stream reads from there (`aron/soniox.py` Tape). An outage of
-  the network or of Soniox as long as that loses nothing. On stand-in services with a button pressed
-  every 14 s, 6.7% of the words were lost before, and none now, and the captions come as soon
-  (`validation/results/2026-12-15-flips`); `tests/test_flips.py` runs a few of them each time.
-- **Another input or recognizer picked while listening** takes the old one's place. It stopped the
-  service and started it again. An input that does not open leaves the one before listening.
-- **A caption holds one speaker's words.** Where a speaker's sentence has ended and the next speaks
-  another language, the first one's goes at once, as a caption of its own, however short. They
-  went together, and one of the two languages' readers got neither.
-- **Swap names the language being spoken** (its code is on the button); the language button left
-  the ribbon for the tags.
-- **One header row over the transcript.** Over the Original: the language being spoken, and
-  Clear. Over the language picked: its name, in the Original's small letters, with what its tag
-  says; Projector, Website, Speech on phones and its settings. In a narrow window the projector is
-  its icon and Speech on phones reads Phones.
-- **source and voice:** the tag of the language being spoken says *source* (a microphone), and
-  the one the voice in the room says, *voice* (a speaker). It said *spoken*, which read as either.
-- **Where Soniox writes the captions** (none, none fast, the Decision Router) the source follows
-  the speaker with Auto off too, and Swap and Auto rest. Each caption already went by the
-  language its words were in, so a source held by hand only mislabelled them. With a Model and
-  the Router off, Auto and Swap choose as before.
-- **mic → wall** moved to the end of the line with Pace, Voice and Wall. A long microphone name
-  there ends in … (whole when pointed at).
-- **The Web captions switch** (Settings › Wall) became each language's Website switch. A service
-  that had it on keeps every language's captions on the website, and their speech where the voice
-  spoke them.
+  thrown away unless its answer ended properly, so no caption can hold another's words. From the
+  3.2 development build.
 
-### Fixed
-- **Clear pressed in a second window kept every later caption off the projector, the website,
-  YouTube and ProPresenter**, while the operator's page looked normal. It happened in a window
-  opened after the one that was listening, until Áron was started again. The server now wipes what
-  it has made itself, and takes no count from a page.
-- **A sentence lost, or glued to the next speaker's**, as a setting was changed in the middle of it:
-  its first half was never captioned, or stood before whatever was said next. And a sentence still
-  waiting for a Model as *none, fast* was picked was asked of a model of that name.
-- **The last words before a pause could wait for the next ones**, or for Stop. Two timers had one
-  name: the one that sends those words off, and the check for a session left running. Now and then
-  the check took the other's place. (In v3.0.0 it was the other way round: that is why the session
-  left running on 2026-12-06 was never stopped.)
-- **A Swap made before Start, with Auto off, was undone by Start.**
-- **Another window taking the service over** left the sentence being translated to the voice and
-  the website, with no caption anywhere. It is dropped whole.
-- **With one or two languages, a passage in a third** that Soniox does not translate went up front
-  of the sentence after it, which was held with it or translated with words not its own.
-- **With one language ticked, whoever spoke one that was unticked during the service** was taken for
-  a stranger's tongue, and held, for the next 300 words.
-- **mic → wall** counted the time the Mic was muted.
-- **The language spoken never moved under none, fast or the Decision Router** with one or two
-  languages, and with it the tag *spoken*, Swap and the Original's header: an English talk stayed
-  "Romanian" throughout. Soniox's own segments now move it as a translator's units do. Its
-  translations were right all along.
-- **Adding a language Soniox does not hear (Armenian, Amharic, …) replaced every language there
-  was**, and so did opening the page again with one among them. It now joins them: the Model
-  captions it, and it is never the language spoken (Swap and Auto pass it by).
-- **A phone that changed language while listening** played that language's earlier clips first.
-  It now joins the new language live, as Listen does.
-- **A voice provider at its limit (HTTP 429)** is asked again after 0.4, 0.8 and 1.6 s, rather
-  than the sentence going unsaid.
-- **Áron started again within a minute of closing** keeps its port (and its projector's address)
-  on Linux.
+### Added
+- **gpt-6-luna on the fast tier** in the Model menu: the quickest caption there is, at twice the
+  standard tier's price (about 11 cents for 600 captions).
+- **A Windows zip on each release**, `church-translate-vX.Y.Z-windows.zip`: the exe, `.env.example`,
+  the quick start and this changelog in one download, on the private and the public release, listed
+  in `SHA256SUMS` and checked after it is mirrored.
+
+### Release process
+- An official release is built from `master` only, so `master` always holds what shipped; a
+  pre-release (`X.Y.Z-alpha.N`) or a dry run may still run from a branch.
+- A pre-release goes to the public repo too unless `skip_mirror`, marked there as a pre-release,
+  never the latest.
 
 ## [v3.1.1] — 2026-12-12
 

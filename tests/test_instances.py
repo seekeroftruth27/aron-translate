@@ -221,22 +221,6 @@ class TheLauncher(unittest.TestCase):
         port = self.serve({"/caps": {"tts_providers": [], "version": "3.0.0"}})
         self.assertEqual(self.launcher().running_aron(port, port + 1)["port"], port)
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "the wait after a close is Linux's")
-    def test_a_port_just_closed_is_free_again_and_one_in_use_is_not(self):
-        L = self.launcher()
-        srv = socket.socket()
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        port = srv.getsockname()[1]
-        self.assertFalse(L.port_free(port))                  # listening: in use
-        cli = socket.create_connection(("127.0.0.1", port))
-        conn, _ = srv.accept()
-        conn.close()                                         # the server's side closes first, so its port waits
-        srv.close()
-        self.addCleanup(cli.close)
-        self.assertTrue(L.port_free(port))                   # Áron started again at once keeps its port
-
     def test_something_else_on_the_port_is_not_aron(self):
         port = self.serve({"/caps": {"hello": 1}})
         self.assertIsNone(self.launcher().running_aron(port, port + 1))

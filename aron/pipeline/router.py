@@ -4,10 +4,6 @@ is translated again by the Model picker's translator.
 One line, so captions keep their order: a segment sent on holds those behind it, though their
 checks are already running. Both calls are capped, and either running over shows Soniox's
 text. Where the check gives no answer, a word Soniox was unsure of stands in for it.
-
-The pipeline's own Router checks its one stream; with three languages or more each language's
-stream has a Router of its own (sxlane.py), its host, which shows what it decides and keeps no
-ears. Its log lines name the language.
 """
 import collections
 
@@ -20,23 +16,17 @@ HEAR_MODEL = "gemini-3.6-flash"    # the one translator that takes the segment's
 
 
 class _Segment:
-    def __init__(self, at, ro, en, row, said, span, lang, conf, src_lang=None):
+    def __init__(self, at, ro, en, row, said, span, lang, conf):
         self.at, self.ro, self.en, self.row = at, ro, en, row
         self.said, self.span, self.lang, self.conf = said, span, lang, conf
-        self.src_lang = src_lang                         # a language's own stream: what its words were in
         self.ctx = {"ro": ro, "en": en}                  # as later checks see it: in step with what was shown
         self.checked, self.verdict = False, None
         self.sent_at, self.model = None, ""
-        self.call = None                                 # the provider's, while one is out
 
 
 class Router:
-    def __init__(self, pipe, host=None):
-        """host: who shows what is decided, and gives the ears' part of a request (the pipeline,
-        or one language's stream)."""
+    def __init__(self, pipe):
         self._p, self._line, self._ctx = pipe, collections.deque(), []
-        self._h = host or pipe
-        self._tag = "" if host is None else f"[{host.lang}] "
         self.clear()
 
     def clear(self):
@@ -47,9 +37,9 @@ class Router:
         self._ctx = []
 
     # ---- a segment comes ------------------------------------------------------------------
-    def commit(self, ro, en, row, said, span, lang, conf, src_lang=None):
+    def commit(self, ro, en, row, said, span, lang, conf):
         p = self._p
-        s = _Segment(p.now, ro, en, row, said, span, lang, conf, src_lang)
+        s = _Segment(p.now, ro, en, row, said, span, lang, conf)
         ctx = [dict(c) for c in self._ctx]
         self._ctx = [*self._ctx, s.ctx][-CTX:]
         self._line.append(s)
@@ -57,9 +47,9 @@ class Router:
             s.checked = True
             return
         self.tally["checks"] += 1
-        src = src_lang or row.j.get("src_lang") or next((c for c in p.cfg.pair() or () if c != lang), "")
-        s.call = p.ask("route", {"ro": ro, "en": en, "ctx": ctx, "lang": lang, "src_lang": src, **({"conf": conf} if conf else {})},
-                       self._timeout(), lambda d, late: self._checked(s, d))
+        src = row.j.get("src_lang") or next((c for c in p.cfg.pair() or () if c != lang), "")
+        p.ask("route", {"ro": ro, "en": en, "ctx": ctx, "lang": lang, "src_lang": src, **({"conf": conf} if conf else {})},
+              self._timeout(), lambda d, late: self._checked(s, d))
 
     def _timeout(self):
         return self._p.cfg.router_timeout_ms or TIMEOUT_MS
@@ -70,7 +60,7 @@ class Router:
         s.checked, s.verdict = True, d if isinstance(d, dict) and "error" not in d else None
         if s.verdict is None:
             self.tally["slow"] += 1
-            p.log("info", f"{self._tag}Router: check over {js.num(self._timeout())} ms, Soniox kept")
+            p.log("info", f"Router: check over {js.num(self._timeout())} ms, Soniox kept")
             return
         p.lat("route", p.now - s.at)
         if isinstance(d.get("ms"), (int, float)):
@@ -111,7 +101,7 @@ class Router:
         why = d.get("why", "undefined")
         t["why"][why] = t["why"].get(why, 0) + 1
         s.model, s.sent_at = p.cfg.model, p.now
-        clues, hear = self._h.ear_clues(s.row.seq), s.model == HEAR_MODEL
+        clues, hear = p.ear_clues(s.row.seq), s.model == HEAR_MODEL
         if clues:
             t["earAsk"] += 1
         pair, wait = p.cfg.pair(), max(0, min(EAR_WAIT_MAX_MS, p.cfg.ear_wait_ms or 0))
@@ -123,23 +113,7 @@ class Router:
             body["ear_wait_ms"] = wait                   # only a mis-hear gained by waiting for the ears
         if s.span and (hear or clues):
             body["audio"] = s.span
-        s.call = p.ask("translate", body, MT_MS, lambda m, late: self._translated(s, m, late))
-
-    # ---- another makes the captions from here (Pipeline._give_over) -------------------------
-    def drop(self, langs):
-        """These languages are not wanted any more: what is in line for them goes nowhere."""
-        for s in [s for s in self._line if s.lang in langs]:
-            self._line.remove(s)
-            self._p.unask(s.call)
-
-    def flush(self):
-        """What is in line goes up now, in its order, as Soniox wrote it."""
-        while self._line:
-            s = self._line[0]
-            self._p.unask(s.call)
-            if s.verdict is None or s.verdict.get("route"):
-                s.verdict = None                         # no check, or no translation, that came to anything
-            self._show(s, None)
+        p.ask("translate", body, MT_MS, lambda m, late: self._translated(s, m, late))
 
     def _show(self, s, got):
         """got: (the translator's text, the ears' readings it was given), or None for Soniox's."""
@@ -150,13 +124,13 @@ class Router:
             if d is not None and d.get("route"):
                 if got and got[1] is not None:
                     self.tally["earGot"] += 1
-                    self._h.ears_used(s.row.seq, got[1])
+                    p.ears_used(s.row.seq, got[1])
                 if got:
                     text, why, by = quotes.follow_source(got[0], s.ro, s.lang), "router-" + (d.get("why") or "translation"), s.model
-                    p.log("info", f"{self._tag}Router → {s.model}: {js.clip(got[0], 60)}" + (" (with an ear's reading)" if got[1] is not None else ""))
+                    p.log("info", f"Router → {s.model}: {js.clip(got[0], 60)}" + (" (with an ear's reading)" if got[1] is not None else ""))
                 else:
                     self.tally["mtFail"] += 1
-                    p.log("warn", f"{self._tag}Router: translator failed or slow, Soniox kept")
+                    p.log("warn", "Router: translator failed or slow, Soniox kept")
             p.lat("route_hold", p.now - s.at)
             self._note(s, why)
             if why == "soniox":
@@ -167,12 +141,12 @@ class Router:
             self._say(d, why)
         except Exception as exc:                         # noqa: BLE001 -- an answer of no known shape
             text, why, by = s.en, "soniox", "Soniox"
-            p.log("warn", f"{self._tag}Router: {exc}")
-            self._h.entry(s.row, s.lang, s.src_lang)["route"] = {"error": str(exc)}
-        self._h.show(text, s.row, s.said, s.lang, why, by, s.src_lang)
+            p.log("warn", f"Router: {exc}")
+            s.row.j["route"] = {"error": str(exc)}
+        p.show(text, s.row, s.said, s.lang, why, by)
 
     def _note(self, s, why):
-        d, j = s.verdict, self._h.entry(s.row, s.lang, s.src_lang)   # where the caption is kept
+        d, j = s.verdict, s.row.j
         j["hold_ms"] = js.js_round(self._p.now - s.at)
         if d is None:
             j["route"] = {"timeout": True}
@@ -190,9 +164,9 @@ class Router:
         if d is None:
             return
         if d.get("standin"):
-            return self._p.log("info", f"{self._tag}Router: no answer in time, word at {js.to_fixed(d['low'], 2)} → misheard")
+            return self._p.log("info", f"Router: no answer in time, word at {js.to_fixed(d['low'], 2)} → misheard")
         f = lambda k: "-" if d.get(k) is None else js.to_fixed(d[k], 2)          # noqa: E731
-        self._p.log("info", f"{self._tag}Router {js.num(d.get('ms', 'undefined'))}ms bad {f('bad')} sens {f('sens')} sl {f('sl')} div {f('div')} low {f('low')}"
+        self._p.log("info", f"Router {js.num(d.get('ms', 'undefined'))}ms bad {f('bad')} sens {f('sens')} sl {f('sl')} div {f('div')} low {f('low')}"
                     + (f" → {js.num(d.get('why', 'undefined'))}" + (" (kept)" if why == "soniox" else "") if d.get("route") else ""))
 
 
