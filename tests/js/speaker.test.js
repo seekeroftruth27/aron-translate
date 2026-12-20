@@ -5,6 +5,7 @@ import {test, before, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, settle} from './browser.js';
 import {chan} from '../../app/static/operator/chan.js';
+import {plan} from '../../app/static/operator/settings.js';
 import {caps} from '../../app/static/operator/caps.js';
 import {J} from '../../app/static/operator/record.js';
 import * as S from '../../app/static/operator/sensors.js';
@@ -18,6 +19,8 @@ let yam={music:0.02, speech:0.9}, vpRuns=0, lastLen=0;
 const PRINT=Float32Array.from({length:512},(_,i)=>(i%2?1:-1)/Math.sqrt(512));
 
 before(async()=>{
+  const o=document.createElement('option'); o.value='eleven_v4'; o.dataset.provider='elevenlabs';
+  $('ttsProv').appendChild(o); $('ttsProv').value=o.value;
   chan.open(); sock().up(); sock().say({type:'welcome',protocol:1,epoch:'e1',seq:0,role:'operator'});
   globalThis.ort={Tensor:class{ constructor(t,d,dims){ this.data=d; this.dims=dims; } },
     InferenceSession:{create:async url=>url.includes('voiceprint')
@@ -86,15 +89,16 @@ test('who is speaking, at the top of the page, whether or not the voice speaks a
   assert.equal($('whoDot').className, 'dot');                      // shown, the voice picked speaks
   assert.match($('matchHelp').textContent, /Hearing Pastor Amos Hill/);
   $('voiceprintMatch').checked=true; VP.reflectMatch();
+  assert.equal($('whoDot').className,'dot','the change has not reached the engine yet');
+  plan.voice={match:true}; VP.reflectMatch();
   assert.equal($('whoDot').className, 'dot live');
   assert.match($('matchHelp').textContent, /the voice speaks as him/);
-  assert.equal(J.events.filter(e=>e.kind==='hearing').at(-1).who, 'Pastor Amos Hill');
   VP.takeHearing({who:'Guest', id:'b2', voices:{elevenlabs:null, soniox:null}, score:0.7, prints:3});   // named, no voice chosen
   assert.equal($('whoDot').className, 'dot');
   assert.match($('matchHelp').textContent, /no ElevenLabs voice chosen for him/);
   VP.takeHearing({who:null, id:null, voices:null, score:null, prints:3});
   assert.equal($('lpWho').classList.contains('hide'), true);
-  assert.equal(J.events.filter(e=>e.kind==='hearing').at(-1).who, null);
+  assert.equal(J.events.some(e=>e.kind==='hearing'),false,'a watching tab must not duplicate engine events');
 });
 
 const SPEAKERS=[
@@ -208,10 +212,11 @@ test("Soniox's built-in voices not listed: said on the health light, the picker 
   let fail=false;
   B.answer=url=>url.startsWith('/voices?provider=soniox')
     ? (fail ? {voices:[{voice_id:'sx-clone', name:'yours truly', cloned:true}], error:'Read timed out'}
-            : {voices:[{voice_id:'sx-clone', name:'yours truly', cloned:true}, {voice_id:'Adrian', name:'Adrian'}, {voice_id:'Maria', name:'Maria'}]})
+            : {default:{voice_id:'Maria'},voices:[{voice_id:'sx-clone', name:'yours truly', cloned:true}, {voice_id:'Adrian', name:'Adrian'}, {voice_id:'Maria', name:'Maria'}]})
     : {};
   await V.fetchVoices('soniox'); await settle(3);
   assert.deepEqual($('sxVoice').options.map(o=>o.value), ['sx-clone', 'Adrian', 'Maria']);
+  assert.equal($('sxVoice').value, 'Maria');   // the server's default can be anywhere in the roster
   fail=true;
   await V.fetchVoices('soniox'); await settle(3);
   assert.deepEqual($('sxVoice').options.map(o=>o.value), ['sx-clone', 'Adrian', 'Maria']);   // not cut to the clone
@@ -223,12 +228,10 @@ test("Soniox's built-in voices not listed: said on the health light, the picker 
   assert.ok(!H.issues().some(i=>i.key==='voices.soniox'));
 });
 
-test('Voiceprint match rides with every line, as the voice_fit does', ()=>{
-  $('voiceprintMatch').checked=true;
-  assert.equal(V.ttsParams().voiceprint_match, true);
-  $('voiceprintMatch').checked=false;
-  assert.equal(V.ttsParams().voiceprint_match, false);
-  $('voiceprintMatch').checked=true; caps.voiceprint=null;               // no model on this server: never
-  assert.equal(V.ttsParams().voiceprint_match, false);
-  caps.voiceprint='voiceprint-campp.onnx';
+test('a soundcheck identifies the selected clone without submitting synthesis parameters',async()=>{
+  const o=document.createElement('option'); o.value='clone'; o.dataset.cloned='1';
+  $('elVoice').appendChild(o); $('elVoice').value='clone';
+  await V.testCapturedVoice();
+  const call=B.fetches.filter(c=>c.url==='/speak').at(-1);
+  assert.deepEqual(JSON.parse(call.body),{soundcheck:'clone'});
 });

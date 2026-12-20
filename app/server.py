@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 
+_START = time.perf_counter()
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
@@ -90,6 +91,7 @@ sys.path.insert(0, HERE)
 
 from flask import Flask, jsonify, redirect, request, Response, send_from_directory
 from flask_sock import Sock
+from werkzeug.serving import make_server
 
 import costs
 import outbound
@@ -116,15 +118,15 @@ from aron.voices import (_el_delete_voice, _el_voices, _elevenlabs_clone, _eleve
                          _soniox_cloned_voices, _soniox_delete_voice, _soniox_voices, _wav_seconds,
                          EL_CLONE_CAPABLE, SX_CLONE_MAX_SECONDS)
 from aron.attendant import _verse_enable, _verse_live, _verse_status
+from aron import wallpaper as aron_wallpaper
 from aron.status import _caps, _key_health, _netdiag, _pipeline_env
-from aron.channel import (_Hears, _page_gone_later, _PROJ_SEEN, _sample_now, _session_files, _session_rec,
-                          _stream_opened, ENGINE, PRINTS, RECORD, TRANSCRIPT, WALL)
+from aron.channel import (_Hears, _LaneHears, _page_gone_later, _PROJ_SEEN, _sample_now, _session_files,
+                          _session_rec, _stream_opened, ENGINE, PRINTS, RECORD, SETTINGS, TRANSCRIPT, WALL)
 
 PORT = int(os.environ.get("CT_PORT", "5000"))
 
 print(f"[app] Church Translate v{APP_VERSION}", flush=True)
 print("[app] starting...", flush=True)
-_t0 = time.time()
 
 # A key pasted with a smart-quote or en/em-dash (the usual copy-through-Word
 # mistake) is accepted here but later rejected by the HTTP client as an opaque
@@ -163,20 +165,9 @@ _pp_mode = (f" [typing {CT_PROPRESENTER_TYPE_WORDS}w/{CT_PROPRESENTER_TYPE_MS}ms
             f"{CT_PROPRESENTER_LINES}x{CT_PROPRESENTER_COLS}]" if PROJECT_TYPING else "")
 print(f"[app] ProPresenter {'ON -> ' + CT_PROPRESENTER_URL + ' (message ' + CT_PROPRESENTER_MESSAGE + ')' + _pp_mode if PROJECT_CAPABLE else 'OFF (set CT_PROPRESENTER_URL + CT_PROPRESENTER_MESSAGE to project captions to ProPresenter)'}", flush=True)
 
-print(f"[app] ready in {time.time() - _t0:.0f}s -> http://localhost:{PORT}", flush=True)
-
-
-threading.Thread(target=_warm_mt, daemon=True).start()
+threading.Thread(target=_warm_mt, args=(lambda models: ENGINE.post("xai_models", models=models),),
+                 daemon=True).start()
 threading.Thread(target=_check_pins, daemon=True).start()
-
-# Convenience for the one-click Windows launcher: pop the browser open once the
-# server is up (via cmd.exe; a no-op off Windows). CT_OPEN=0 skips it.
-if os.environ.get("CT_OPEN", "1") not in ("0", "false", "no"):
-    try:
-        subprocess.Popen(["cmd.exe", "/c", "start", "", f"http://localhost:{PORT}"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
 
 # The pages' scripts are ES modules, which a browser runs only when they come as JavaScript.
 # Python takes the types from the Windows registry, which may say text/plain (design §14).
@@ -306,6 +297,32 @@ def projector():
     return send_from_directory(HERE, "projector.html")
 
 
+@app.route("/wallpaper", methods=["GET", "POST", "DELETE"])
+def wallpaper_ep():
+    """The picture behind the projector's captions (aron/wallpaper.py). GET it (projectors,
+    here or with CT_LAN=1 on other computers); POST a picture as the body, or DELETE it, from
+    the operator's page. The answer's `wallpaper` is the id the page saves in its settings."""
+    folder = RECORDING.save_dir()
+    if request.method == "POST":
+        try:
+            pic = aron_wallpaper.save(folder, request.get_data())
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError as exc:
+            return jsonify(error=f"could not save it: {exc}"), 500
+        print(f"[wallpaper] saved {pic} in {folder}", flush=True)
+        return jsonify(wallpaper=pic)
+    if request.method == "DELETE":
+        aron_wallpaper.remove(folder)
+        return jsonify(wallpaper="")
+    got = aron_wallpaper.load(folder)
+    if not got:
+        return jsonify(error="no wallpaper"), 404
+    resp = Response(got[0], mimetype=got[1])
+    resp.headers["Cache-Control"] = "no-cache"       # the page asks for ?v=<id>; a new picture is a new id
+    return resp
+
+
 @app.route("/models/<path:fn>")
 def model_asset(fn):
     """Self-hosted ONNX models (YAMNet, for the music detector), same offline
@@ -344,15 +361,8 @@ def stt_stream(ws):
     """The operator page's audio, up to the engine, which keeps Soniox's stream itself
     (aron/soniox.py) and decides what was heard (aron/transcript.py).
 
-    Protocol (browser side):
-      1. first text frame: {"hints": [<code>, ...], "sample_rate": N, "endpoint_ms": M,
-                            "translate_to": <code>|"auto"|null,
-                            "ep_adjust": 0-3, "ep_sens": -1.0..1.0,
-                            "sx_model": one of SONIOX_RT_CHOICES (default SONIOX_RT_MODEL),
-                            "ears": [...], "engine": {"client", "session", ...}}
-         answered {"engine": true}, or {"error": why}; nothing else comes down;
-      2. then binary frames = PCM audio; text frames = control
-         {"type":"page","engine":{...}} (a setting that opens no new stream) | {"type":"stop","why"}"""
+    First frame: {client, session?, sample_rate}. Then PCM and an optional stop.
+    Service choices only travel on the ordered settings channel."""
     import json
     if not HAS_SONIOX_KEY:
         try:
@@ -384,16 +394,37 @@ def _engine_stream(ws, hello, gen):
     the engine's transcript."""
     import json
     stopped = False
-    config, hints, sample_rate, desc = _soniox_config(hello)
-    ears = _ears_wanted(hello)
 
-    def connect():
-        sx = outbound.socket(SONIOX_WS_URL, open_timeout=15, additional_headers=soniox_auth())
-        sx.send(json.dumps(config))
-        print(f"[stream] Soniox RT open {desc} (the engine's)", flush=True)
-        return sx
+    def streams(plan):
+        """Soniox's streams from the engine plan: (what they are told, to compare; connect, hears, lane)."""
+        page = SETTINGS.service.recognition(plan, hello["sample_rate"])
+        config, hints, sample_rate, desc = _soniox_config(page)
+        ears = _ears_wanted(page)
 
-    src = aron_soniox.Source(ENGINE, connect, lambda conn: _Hears(sample_rate, hints, ears), sample_rate)
+        def connect():
+            sx = outbound.socket(SONIOX_WS_URL, open_timeout=15, additional_headers=soniox_auth())
+            sx.send(json.dumps(config))
+            print(f"[stream] Soniox RT open {desc} (the engine's)", flush=True)
+            return sx
+
+        def lane(lang):
+            """A language's own stream: the same audio, translated into it (aron/pipeline/sxlane.py)."""
+            own = {**config, "translation": {"type": "one_way", "target_language": lang}}
+
+            def connect_lane():
+                sx = outbound.socket(SONIOX_WS_URL, open_timeout=15, additional_headers=soniox_auth())
+                sx.send(json.dumps(own))
+                print(f"[stream] Soniox RT open for {lang} alone (one way into it)", flush=True)
+                return sx
+            return aron_soniox.Source(ENGINE, connect_lane, lambda conn: _LaneHears(), sample_rate)
+        told = dict(config)                    # no key in it: that goes with the connection
+        # When switching between one target and several, the reader of the translation
+        # changes. Reopen at the first unfinished word even if the wire config is identical.
+        return (told, list(ears), plan["shared_target"]), connect, lambda conn: _Hears(sample_rate, hints, ears), lane
+
+    key, connect, hears, lane = streams(SETTINGS.plan)
+    src = aron_soniox.Source(ENGINE, connect, hears, int(hello.get("sample_rate") or 16000), lane=lane)
+    src.key, src.configure = key, streams
     try:
         ws.send(json.dumps({"engine": True}))
     except Exception:
@@ -424,9 +455,7 @@ def _engine_stream(ws, hello, gen):
                 continue
             if JOURNAL is not None:
                 JOURNAL.add("ctl", conn=gen, raw=data)
-            if typ == "page" and isinstance(m.get("engine"), dict):
-                ENGINE.post("audio", ev="page", src=src, engine=m["engine"])
-            elif typ == "stop":
+            if typ == "stop":
                 stopped = True
                 ENGINE.post("audio", ev="stop", src=src, why=m.get("why"))
                 break
@@ -461,26 +490,35 @@ def speak_ep():
     button). Plays back in the browser; does not touch the live
     translation/history path."""
     data = request.get_json(silent=True) or {}
-    text = (data.get("text") or "").strip()
-    if not text:
-        return jsonify(audio=""), 200
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a replay or soundcheck"), 400
+    plan = SETTINGS.plan
+    params = plan["voice"]["params"]
+    if "soundcheck" in data:
+        target_lang, text = SETTINGS.service.soundcheck(plan)
+    else:
+        # Replay retains the line's language, even after the targets change.
+        target_lang = str(data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
+        if target_lang not in TARGET_LANGUAGES:
+            target_lang = DEFAULT_TARGET_LANG
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return jsonify(audio=""), 200
+        text = text.strip()
     if not TTS_CAPABLE:
         return jsonify(error="TTS not configured"), 503
-    # Replay re-speaks a line that was already translated, so the language is
-    # whatever that line was translated INTO -- the browser sends it back with
-    # the request rather than us guessing from the current picker, which may
-    # have moved on since.
-    target_lang = (data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
-    if target_lang not in TARGET_LANGUAGES:
-        target_lang = DEFAULT_TARGET_LANG
-    opts = _tts_opts(data, target_lang)
+    opts = _tts_opts(params, target_lang)
+    if "soundcheck" in data:
+        selected = opts["sx_voice" if opts["provider"] == "soniox" else "el_voice"]
+        if not selected or selected != data["soundcheck"]:
+            return jsonify(error="The selected voice changed. Check the selection and try again."), 409
     if not _voice_can(opts, target_lang):
         return jsonify(audio=""), 200
     with TTS_SEM:
         clip = synthesize_bytes(text, **opts)
     _bump_usage(tts_chars=len(text))
     costs.tts(opts.get("provider"), len(text), opts.get("el_model") or EL_TTS_MODEL)
-    return jsonify(audio=base64.b64encode(clip).decode("ascii"), mime=AUDIO_MIME)
+    return jsonify(audio=base64.b64encode(clip).decode("ascii"), mime=AUDIO_MIME, language=target_lang)
 
 
 @app.route("/instance")
@@ -849,14 +887,18 @@ def session_download_ep():
 # ---- what the page is told (aron/status.py, aron/usage.py) -------------------
 @app.route("/caps")
 def caps_ep():
-    """Which features are available, so the UI can build its source/target
-    language menus and enable spoken output. Soniox STT is multilingual and
-    handles any source language natively -- there's no per-language gating on
-    the source side. TTS reports which backends have a key behind them, so the
-    UI only offers a provider it can actually reach."""
+    """The operator needs controls and effective settings. Keep the full report for tools."""
     if not _is_local():          # a projector on another computer: its own settings only
         return jsonify({k: v for k, v in _caps().items() if k.startswith("projector_")})
-    return jsonify(_caps())
+    caps = _caps()
+    if request.args.get("view") == "operator":
+        keys = ("languages", "target_languages", "heard_languages", "ears", "stt", "stt_stream",
+                "soniox_models", "soniox_model", "router", "router_model", "router_timeout_ms",
+                "model_slow", "model_pins", "tts", "tts_providers", "voice_delay_s", "voice_fit",
+                "voiceprint", "audio_mime", "record", "record_on", "record_autosave", "projector_lines",
+                "lan", "publish", "propresenter")
+        return jsonify(initial_settings=SETTINGS.snapshot(), **{k: caps[k] for k in keys if k in caps})
+    return jsonify(**caps, initial_settings=SETTINGS.snapshot(), available_models=SETTINGS.service.models)
 
 
 @app.route("/usage")
@@ -873,7 +915,7 @@ def status_ep():
     return jsonify(
         stt=HAS_SONIOX_KEY,
         tts=TTS_CAPABLE,
-        uptime_s=round(time.time() - _t0),
+        uptime_s=round(time.perf_counter() - _START),
         keys={
             "anthropic": _key_health("ANTHROPIC_API_KEY"),    # translation (required)
             "soniox": _key_health("SONIOX_API_KEY"),          # speech-to-text (required)
@@ -893,8 +935,28 @@ def netdiag_ep():
     return jsonify(_netdiag())
 
 
+def _open_windows(url):
+    """The Windows batch file starts this module directly."""
+    if sys.platform == "win32" and os.environ.get("CT_OPEN", "1") not in ("0", "false", "no"):
+        try:
+            subprocess.Popen(["cmd.exe", "/c", "start", "", url],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            print(f"[app] could not open the browser: {exc}", flush=True)
+
+
+def serve(open_browser=_open_windows):
+    """Bind before handing off to the browser. No timer or speculative port probe."""
+    host = "0.0.0.0" if CT_LAN else "127.0.0.1"
+    with make_server(host, PORT, app, threaded=True) as server:
+        url = f"http://localhost:{server.server_port}"
+        print(f"[app] ready in {time.perf_counter() - _START:.3f}s from server import -> {url}", flush=True)
+        print("Close this window to stop the server.", flush=True)
+        # A desktop browser command can block until the user closes that window.
+        threading.Thread(target=open_browser, args=(url,), daemon=True, name="browser").start()
+        server.log_startup()
+        server.serve_forever()
+
+
 if __name__ == "__main__":
-    # threaded=True: the sockets and the requests overlap, so the audio keeps coming
-    # while a voice is being listed or captured.
-    # This computer only, unless CT_LAN=1 lets other computers show the projector.
-    app.run(host="0.0.0.0" if CT_LAN else "127.0.0.1", port=PORT, threaded=True)
+    serve()

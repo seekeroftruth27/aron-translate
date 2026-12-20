@@ -1,24 +1,21 @@
 // Where the captions go besides this page: the wall (the projectors), the website, YouTube and
 // ProPresenter. The server sends to them; this page sets the wall's pace and the switches.
-import {$, ppStream, webStream} from './dom.js';
+import {$, ppStream} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {resetLat} from './latency.js';
-import {renderLights} from './lights.js';
-import {caps} from './caps.js';
 import {pushSettings, renderStrip, saveSettings} from './settings.js';
 import {ytStartGuess} from './listen.js';
-import {castSeq} from './transcript.js';
+import {several} from './languages.js';
+import {engHere} from './transcript.js';
 
 // ---- clearing the wall -----------------------------------------------------
 // The server clears what it shows everywhere: the projectors, the website, ProPresenter and
 // YouTube (aron/transcript.py). The caption in flight stays off the wall too.
 export function clearOutputs(wallOnly){
-  chan.cmd('transcript.clear',{upto:castSeq,...(wallOnly?{wall:true}:{})}).catch(e=>log('warn','clear: '+e.message));
+  chan.cmd('transcript.clear',wallOnly?{wall:true}:{}).catch(e=>log('warn','clear: '+e.message));
 }
 export function clearWall(){
   clearOutputs(true);
-  resetLat();                                        // what the room reads starts here, so do its numbers
   log('info','wall cleared (transcript kept)');
 }
 $('clearWall').addEventListener('click',clearWall);
@@ -28,21 +25,17 @@ $('clearWall').addEventListener('click',clearWall);
 // how many lines the wall keeps. The server keeps it, so a projector that opens
 // later starts with it rather than its .env default (aron/outputs/wall.py).
 export const wallWps=$('wallWps'), wallDwell=$('wallDwell'), wallHighlight=$('wallHighlight'),
-             wallLines=$('wallLines');
-// The text size follows the lines (% of the screen's default): 3 lines is the
-// reference, 2 lines a little larger so they fill about the same space.
-export function wallFont(){ return wallLines.value==='2' ? 115 : 100; }
-export function castPace(){
-  chan.cmd('wall.pace',{wps:+wallWps.value||0,dwell:+wallDwell.value||0,highlight:+wallHighlight.value||12,
-                        lines:+wallLines.value||3,font:wallFont()}).catch(e=>{ if(e.message!=='no answer') log('warn','wall: '+e.message); });
+             wallLines=$('wallLines'), wallBands=$('wallBands'), wallStrip=$('wallStrip');
+export function wallBandsN(){ return engHere?.wall?.bands||1; }
+export function wallBandsFollow(){
+  $('bandsWrap').classList.toggle('hide', !several());
+  renderStrip();
 }
-chan.on('welcome',()=>castPace());                 // a server started since keeps it again
-for(const el of [wallWps,wallDwell,wallHighlight,wallLines]) el.addEventListener('change',()=>{
+for(const el of [wallWps,wallDwell,wallHighlight,wallLines,wallBands,wallStrip]) el.addEventListener('change',()=>{
   if(el===wallDwell) wallDwell.dataset.saved='1';
   if(el===wallHighlight) wallHighlight.dataset.saved='1';
   if(el===wallLines) wallLines.dataset.saved='1';
-  saveSettings(); castPace(); renderLinesSeg(); renderStrip();
-  log('info','wall: '+(+wallWps.value?wallWps.value+' words/s':'sentence at once')+', '+(+wallDwell.value?'hold '+wallDwell.value+' ms a line':'no hold')+', '+(+wallHighlight.value>=4?'all':wallHighlight.value)+' bright, '+wallLines.value+' lines, size '+wallFont()+'%');
+  saveSettings(); renderLinesSeg(); renderStrip();
 });
 // Lines as two stops over the hidden #wallLines, which everything else still reads.
 export function renderLinesSeg(){
@@ -55,12 +48,40 @@ export function wireLinesStop(b){ b.addEventListener('click',()=>{
   wallLines.dispatchEvent(new Event('change'));
 }); }
 for(const b of $('linesSeg').querySelectorAll('button')) wireLinesStop(b);
-// External web relay (optional): forward a finalized caption to the operator's
-// own website so phones anywhere can read it. Fire-and-forget through the local
-// server (which holds the token) -- a relay failure only logs and never disturbs
-// the in-room captions. Only sent when the server advertises a relay AND the Web
-// box is ticked.
-export function webPublishing(){ return caps.publish && webStream.checked; }
+
+// ---- the wallpaper ---------------------------------------------------------------
+// A picture behind the captions on every projector (aron/wallpaper.py). The server keeps
+// the picture; the `wallpaper` setting is its id, so the projectors hear of it with the
+// wall's pace and a service record notes it.
+let paper='';
+export const wallpaperId=()=>paper;
+export function takeWallpaper(v){ paper=v||''; renderPaper(); }
+function renderPaper(){
+  const thumb=$('paperThumb');
+  thumb.hidden=!paper; $('paperDel').hidden=!paper;
+  if(paper) thumb.src='/wallpaper?v='+paper; else thumb.removeAttribute('src');
+  $('paperPick').textContent=paper?'Change…':'Choose…';
+  $('paperHelp').textContent=paper?'On every projector.':'None: the captions on black.';
+}
+async function sendPaper(method, body){
+  try{
+    const r=await fetch('/wallpaper',{method, body, headers:body?{'Content-Type':body.type||'application/octet-stream'}:{}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    takeWallpaper(d.wallpaper); saveSettings();
+    log('info', paper?'wallpaper set':'wallpaper removed');
+  }catch(e){
+    $('paperHelp').textContent='Not saved: '+e.message;
+    log('warn','wallpaper: '+e.message);
+  }
+}
+$('paperPick').addEventListener('click',()=>$('paperFile').click());
+$('paperFile').addEventListener('change',e=>{
+  const f=e.target.files&&e.target.files[0]; e.target.value='';
+  if(f) sendPaper('POST', f);
+});
+$('paperDel').addEventListener('click',()=>sendPaper('DELETE'));
+
 function ytStatus(){
   fetch('/youtube').then(r=>r.json()).then(d=>{
     const h=$('ytHelp'); if(!h) return;
@@ -93,21 +114,8 @@ if($('ytDl')){
   $('ytWrap').addEventListener('focusin',()=>{ ytDefaultStart(); ytStatus(); });
   $('ytWrap').addEventListener('mouseenter',()=>{ ytDefaultStart(); ytStatus(); });
 }
-if(webStream) webStream.addEventListener('change',()=>{
-  localStorage.setItem('ct_webstream', webStream.checked?'1':'0'); pushSettings();
-  log('info', webStream.checked?'web captions ON — streaming to your site':'web captions OFF');
-  renderLights();
-});
 
-// ProPresenter projection, the auditorium-screen twin of the website relay: the
-// local server drives ProPresenter's on-screen Message (it holds the LAN address;
-// a browser can't reach ProPresenter's API for CORS). Same fire-and-forget shape
-// -- a failure only logs, never touching the in-room captions or projector window.
-// Only sent when the server advertises ProPresenter AND the box is ticked. The
-// Message carries each finalized caption's text -- or, with follow-the-Mic, none:
-// it is just shown and cleared with the Mic (see ppFollowMic).
-export function projecting(){ return caps.propresenter && ppStream.checked; }
 if(ppStream) ppStream.addEventListener('change',()=>{
-  localStorage.setItem('ct_ppstream', ppStream.checked?'1':'0'); pushSettings();
+  pushSettings();
   log('info', ppStream.checked?'ProPresenter ON — projecting captions':'ProPresenter OFF');   // off, the server clears its line
 });

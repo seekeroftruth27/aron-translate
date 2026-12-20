@@ -1,16 +1,16 @@
 // Playing the voice: the server's audio on the channel (aron/voice.py), in the order the
 // captions came, on one timeline with drift control; a clip a sentence where the browser
 // cannot stream it.
-import {delayEl, driftEl, exprTags, steadyBox, ttsDot, ttsOutSel} from './dom.js';
+import {driftEl, steadyBox, ttsDot, ttsOutSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {epochNow, noteLat} from './latency.js';
+import {plan} from './settings.js';
+import {epochNow} from './latency.js';
 import {setDot} from './lights.js';
 import {caps} from './caps.js';
 import {listening} from './listen.js';
 import {partsToClipURL, replayURLs} from './transcript.js';
 import {jEvent} from './record.js';
-import {ttsProvider} from './voice.js';
 import {clearLocal, localIssue} from './health.js';
 
 // Routing spoken audio to a chosen output device needs HTMLMediaElement.setSinkId
@@ -60,7 +60,7 @@ chan.on('voice.audio',m=>{
   const c=CAPS.get(m.cap); if(!c || c.cut) return;
   if(m.i!==c.next){ c.cut=true; log('warn','voice: part of a caption was missed'); return; }
   c.next++; capTouch(m.cap,c);
-  if(m.ttfb_ms!=null){ noteLat('tts',m.ttfb_ms); noteLat('tts_queue',m.queue_ms||0); }
+
   audioSlice(c.ticket,m.data,m.last,m.text);
   if(m.text!=null) c.text=m.text;
   if(m.data) c.parts.push(b64Bytes(m.data));
@@ -106,7 +106,9 @@ chan.on('snapshot:voice',d=>{ for(const cap of [...CAPS.keys()]) if(!d.open.incl
 // <audio> element, which gives a continuous timeline -- sentences butt against
 // each other with no gap and no per-clip element to spin up -- and keeps
 // pitch-preserved playbackRate, so the ladder above is unchanged.
-const RATE1_AT=4, RATE2_AT=10, RATE3_AT=16, DROP_AT=25, DROP_TO=12;
+// The engine supplies the thresholds. Apply them against the local media clock.
+const policy=()=>plan.playback||{};
+
 // Measured margin between generation and playback is thinnest right at the start
 // (~+0.2s) and grows from there, so hold a beat before the first word rather
 // than start on the very first slice and risk stuttering into it.
@@ -136,7 +138,11 @@ export function audioDrift(){
 // and the skip fires instead, losing the text. RATE3_AT buys 0.4s/s, which
 // recovers that same backlog in ~38s. Pitch is preserved at every tier, so the
 // cost is pace, not intelligibility.
-function driftRate(d){ return d>RATE3_AT?1.4:d>RATE2_AT?1.25:d>RATE1_AT?1.1:1; }
+function driftRate(d){
+  let rate=1;
+  for(const [after,v] of policy().rate_steps||[]) if(d>after) rate=v;
+  return rate;
+}
 
 // Build the single output element. Done once: the sink is routed here rather
 // than per clip, so switching to the Dante/USB output costs one setSinkId for
@@ -208,17 +214,14 @@ export function openAudioTicket(el,spokeMs){
   AUQ.held.set(t,{slices:[],done:false,el:el||null,spokeMs:spokeMs||0});
   return t;
 }
-// The clauses voice (caps.el_voice_mode, server voice_clauses): the server cuts
+// The clauses voice (plan.voice.clauses): the server cuts
 // the voice into clips at full stops and returns each clip on the ticket of the
 // caption it began with. A whole sentence plays as soon as the voice is free; a
 // sentence still unfinished voice_delay_s after its first word is cut at a comma
 // and starts then (up to NAT_EARLY sooner, in a pause of his). It catches up in
 // his pauses, not by speed: see "the natural room voice" below.
 export let clauseRate=1;
-export function clauseMode(){
-  const p=ttsProvider();
-  return p==='soniox' ? caps.sx_voice_mode==='clauses' : p==='elevenlabs' && caps.el_voice_mode==='clauses';
-}
+export function clauseMode(){ return !!plan.voice?.clauses; }
 // Seconds of speech queued and not yet heard: appended, about to be, and (in the
 // clauses voice) held for its moment. mp3 at 128 kb/s, so 16 kB a second.
 export function queuedAudioS(){
@@ -230,17 +233,9 @@ export function heldAudioS(){
   for(const [t,slot] of AUQ.held){ if(!slot.fed) for(const s of slot.slices) b+=(s[0]?s[0].length*0.75:0); }
   return b/16000;
 }
-export function voiceLag(){ return clauseMode()&&!fallbackMode ? queuedAudioS()+heldAudioS() : audioDrift(); }
-// How far behind him the clauses voice sits: Settings › Voice › Sentence wait
-// (6-12 s; the server's CT_VOICE_DELAY_S until it is moved). With Expression tags
-// on, at least STYLED_MIN_S, so each clip has time to be styled before its moment
-// (Haiku: 1.8-2.5 s a clip), plus any CT_VOICE_STYLE_S.
-export const STYLED_MIN_S=8;
-export function voiceStyled(){ return !!(exprTags&&exprTags.checked&&(caps.voice_director||'off')!=='off'); }
-export function voiceDelayS(){
-  const base=delayEl&&delayEl.dataset.saved ? +delayEl.value : (caps.voice_delay_s??12);
-  return voiceStyled() ? Math.max(base,STYLED_MIN_S)+(caps.voice_style_s??0) : base;
-}
+// The engine includes any extra wait for expression tags in delay_s.
+export function voiceStyled(){ return !!plan.voice?.styled; }
+export function voiceDelayS(){ return plan.voice?.delay_s ?? caps.voice_delay_s ?? 12; }
 // ---- the natural room voice (2026-11-22) --------------------------------------
 // The clauses voice used his pauses badly and its speed a lot. A sentence it was
 // late for started on the last one's final sound, and its pace (one pace rising
@@ -287,9 +282,7 @@ export function voiceDelayS(){
 //     NAT_DROP_LATE + NAT_PIECE_EXTRA. The clauses voice keeps applyDrift's
 //     mid-audio skip only past NAT_SAFETY_Q s queued.
 const FOLLOW_MS=1500, SENT_END=/[.!?…。！？]["'’”“»」)\]]*\s*$/;
-const NAT_SENT_GAP=0.3, NAT_MIN_GAP=0.2, NAT_CLAUSE_GAP=0.08, NAT_EARLY=4, NAT_HOLD_OVER=1.5,
-      NAT_SOFT=6, NAT_HARD=10, NAT_CAP=1.1, NAT_FAR=12, NAT_FAR2=18, NAT_MAX=1.2, NAT_STEP=0.02,
-      NAT_DROP_LATE=30, NAT_PIECE_EXTRA=10, NAT_SAFETY_Q=45;
+const NAT_SENT_GAP=0.3, NAT_MIN_GAP=0.2, NAT_CLAUSE_GAP=0.08, NAT_EARLY=4, NAT_HOLD_OVER=1.5;
 export let natPace=1, natDropping=false, paceAt=[];
 // True while a ticket's first slice must wait; false to feed it (slot.lead: seconds
 // of silence in front of it) or leave it out (slot.drop).
@@ -299,8 +292,9 @@ export function holdTicket(slot){
   const now=epochNow();
   const cont=AUQ.lastText!=null&&!SENT_END.test(AUQ.lastText)&&now<AUQ.freeAt+FOLLOW_MS;
   const quietAt=now+queuedAudioS()/Math.max(1,curRate)*1000;      // when the voice falls silent
+  const rules=policy();
   const due=slot.spokeMs+voiceDelayS()*1000;
-  const gap=cont?NAT_CLAUSE_GAP:(quietAt-due>NAT_SOFT*1000?NAT_MIN_GAP:NAT_SENT_GAP);
+  const gap=cont?NAT_CLAUSE_GAP:(quietAt-due>rules.soft*1000?NAT_MIN_GAP:NAT_SENT_GAP);
   // A finished sentence has nothing to wait for: it goes once the voice is quiet,
   // and the next sentence's moment counts from its own first word (2026-11-23).
   // Steady delay (2026-11-29): every sentence waits for its moment, with no
@@ -318,14 +312,14 @@ export function holdTicket(slot){
     return true;
   }
   const late=(start-due)/1000;
-  if(late>NAT_DROP_LATE+(cont?NAT_PIECE_EXTRA:0)) return natDrop(slot,late);
+  if(late>rules.late+(cont?rules.continuation:0)) return natDrop(slot,late);
   if(!cont){
-    const want=late<=NAT_SOFT?1:late<=NAT_HARD?1+(NAT_CAP-1)*(late-NAT_SOFT)/(NAT_HARD-NAT_SOFT)
-              :late<=NAT_FAR?NAT_CAP:NAT_CAP+(NAT_MAX-NAT_CAP)*Math.min(1,(late-NAT_FAR)/(NAT_FAR2-NAT_FAR));
-    if(want>natPace+1e-9) natPace=Math.min(want,natPace+NAT_STEP);
-    else if(natPace>NAT_CAP+1e-9&&late<NAT_FAR) natPace=Math.max(NAT_CAP,natPace-NAT_STEP);
-    else if(late<=NAT_SOFT/2) natPace=Math.max(1,natPace-NAT_STEP);
-    natPace=+(Math.round(natPace/NAT_STEP)*NAT_STEP).toFixed(2);
+    const want=late<=rules.soft?1:late<=rules.hard?1+(rules.cap-1)*(late-rules.soft)/(rules.hard-rules.soft)
+              :late<=rules.far?rules.cap:rules.cap+(rules.maximum-rules.cap)*Math.min(1,(late-rules.far)/(rules.far2-rules.far));
+    if(want>natPace+1e-9) natPace=Math.min(want,natPace+rules.step);
+    else if(natPace>rules.cap+1e-9&&late<rules.far) natPace=Math.max(rules.cap,natPace-rules.step);
+    else if(late<=rules.soft/2) natPace=Math.max(1,natPace-rules.step);
+    natPace=+(Math.round(natPace/rules.step)*rules.step).toFixed(2);
     schedulePace(natPace);
   }
   slot.lead=lead>0.001?lead:0;
@@ -572,8 +566,8 @@ function applyDrift(){
     if(want>curRate) jEvent('voice_rate',{rate:want,behind:+d.toFixed(1)});
     curRate=want; AU.el.playbackRate=want; AU.el.preservesPitch=true;
   }
-  if(d>(clauseMode()?NAT_SAFETY_Q:DROP_AT)){   // hopeless backlog: jump toward live (clauses: natDrop first)
-    const to=Math.max(0,bufEnd()-DROP_TO);
+  if(d>(clauseMode()?policy().safety:policy().drop_at)){   // hopeless backlog: jump toward live (clauses: natDrop first)
+    const to=Math.max(0,bufEnd()-policy().drop_to);
     const skipped=to-AU.el.currentTime;
     if(skipped>0.5){
       AU.el.currentTime=to;
@@ -622,9 +616,9 @@ function fbEnqueue(b64,last,el){
   probe.addEventListener('loadedmetadata',()=>{
     const dur=isFinite(probe.duration)?probe.duration:2;
     fbQueue.push({url,dur,el:clipEl});
-    if(fbDrift()>DROP_AT){
+    if(fbDrift()>policy().drop_at){
       let dropped=0;
-      while(fbQueue.length>1&&fbDrift()>DROP_TO){ const c=fbQueue.shift(); dropped+=c.dur; URL.revokeObjectURL(c.url); }
+      while(fbQueue.length>1&&fbDrift()>policy().drop_to){ const c=fbQueue.shift(); dropped+=c.dur; URL.revokeObjectURL(c.url); }
       log('warn','TTS drift: dropped '+dropped.toFixed(1)+'s of queued audio');
     }
     fbPump();
@@ -649,7 +643,7 @@ function audioBusy(){ return fallbackMode ? (fbPlaying||fbQueue.length) : (AU.st
 function reflectDrift(){
   const d=audioDrift();
   driftEl.textContent = d>1.5 ? '♪ +'+d.toFixed(0)+'s'+(curRate>1?' ×'+curRate:'') : '';
-  driftEl.style.color = d>DROP_AT?'var(--danger-text)':d>RATE2_AT?'var(--warn)':'var(--text-2)';
+  driftEl.style.color = d>policy().drop_at?'var(--danger-text)':d>policy().rate_steps?.[1]?.[0]?'var(--warn)':'var(--text-2)';
 }
 // Far behind the speaker: on the light (health.js) until it has caught up.
 const BEHIND_SAY_S=25, BEHIND_DONE_S=10;

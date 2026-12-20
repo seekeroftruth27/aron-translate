@@ -3,11 +3,9 @@
 > "He shall speak for you to the people, and he shall be your mouth,"
 > Exodus 4:16
 
-Real-time speech translation for a church service. Speech is captured,
-transcribed, translated, and shown as **live captions**. The operator picks
-**one target language** and Soniox auto-detects whatever language is actually
-being spoken (any of its 60), so any speaker gets captioned into that single
-chosen target, with optional spoken output.
+Áron translates live speech into captions for a church service. Choose one to
+five target languages. Soniox detects the speaker's language, including when it
+changes mid-service. You can also play a spoken translation in the room.
 
 **Languages** are three lists (`scripts/languages.py`): Soniox *hears* 60 and
 translates among them itself (**none, fast**); a translator Model *captions*
@@ -16,35 +14,82 @@ claude-haiku-4-5 62, any
 Model not yet measured the 29 offered since launch
 (`validation/results/2026-10-25-caption-languages/`, full table in
 [docs/languages.md](docs/languages.md)); and each voice *speaks*
-its own list (Soniox 63, ElevenLabs v3/v4 85, v2 29). A language Soniox does
-not hear is one-way only (no bilingual pair, no Decision Router); one the voice cannot
-say is captioned and not spoken. The language menu marks the first with an
-asterisk ("Target not supported by Soniox translation: use a more capable
-Model") and the second with "no voice".
+its own list (Soniox 63, ElevenLabs v3/v4 85, v2 29). An asterisk marks targets that need a translator
+model. The Router can check Soniox translations while a model handles the
+remaining targets. The menu marks languages the selected voice cannot speak
+with “no voice”.
 
-Everything runs in the **cloud** — there are no local models to install and no
-special hardware. You need Python and a couple of API keys.
+The browser captures and plays audio. The local Python engine coordinates
+recognition, translation, caption delivery and speech synthesis. A Soniox key
+is enough to get started.
 
-```
-speech ───────────► Soniox stream ─► [STT] ──► text ─► [translate] ─► captions
-         (browser)                     Soniox         Claude              (chosen target)
-                                        (cloud, any                        (+ TTS: ElevenLabs
-                                         source language)                   or Soniox)
-```
+## Up to five targets
 
-Source language is auto-detected per segment (or pinned as a hint, for a bit
-more accuracy when only one language will be spoken); the target is fixed for
-the whole session via the **Translate into** picker. The two caption panels
-have fixed roles — left is always **Original** (whatever's heard, in whatever
-language), right is always **Translation** (in the chosen target) — so a
-listener just watches the Translation column regardless of who's speaking or
-in what language.
+**Original** shows what was heard. With EN and ES selected, Romanian speech gets
+both English and Spanish captions. English speech gets only Spanish captions.
+
+Each target language is a **tag** beside the transcript (EN, RO, ES…), up to five. The
+**+** under the tags adds one; **Remove** in its settings takes it away. For more than five,
+caption the rest on a second computer. Everything is one page in one browser tab, listening to one
+microphone: the languages share what is heard, the translator, Soniox, the pace, the wall, the
+voice in the room and the Gates (all in Settings), and each language has its own column and its
+own outputs.
+
+- **The tag picked** shows its language's column beside the Original. A row spoken in that
+  language has nothing for it: its cell rests, and while that language is being spoken its
+  column says so. The tag of the language being spoken says *source*; the one the room's voice is
+  saying says *voice*.
+- **Each language's header** opens its own **Projector** (`/projector?lang=es`, that language
+  alone) and turns its **Website** captions and its **Speech on phones** on and off. Its
+  **settings** have the projector's address to copy (for another computer, or a browser source in
+  OBS or ProPresenter), the same two switches, and Remove. A language added starts with its
+  website off: turn on what it needs.
+- **Speech on phones** for a language comes from the room's voice when it is saying that
+  language, and is otherwise spoken for the phones alone, each caption whole (it costs voice
+  characters, one clip per caption). It needs a voice (an ElevenLabs or Soniox key) and the
+  website.
+
+Choose a translation mode in Settings.
+
+- **A Model** shares a single recognition stream across targets. Each translation has
+  its own context. A slow translation leaves the others free to continue.
+- **none, fast** opens only the Soniox streams that someone needs. Two targets share one
+  stream, which translates both ways while either of them is spoken. With three or more,
+  the target being spoken has no stream. When someone speaks a language you did not select
+  (a guest in Greek), every target gets a stream of its own within about 2.5 s, and the new
+  streams hear the guest from their first word. After one language has been spoken for a
+  minute, the streams narrow again at the next pause. While there are several, the first
+  supplies the transcript, and if only one stream picks up a short reply, its original
+  words can fill a gap in the transcript. The selected languages are Soniox's hints.
+- **The Decision Router** uses the same streams and sends doubtful captions to the Model, in
+  their language; it checks each language's lines. A language Soniox does not write keeps its
+  translator lane.
+- Under **none, fast** and the Router, a caption sits beside the row its last word was said in.
+  Each stream cuts its own segments, so two can share a row. The **Pace** is greyed out, as with one
+  or two languages: Soniox's segments set the captions. With a language Soniox does not write it
+  is used for that one alone.
+- **The room's voice, ProPresenter and YouTube** use the first target in tag order
+  after skipping the language being spoken. Choose a voice that supports that target.
+- **The main wall** (the Project button) stacks the translations in bands, with the
+  first target at the bottom. **Settings › 3 Wall › Bands** limits how many appear.
+  Use `/projector?band=2` for a specific band or a tag's projector for one language.
+- **Phones** (On the web) show one language, the reader's, with a button for each: the phone's
+  own when the service has it, otherwise the first one, and a pick is remembered. The website's
+  `config.php` can list the languages and those with Listen, so the buttons are there before the
+  service starts (`web/captions/README.md`, *Several languages*).
+
+**Any of this may change in the middle of a service,** and of a sentence: a language added or taken
+away, the Model, the Decision Router, the recognizer, the input, another window taking over.
+Whoever makes a language's captions next goes on from the last word captioned. Changing the
+languages may make one sentence of the Original, or of the room's voice, come again for the new
+one. When another window takes the service over, what was said in the last two seconds or so is
+dropped.
 
 ## Models in the pipeline
 
 | Stage | Service | Notes |
 |---|---|---|
-| Speech-to-text | **Soniox** (realtime) | Multilingual — auto-detects any of 60+ languages, or pin a source-language hint for slightly better accuracy. Streams continuously and does its own phrase endpointing (the low-latency default); if the streaming socket fails it reconnects until it is back. Returns punctuation. Needs `SONIOX_API_KEY`. |
+| Speech-to-text | **Soniox** (realtime) | Automatically detects the language of the speech. Streams continuously and does its own phrase endpointing (the low-latency default); if the streaming socket fails it reconnects until it is back. Returns punctuation. Needs `SONIOX_API_KEY`. |
 | Translation | **`claude-haiku-4-5`** (default) / **`claude-sonnet-5-5`**, and optional **OpenAI**, **xAI**, **Google Gemini** models — every model is named in the app exactly as its API spells it | Selectable per request from the UI's **Model** dropdown: Haiku for speed, Sonnet 5.5 for stronger contextual inference (homophones, word-boundary mistakes, proper-name recovery, who an ambiguous "sunt"/"am" refers to) at higher cost, with its thinking turned off (`"between_tools"`; it rejects `"disabled"`) — at adaptive `low` it scored no better, was no faster, and now and then reasoned into the caption itself (`validation/results/2026-10-19-sonnet-no-thinking/`). Three more backends join behind the **same system prompt and caption-safety hardening**, each shown only when its key is set (a saved pick with no key bounces back to the Claude default): **OpenAI** `gpt-6-luna` (`OPENAI_API_KEY`), **xAI** `grok-4.20-non-reasoning` and `grok-4.3` with its reasoning pinned off (`XAI_API_KEY`), and **Google Gemini** — `gemini-3.5-flash-lite` (default; ~0.54 s to first word, the tighter latency tail a congregation notices) or `gemini-3.8-flash` (slower but better at rebuilding the hyphens Romanian STT drops, e.g. `va dat`→`v-a dat`), both pinned to their lowest reasoning level (`GEMINI_API_KEY`; optional prompt caching via `CT_GEMINI_CACHE`). One Church/Scripture-aware system prompt works for any target language; each segment carries a `→Language:` tag (e.g. `→Spanish:`) and a rolling window of recent segments — kept per target language — as context. Claude needs `ANTHROPIC_API_KEY` (billed per-token, separate from a Claude.ai Pro subscription); every LLM key is optional — with none, the app captions with **none, fast**. One picker entry calls no model at all: **`none, fast`** makes Soniox's own live translation the caption (see *Soniox's own translation* below). |
 | Text-to-speech | **ElevenLabs** or **Soniox** | Optional (the **Speak** button), and interchangeable — the **Speech** dropdown switches backend and model live, and only backends with a key behind them are offered. Both return 24 kHz PCM directly and speak whichever target language is active, so neither needs per-language voice mapping.<br>**ElevenLabs** — one multilingual voice (`CT_EL_VOICE`) speaks whatever language the text is in; the picker's **Default** is the voice used last, then that one, then the first on the account, and a voice the account does not have is skipped rather than left silent. Bills **per character** ($0.04–0.08/1k). The **Speech** menu offers **ElevenLabs v4** and **ElevenLabs v4 Turbo** (the default, and faster) beside **Soniox v2**; the older ElevenLabs models are no longer offered. Stability is `CT_EL_STABILITY` (default 0.65); v4 takes no other knob. **Expression** (`CT_EL_EXPRESSION=1`, off by default; v3 and v4 models) lets the translator lead a reply with a delivery tag for the voice (`[gently]`, `[solemnly]`, `[joyfully]`…), taken off before the caption is shown. Each clip carries a **running context** — the text and request ids of the clips the voice said just before — so a caption cut mid-sentence is read as the continuation it is, not as a fresh opening (all but v3, which refuses it; ~10 ms of first byte). With v4 or v4 Turbo the voice reads **clauses** by default (`CT_EL_VOICE_MODE=clauses`, `scripts/voice_clauses.py`): captions are cut for reading, the voice for speaking, so each clip ends at a full stop (at a comma only once the clip is due and no full stop has come), is stitched to the three before it, and is played a steady `CT_VOICE_DELAY_S` (12 s) behind the preacher; with **Expression tags** on (Settings › Voice, off by default) a model of its own styles each clip for the speech model, a tag where a sentence begins, a word or two in capitals, a pause, without changing a word (`scripts/voice_director.py`: Claude Haiku 5.5, or Luna without an Anthropic key). `CT_EL_VOICE_MODE=stream` is the earlier **Stream**: every caption goes into one open connection (ElevenLabs' Text to Dialogue WebSocket) and the whole service is read as one continuous speech instead of a clip per caption, at about 0.3 s more delay (`scripts/voice_stream.py`). While the voice runs behind, sentences are held for the next caption so it reads them with what follows in hand. Stability does not apply there. Supports **soundcheck voice capture**, and is the only backend that can remix the speaker's native accent out of the clone — see below.<br>**Soniox** — reuses `SONIOX_API_KEY` from speech-to-text, so if STT works, spoken output needs nothing further; 70 built-in voices, 63 languages. Bills **per generated hour** (~$0.70/hr, roughly 4–8× cheaper at normal speaking rates, and insensitive to how verbose a translation runs). Knob: speed; "Tighten pauses" (`reduce_silence`, ~8–15% shorter audio, which also trims drift) is on by default (`CT_SX_TIGHTEN=0` turns it off). Unlike ElevenLabs it does not infer language from the text, so the app sends the active target language with each request. It reads **clauses** too (`CT_SX_VOICE_MODE=clauses`, the default): the same cut rule, delay and Expression tags as ElevenLabs, without stitching (Soniox takes no context). Also supports **soundcheck voice capture**, though its clones keep the speaker's accent — see below. |
 
@@ -349,9 +394,12 @@ Do it at **soundcheck**, not mid-service:
 
 ## The session record (for looking back after a service)
 
-From the first **Start Listening**, the page keeps a record of the session and
-the local server writes it to `recordings/session-<date>_<time>/` every few
-seconds, so a crash or a closed window loses at most the last few seconds.
+At the first **Start listening**, the engine assigns a session ID. It records
+transcript rows, edits, settings, service events and measurements. The browser
+reports device names, stalls and local errors. When disk saving is enabled the
+engine writes to `recordings/session-<date>_<time>/` every five seconds and at
+Stop. A surviving page can send back missing rows and recent corrections after
+an engine restart. If both close with disk saving disabled, the record is lost.
 The folder holds two files: `session.json` (the data) and `session.html`, a
 page that opens from disk and shows:
 
@@ -410,8 +458,8 @@ are `CT_RECORD*` in `.env` (see `.env.example`).
 
 ## On the web — captions, live voice, and an archive (optional)
 
-The service doesn't have to stay in the room. Turn on **Web captions** (Settings › Wall) and each
-finalized translation is streamed to a page on **your own web host**, so people
+The service doesn't have to stay in the room. Turn on **Website** in a language's header (beside
+the transcript) and each finalized translation in that language is streamed to a page on **your own web host**, so people
 read it on their phones from anywhere — a QR code in the bulletin is enough. It's a
 server-to-server relay: the operator app POSTs each caption (and any hand-edit) to
 your host, phones poll it about once a second, and **Clear wall** (or clearing
@@ -419,19 +467,23 @@ the transcript) wipes their screens too. While it is on, a **Web** light shows
 whether the last relay reached your site. The publish token stays on the server; the operator app never goes on the
 public internet, and your host only ever sees finalized caption text.
 
-- **Live voice — "Listen."** With TTS on, the same stream carries the *spoken*
+- **Live voice — "Listen."** With **Speech on phones** on for a language, the same stream carries the *spoken*
   translation: each finished sentence's mp3 is sent alongside its text, and a
   **Listen** button appears on the phone page (it shows only once a service has
   audio; the tap is also what lets a phone play sound). Tapping it hears the
   service live, ~a sentence behind the captions, and joins live rather than
   replaying what's already scrolled past.
+- **Languages on request.** With **Settings › Wall › Languages on request** on, the phone
+  page offers **More languages**: a reader asks for one the service does not have, the request
+  shows under the language tags, and a click adds it (or, with **Add them without asking**,
+  it joins by itself and leaves when nobody reads it). See `web/captions/README.md`.
 - **Archive.** Clearing at the end of a service rolls it — captions and,
   if any, its clips — into a dated folder (`YYYY-MM-DD_HHMM`) so past services can
   be read back and replayed. Browsing is behind an unguessable key
   (`archive.php?k=…`), the stored files are never directly reachable, and the
   newest 20 services are kept automatically.
 
-Nothing here is on by default and nothing runs locally for it: with the Web toggle
+Nothing here is on by default and nothing runs locally for it: with every language's Website
 off — or with no relay configured — the app behaves exactly as before.
 
 **Setting it up (once).** Put the `web/captions/` folder on your PHP host, create
@@ -583,6 +635,15 @@ by default.
 > browser paints an opaque **white** surface behind a transparent page, so testing
 > the URL in a normal browser will look white — that is expected, not a fault; use
 > `black` to preview the strip in a browser.
+
+**Wallpaper:** Settings › Wall › Wallpaper puts a picture behind the captions on every
+projector, this computer's and others' (PNG, JPEG, WebP or GIF, up to 25 MB, filling the
+screen). The picture is kept beside
+the operator's settings (`projector-wallpaper` in the recordings folder), so it survives a
+restart. A page made transparent for ProPresenter (`CT_PROJECTOR_BG=transparent`) shows no
+wallpaper. **Dark strip** (off by default, since other software may draw one) puts a dark
+band behind the caption lines on every projector, so the words read over any picture; it
+fades with them after a silence, leaving the picture clean.
 
 ### Or: drive a ProPresenter Message directly (no web object)
 

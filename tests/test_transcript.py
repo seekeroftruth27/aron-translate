@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,6 +13,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aron import engine as eng, health, hub, record, transcript         # noqa: E402
 from aron.clock import FakeClock                                       # noqa: E402
+from aron.outputs import wall                                          # noqa: E402
 
 S, S2 = "session-2026-11-26_10-00-00", "session-2026-11-26_11-00-00"
 
@@ -143,10 +145,10 @@ class Base(unittest.TestCase):
         self.e.post("heard", src=src or self.src, conn=self.conn, ev=ev, **d)
         self.drain()
 
-    def stream(self, tap="tap1"):
+    def stream(self, tap="tap1", **kw):
         """Soniox's stream for the source is open."""
         self.conn += 1
-        self.heard("open", tap=tap)
+        self.heard("open", tap=tap, **kw)
 
     def say(self, *tokens):
         self.heard("msg", msg={"tokens": [t for ts in tokens for t in ts]}, audio=(1000.0, 20.0))
@@ -202,6 +204,86 @@ class Speaking(Base):
         self.stream()
         self.say(src("Una"), xl("One"))
         self.assertEqual((self.voice.said, "voice" in self.events("transcript.caption")[-1]), ([], False))
+
+
+class Phones:
+    def __init__(self):
+        self.said, self.cleared = [], 0
+
+    def say(self, seg, text, lang, params):
+        self.said.append((seg, text, lang, params.get("sx_voice")))
+
+    def clear(self):
+        self.cleared += 1
+
+
+class EachLanguagesWebsite(Base):
+    """The page says, language by language, what goes to the website (out.text, out.speech)."""
+    ROOM = {"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}, "clauses": False}
+
+    def setUp(self):
+        super().setUp()
+        self.phones = self.t._phones = Phones()
+
+    def one(self, **kw):
+        self.open(**kw)
+        self.stream()
+        self.say(src("Una zi"), xl("One day"))
+
+    def test_captions_only_in_the_languages_ticked_for_the_website(self):
+        self.one(out={"web": True, "text": ["ro"], "speech": []})
+        self.assertEqual((self.caps(), self.wall.put_[0].get("web")), ([("s1", "final", "One day")], None))
+        self.t._page["out"] = {"web": True, "text": ["en"], "speech": []}
+        self.say(src("Doi"), xl("Two"))
+        self.assertTrue(self.wall.put_[-1]["web"])
+
+    def test_the_room_voice_carries_the_phones_speech_when_it_says_that_language(self):
+        self.one(voice=self.ROOM, out={"web": True, "text": ["en"], "speech": ["en"]})
+        self.assertEqual((self.voice.said[0].get("web"), self.phones.said), (True, []))
+
+    def test_speech_off_for_a_language_the_room_voice_says_sends_none(self):
+        self.one(voice=self.ROOM, out={"web": True, "text": ["en"], "speech": []})
+        self.assertEqual((self.voice.said[0].get("web"), self.phones.said), (None, []))
+
+    def test_with_the_room_voice_off_the_phones_get_it_spoken_for_them(self):
+        self.one(voice={"on": False, "params": {"sx_voice": "v"}}, out={"web": True, "text": ["en"], "speech": ["en"]})
+        self.assertEqual((self.voice.said, self.phones.said), ([], [("s1", "One day", "en", "v")]))
+        self.cmd("transcript.clear")
+        self.assertEqual(self.phones.cleared, 1)                     # what was still to be told, not made
+
+    def test_no_speech_for_a_language_whose_captions_are_not_there(self):
+        """A phone plays a clip beside its caption: with the captions off it was made, paid for and
+        never heard (2026-12-15)."""
+        for voice in (self.ROOM, {"on": False, "params": {"sx_voice": "v"}}):
+            self.one(voice=voice, out={"web": True, "text": [], "speech": ["en"]})
+        self.assertEqual(([j.get("web") for j in self.voice.said], self.phones.said), ([None], []))
+
+    def test_a_fix_goes_where_its_caption_went(self):
+        """A full stop dropped, a quotation mark: with one or two languages a fix says no language,
+        and the website never had it (2026-12-15)."""
+        self.open(out={"web": True, "text": ["en"], "speech": []})
+        self.stream()
+        self.say(src("Una zi."), xl("One day."))
+        self.t._page["out"] = {"web": True, "text": [], "speech": []}                 # switched off meanwhile
+        self.say(src("și"), xl("and another day."))
+        self.assertEqual([(a["cap"], a["kind"], a["text"], a["lang"], a.get("web")) for a in self.wall.put_],
+                         [("s1", "final", "One day.", "en", True), ("s2", "final", "and another day.", "en", None),
+                          ("s1", "fix", "One day", "en", True)])
+        self.t._page["out"] = {"web": True, "text": ["en"], "speech": []}             # and on again: not one it never had
+        self.say(src("și încă"), xl("and one more."))
+        self.assertEqual([(a["cap"], a["kind"], a.get("web")) for a in self.wall.put_[3:]], [("s3", "final", True), ("s2", "fix", None)])
+
+    def test_a_page_from_before_sends_the_room_voice_and_never_speech_of_its_own(self):
+        self.one(voice=self.ROOM, out={"web": True})
+        self.assertEqual((self.wall.put_[0].get("web"), self.voice.said[0].get("web")), (True, True))
+        self.t._page["voice"] = {"on": False}
+        self.say(src("Doi"), xl("Two"))
+        self.assertEqual(self.phones.said, [])
+
+    def test_a_voice_that_cannot_say_the_language_is_not_asked(self):
+        self.t._can_say = lambda params, lang: lang != "en"
+        self.one(voice={"on": False}, out={"web": True, "text": ["en"], "speech": ["en"]})
+        self.assertEqual(self.phones.said, [])
 
 
 class TheRouter(Base):
@@ -369,6 +451,65 @@ class Sockets(Base):
         self.assertEqual((self.t.listening, self.t.state()["stopped"]), (False, "idle"))
 
 
+class TapeSrc(Src):
+    """One that keeps the page's audio, and begins a stream where the engine says (aron/soniox.py)."""
+    since = None
+
+    def follow(self, last):
+        self.did.append(("follow", last))
+
+
+class OneTape(Base):
+    """The page's audio goes on from socket to socket, and so do its words (2026-12-15)."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = TapeSrc()
+
+    def words(self, text, at):
+        return [{"text": " " + w, "is_final": True, "language": "ro", "start_ms": at + 300 * k, "end_ms": at + 300 * k + 250} for k, w in enumerate(text.split())]
+
+    def test_the_next_socket_goes_on_from_the_last_word_captioned(self):
+        for closed in (True, False):                     # the page opens its next before or after the last one is known gone
+            self.setUp()
+            self.open()
+            self.stream(base=0.0)
+            self.say(self.words("Una zi", 1000), xl("One day"))
+            self.say(self.words("două zile", 2000))      # final, and not translated yet
+            if closed:
+                self.e.post("audio", ev="close", src=self.src)
+                self.drain()
+            last, self.src = self.src, TapeSrc()
+            self.open(first=False)
+            self.assertEqual((self.src.did, self.src.since), ([("follow", last), ("open",)], 1880.0), closed)      # just before them
+            self.stream(base=1880.0)
+            self.say(self.words("două zile", 120), xl("two days"))
+            self.assertEqual(self.caps(), [("s1", "final", "One day"), ("s2", "final", "two days")], closed)
+            self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Una zi", "două zile"], closed)
+
+    def test_not_past_a_stop_nor_into_another_session(self):
+        for stop, session in ((True, S), (False, S2)):
+            self.setUp()
+            self.open()
+            self.stream(base=0.0)
+            if stop:
+                self.e.post("audio", ev="stop", src=self.src, why="stop")
+            self.e.post("audio", ev="close", src=self.src)
+            self.drain()
+            self.src = TapeSrc()
+            self.open(session=session)
+            self.assertEqual((self.src.did[-1], [d for d in self.src.did if d[0] == "follow"], self.src.since), (("open",), [], 0.0), (stop, session))
+
+    def test_what_the_last_socket_still_says_is_not_read(self):
+        self.open()
+        self.stream(base=0.0)
+        last = self.src
+        self.src = TapeSrc()
+        self.open(first=False)
+        self.heard("msg", src=last, msg={"tokens": self.words("Una zi", 1000) + xl("One day")}, audio=(1000.0, 20.0))
+        self.assertEqual(self.caps(), [])
+
+
 class LeftRunning(Base):
     """2026-12-06: a session left running listened to an empty church for 15 hours, Soniox ending
     its stream at its five-hour limit three times; the old rule (no word of any kind for 3 h)
@@ -468,7 +609,7 @@ class TheOperator(Base):
         self.open()
         self.stream()
         self.say(src("Una"), xl("One"))
-        self.cmd("transcript.clear", upto=0)
+        self.cmd("transcript.clear")
         self.assertEqual(self.wall.cleared, [1])                         # the captions it made, gone from the wall
         self.assertEqual(self.t.snapshot()["rows"], [])
         self.say(src("Doi"), xl("Two"))
@@ -479,8 +620,8 @@ class TheOperator(Base):
         self.open()
         self.stream()
         self.say(src("Una"), xl("One"))
-        self.cmd("transcript.clear", upto=4, wall=True)
-        self.assertEqual((self.wall.cleared, len(self.t.snapshot()["rows"])), ([4], 1))
+        self.cmd("transcript.clear", wall=True)
+        self.assertEqual((self.wall.cleared, len(self.t.snapshot()["rows"])), ([1], 1))
 
     def test_swap(self):
         self.open()
@@ -489,12 +630,90 @@ class TheOperator(Base):
         self.assertEqual(self.t.state()["direction"], "ro")
         self.assertFalse(self.t.state()["auto_flip"])
 
+    def test_the_pages_hear_of_a_swap_at_once(self):
+        """The page turns its own badge, and its settings (Auto off) go by the other socket: what it was
+        told of those said the old direction, and the next word of it came with the next caption."""
+        self.open(model="gpt-6-sol")
+        self.stream()
+        self.cmd("direction.swap")
+        self.assertEqual([m["direction"] for m in self.events("transcript.state")][-1], "ro")
+        self.cmd("direction.swap")
+        self.assertEqual([m["direction"] for m in self.events("transcript.state")], ["en"])
+
+    def test_a_held_row_heard_again_is_held_no_more(self):
+        """A page opened later wrote the reason over the caption the row has since."""
+        self.open()
+        self.t._fx_held(3, "(not a language of this service)")
+        self.assertEqual(self.t.snapshot()["held"], {3: "(not a language of this service)"})
+        self.t._fx_held(3, "")
+        self.assertEqual(self.t.snapshot()["held"], {})
+
     def test_start_fresh(self):
         self.open()
         self.stream()
         self.say(src("Una"), xl("One"))
         self.cmd("session.new", id=S)
         self.assertEqual((self.t.sid, self.t.snapshot()["rows"]), (None, []))
+
+
+class OtherWindows(Base):
+    """A window counts its captions from the moment it was opened. The server's are the ones made, and
+    their numbers only rise, whichever window starts a service or clears it (2026-12-15)."""
+    LATER = 1_781_000_000_000
+
+    def setUp(self):
+        super().setUp()
+        self.real = wall.Wall(self.e)                    # the wall itself: what it takes, the screens and the website get
+        self.t._wall = self.real
+
+    def shown(self):
+        return [(s["id"], s["text"]) for s in self.real.segs]
+
+    def test_one_opened_later_clears_and_the_service_goes_on(self):
+        """Its number was past every caption still to come: none reached a screen again."""
+        for wall_alone in (False, True):
+            self.open()
+            self.stream()
+            self.say(src("Una"), xl("One"))
+            self.cmd("transcript.clear", upto=self.LATER, wall=wall_alone)
+            self.assertEqual(self.shown(), [])
+            self.say(src("Doi"), xl("Two"))
+            self.assertEqual([text for _, text in self.shown()], ["Two"], wall_alone)
+
+    def test_one_opened_earlier_takes_the_service_over(self):
+        """It counted from below what the last window's service had wiped."""
+        self.open(caps=self.LATER)
+        self.stream()
+        self.say(src("Una"), xl("One"))
+        self.cmd("transcript.clear")
+        older = Src()
+        self.open(src=older, client="B", session="session-2026-11-25_11-00-00", caps=5)
+        self.conn += 1
+        self.heard("open", src=older, tap="tap2")
+        self.e.post("heard", src=older, conn=self.conn, ev="msg", msg={"tokens": src("Doi") + xl("Two")}, audio=(1000.0, 20.0))
+        self.drain()
+        self.assertEqual(self.shown(), [(f"s{self.LATER + 2}", "Two")])
+
+
+class TheSourceByHand(Base):
+    """With Auto off the language spoken is the operator's, through a Start too. A Start begins at
+    the first ticked, and until 2026-12-15 it undid a Swap made before it."""
+
+    def test_it_is_kept_by_a_start(self):
+        for auto, source, want in ((False, "ro", "ro"), (False, "en", "en"), (False, "xx", "en"), (False, 7, "en"), (True, "ro", "en")):
+            self.setUp()
+            self.open(model="gpt-6-sol", langs=["en", "ro"], auto_flip=auto, source=source)
+            self.assertEqual((self.t.state()["direction"], self.t.state()["auto_flip"]), (want, auto), (auto, source))
+
+    def test_and_by_a_server_started_again_in_mid_service(self):
+        self.open(model="gpt-6-sol", langs=["en", "ro", "hu"], auto_flip=False, source="hu", first=False)
+        self.assertEqual((self.t.state()["direction"], self.t.state()["bands"]), ("hu", ["ro", "en"]))
+
+    def test_the_pages_next_socket_does_not_move_it(self):
+        self.open(model="gpt-6-sol", langs=["en", "ro"], auto_flip=False, source="ro")
+        self.cmd("direction.swap")
+        self.open(src=Src(), model="gpt-6-sol", langs=["en", "ro"], auto_flip=False, source="ro", first=False)   # written before it heard
+        self.assertEqual(self.t.state()["direction"], "en")
 
 
 class TheVoice(Base):
@@ -593,20 +812,34 @@ class Server(unittest.TestCase):
     def test_a_service_through_the_real_sockets(self):
         """Soniox's words go to the engine, the caption to the wall and the page's view, and
         nothing comes down the audio socket but its first word."""
+        self._through_sockets({"en": "One day"})
+
+    def test_two_targets_share_one_socket_until_a_guest_needs_two(self):
+        # A pair is translated both ways by one stream. A guest in Romanian, which it translates into
+        # neither, opens a stream into each, and they hear the guest from the first word.
+        self._through_sockets({"en": "Dear brothers, we greet you.", "es": "Queridos hermanos, os saludamos."},
+                              said="Dragi frați vă salutăm din biserica noastră")
+
+    def _through_sockets(self, targets, said="Una zi"):
         import requests
         import threading
         from websockets.sync.client import connect
         from websockets.sync.server import serve
         from werkzeug.serving import make_server
         srv = self.load()
-        heard = []
+        heard, auth = [], []
 
         def soniox(ws):
-            heard.append(ws.request.headers.get("Authorization"))
-            heard.append(json.loads(ws.recv()))
+            auth.append(ws.request.headers.get("Authorization"))
+            config = json.loads(ws.recv())
+            heard.append(config)
             ws.recv()                                      # audio
-            ws.send(json.dumps({"tokens": src("Una zi")}))
-            ws.send(json.dumps({"tokens": xl("One day")}))
+            if config["translation"]["type"] == "two_way":    # a language of neither: written down, not translated
+                ws.send(json.dumps({"tokens": [dict(t, translation_status="none") for t in src(said)]}))
+            else:
+                lang = config["translation"]["target_language"]
+                ws.send(json.dumps({"tokens": src(said)}))
+                ws.send(json.dumps({"tokens": said_in(targets[lang], lang) + [dict(text="<end>", is_final=True)]}))
             try:
                 while True:
                     ws.recv()
@@ -623,37 +856,57 @@ class Server(unittest.TestCase):
                 mock.patch.object(srv, "_page_gone_later", lambda gen: None):
             with connect(f"ws://{base}/ws") as ws, connect(f"ws://{base}/stt-stream") as page:
                 ws.send(json.dumps({"type": "hello", "protocol": 1, "client": "A", "topics": ["transcript"], "since": None}))
-                page.send(json.dumps({**hello(), "hints": ["en", "ro"], "translate_to": "auto", "sample_rate": 16000}))
+                ws.send(json.dumps({"type": "cmd", "cid": "targets", "name": "settings.set",
+                                    "args": {"changes": {"langs": ",".join(targets)}}}))
+                while json.loads(ws.recv(timeout=5)).get("cid") != "targets":
+                    pass
+                page.send(json.dumps({"client": "A", "sample_rate": 16000, "hints": ["en", "ro"], "source": "en"}))
                 self.assertEqual(json.loads(page.recv(timeout=5)), {"engine": True})
                 page.send(b"\0" * 3200)
-                caption = None
+                captions = []
                 end = time.time() + 5
-                while caption is None and time.time() < end:
+                while len(captions) < len(targets) and time.time() < end:
                     m = json.loads(ws.recv(timeout=5))
                     if m.get("type") == "transcript.caption":
-                        caption = m["data"]
-                self.assertEqual((caption["cap"], caption["text"], caption["n"]), ("s1", "One day", 1))
+                        captions.append(m["data"])
+                self.assertCountEqual([(c["text"], c["n"]) for c in captions], [(text, 1) for text in targets.values()])
                 feed = requests.get(f"http://{base}/caption-feed?since=0", timeout=5).json()
-                self.assertEqual([(s["id"], s["text"]) for s in feed["segs"]], [("s1", "One day")])
-                self.assertEqual(srv.RECORD.get(S)["rows"][0]["src"], "Una zi")
+                self.assertEqual([(s["id"], s["text"]) for s in feed["segs"]], [(c["cap"], c["text"]) for c in captions])
+                rec = srv.RECORD.get(srv.RECORD.last)
+                self.assertEqual(rec["config_start"]["Source language"], "Auto-detect")
+                self.assertEqual(rec["config_start"]["Soniox streams"], 1)
                 # The key goes with the connection, never in a message (Soniox refuses that from
                 # 2027-01-15): in the handshake's Authorization header, not in the start request.
-                self.assertEqual(heard[0], "Bearer k")
-                self.assertNotIn("api_key", heard[1])
-                self.assertNotIn("k", heard[1].values())
-                self.assertEqual(heard[1]["translation"], {"type": "two_way", "language_a": "en", "language_b": "ro"})
+                self.assertEqual(set(auth), {"Bearer k"})
+                for config in heard:
+                    self.assertNotIn("api_key", config)
+                    self.assertNotIn("k", config.values())
                 with self.assertRaises(TimeoutError):
                     page.recv(timeout=0.3)                 # no tokens come down
-                page.send(json.dumps({"type": "page", "engine": {**hello()["engine"], "router": True, "model": "gpt-6-sol"}}))
+                pair = [{"type": "two_way", "language_a": "en", "language_b": "es"}] if len(targets) == 2 else []
+                self.assertCountEqual([c["translation"] for c in heard],
+                                      pair + [{"type": "one_way", "target_language": lang} for lang in targets])
+                for config in heard:
+                    self.assertTrue(config["enable_language_identification"])
+                    if len(targets) == 2:                  # the targets are the hints, the pair's stream's and each's own
+                        self.assertEqual(config["language_hints"], ["en", "es"])
+                    else:
+                        self.assertNotIn("language_hints", config)
+                page.send(json.dumps({"type": "page", "engine": hello(model="gpt-6-sol")["engine"]}))
+                ws.send(json.dumps({"type": "cmd", "cid": "pace", "name": "settings.set", "args": {"changes": {"pace": 1, "wallLines": 2, "rec": False, "recAuto": True}}}))
                 end = time.time() + 5
-                while not srv.parts.channel.TRANSCRIPT.pipe.cfg.router and time.time() < end:
+                while srv.WALL.pace["lines"] != 2 and time.time() < end:
                     time.sleep(0.02)
-                self.assertEqual((srv.parts.channel.TRANSCRIPT.pipe.cfg.router, srv.parts.channel.TRANSCRIPT.pipe.cfg.model), (True, "gpt-6-sol"))
+                self.assertEqual((srv.TRANSCRIPT.pipe.cfg.pace, srv.TRANSCRIPT.pipe.cfg.model), (2, "none-fast"))
+                self.assertEqual((srv.SETTINGS.values["pace"], srv.WALL.pace["font"]), (1, 115))
+                self.assertEqual((srv.RECORDING.enabled, srv.RECORDING.autosave), (False, True))
                 page.send(json.dumps({"type": "stop", "why": "stop"}))
             end = time.time() + 5
             while srv.parts.channel.TRANSCRIPT.listening and time.time() < end:
                 time.sleep(0.02)
             self.assertFalse(srv.parts.channel.TRANSCRIPT.listening)
+            # Short originals may stay in the live row until the stop flushes it.
+            self.assertEqual([r["src"] for r in srv.RECORD.get(srv.RECORD.last)["rows"]], [said])
 
 
 class TheTranslatorsTurn(Base):
@@ -686,9 +939,8 @@ class TheTranslatorsTurn(Base):
         self.assertEqual(more[0]["lines"][0]["tgt"], "the page's")
 
 
-class ATranslator(Base):
-    """A translator's stream is the engine's too (Phase 9c): its calls answered line by line, its
-    batch's voice riding on the call."""
+class Streamed(Base):
+    """A translator's calls, each made when the test says, answered with the lines it gives."""
 
     def setUp(self):
         super().setUp()
@@ -703,18 +955,23 @@ class ATranslator(Base):
         self.t._providers["translate_stream"] = stream
         self.t._run = self.runs.append                   # each call made when the test says
 
-    def unit(self, **voice):
-        self.open(model="gpt-6-sol", router=False, langs=["en"], **voice)
-        self.stream()
-        self.say(src("Domnul este păstorul meu."))
-
     def answer(self, *lines):
         self.lines = list(lines)
         self.runs.pop(0)()
         self.drain()
 
+
+class ATranslator(Streamed):
+    """A translator's stream is the engine's too (Phase 9c): its calls answered line by line, its
+    batch's voice riding on the call."""
+
+    def unit(self, **voice):
+        self.open(model="gpt-6-sol", router=False, langs=["en"], **voice)
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+
     def test_it_is_the_engines(self):
-        self.assertTrue(transcript.decides(hello(model="gpt-6-sol")))
+        self.assertTrue(transcript.decides({"client": "A", "sample_rate": 48000}))
         self.assertFalse(transcript.decides({"hints": ["en"]}))
 
     def test_what_waits_for_the_translator_is_told(self):
@@ -761,6 +1018,39 @@ class ATranslator(Base):
         self.drain()
         self.assertEqual(len(self.runs), 1)              # sent once more
 
+    def test_one_given_up_while_it_waited_for_a_thread_is_not_made(self):
+        """And its voice, which the page has kept a place for, is ended."""
+        self.unit(voice={"on": True, "params": {}})
+        vid = self.events("transcript.voice")[-1]["voice"]
+        self.clock.advance(4.1)                          # nothing answered: it is sent again
+        self.drain()
+        self.lines = [{"type": "final", "text": "The Lord is my shepherd."}]
+        self.runs.pop(0)()                               # its thread, only now
+        self.drain()
+        self.assertEqual((self.bodies, self.caps()), ([], []))
+        self.assertEqual([m["spoke"] for m in self.events("voice.done") if m["cap"] == vid], [False])
+
+    def test_a_draft_and_a_failure_name_their_language(self):
+        """The page has a cell for each: with two languages it went by the row's, which is not
+        known until its caption is (2026-12-15)."""
+        self.open(model="gpt-6-sol", router=False, langs=["ro", "en"])
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+        self.answer({"type": "delta", "text": "The Lord is "}, {"type": "error", "message": "HTTP 500"})
+        got = self.events()
+        self.assertEqual([(m["type"][11:], m["n"], m["lang"], "band" in m) for m in got if m["type"] in ("transcript.draft", "transcript.failed")],
+                         [("draft", 1, "en", False), ("failed", 1, "en", False)])
+
+    def test_another_windows_service_ends_what_the_last_one_was_saying(self):
+        """The caption of a call still out goes nowhere once another service begins: until 2026-12-15
+        its voice was made all the same, for the room and the website."""
+        self.unit()
+        out = next(iter(self.t._calls.values()))
+        self.open(src=Src(), client="B", session="session-2026-11-25_11-00-00", model="gpt-6-sol")
+        self.assertTrue(out.is_set())
+        self.runs.pop(0)()                               # it had waited for a thread: it is not asked
+        self.assertEqual(self.bodies, [])
+
     def test_silent_for_4_seconds_it_is_given_up(self):
         self.unit()
         self.clock.advance(4.1)
@@ -783,6 +1073,591 @@ class ATranslator(Base):
         self.heard("msg", msg={"tokens": [{"text": " " + w, "language": "ro"} for w in "Vorbesc foarte sincer acum.".split()]}, audio=None)
         self.say(src("Vorbesc foarte sincere acum."))
         self.assertEqual(self.events("transcript.revised")[-1], {"type": "transcript.revised", "seq": 1, "text": "Vorbesc foarte sincere acum."})
+
+
+class SeveralLanguages(Streamed):
+    """Three languages or more: a translator for each, each in its band, the voice on the first alone."""
+
+    def unit(self, **voice):
+        self.open(model="gpt-6-sol", router=False, langs=["ro", "en", "hu"], **voice)
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+
+    def test_a_call_for_each_and_the_voice_on_the_first_band(self):
+        self.unit(voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}, "clauses": True, "delay_s": 12})
+        self.assertEqual([(b["target_lang"], b["tts"]) for b in self.bodies], [])     # nothing goes before its run
+        self.assertEqual(len(self.runs), 2)
+        told = self.events("transcript.voice")
+        self.assertEqual([(m["cap"], m["lang"]) for m in told], [("s1", "en")])
+        self.answer({"type": "final", "text": "The Lord is my shepherd."})
+        self.answer({"type": "delta", "text": "Az Úr "}, {"type": "final", "text": "Az Úr az én pásztorom."})
+        self.assertEqual([(b["target_lang"], b["tts"]) for b in self.bodies], [("en", True), ("hu", False)])
+        self.assertEqual(self.caps(), [("s1", "final", "The Lord is my shepherd."), ("s2", "partial", "Az Úr "),
+                                       ("s2", "final", "Az Úr az én pásztorom.")])
+        self.assertEqual([(a.get("lang"), a.get("band")) for a in self.wall.put_], [("en", 0), ("hu", 1), ("hu", 1)])
+        got = self.events()
+        self.assertEqual([(m["lang"], m["band"]) for m in got if m["type"] == "transcript.draft"], [("hu", 1)])
+        caps = [m for m in got if m["type"] == "transcript.caption"]
+        self.assertEqual([(m["cap"], m["band"], m["editable"], m["voiced"]) for m in caps], [("s1", 0, True, True), ("s2", 1, True, False)])
+        self.assertEqual(self.voice.said, [])
+        row = self.rec.get(S)["rows"][0]
+        self.assertEqual((row["tgt"], row["lang"], row["more"]["hu"]["tgt"], row["more"]["hu"]["band"]),
+                         ("The Lord is my shepherd.", "en", "Az Úr az én pásztorom.", 1))
+        snap = self.t.snapshot()
+        self.assertEqual((snap["editable"], snap["editable_more"], snap["state"]["bands"]), ({1: "s1"}, {1: {"hu": "s2"}}, ["en", "hu"]))
+
+    def test_the_operator_names_the_language_spoken(self):
+        self.unit()
+        self.cmd("direction.set", lang="hu")
+        s = self.t.state()
+        self.assertEqual((s["direction"], s["auto_flip"], s["bands"]), ("hu", False, ["en", "ro"]))
+        with self.assertRaises(ValueError):
+            self.t._set_source({"lang": 7})
+
+    def test_what_waits_is_the_most_any_language_has(self):
+        self.unit()
+        self.say(src("Nimic nu-mi va lipsi niciodată."))
+        self.assertEqual(self.t.state()["waiting"], 1)
+        self.answer({"type": "final", "text": "The Lord is my shepherd."})
+        self.assertEqual(self.t.state()["waiting"], 1)    # Hungarian has not answered yet
+        self.answer({"type": "final", "text": "Az Úr az én pásztorom."})
+        self.assertEqual(self.t.state()["waiting"], 0)
+
+    def test_two_languages_say_nothing_of_bands(self):
+        self.open(model="gpt-6-sol", router=False, langs=["ro", "en"])
+        self.assertNotIn("bands", self.t.state())
+
+
+class LaneSrc(Src):
+    """A page's source that makes each language's own stream (aron/soniox.py set_lanes)."""
+
+    def __init__(self):
+        super().__init__()
+        self.lanes = {}
+
+    def set_lanes(self, langs):
+        keep = {}
+        for lang in langs:
+            f = self.lanes.get(lang)
+            if f is None:
+                f = Src()
+                f.lane, f.main = lang, self
+            keep[lang] = f
+        self.lanes = keep
+        self.did.append(("lanes", list(langs)))
+
+
+def said_in(text, lang):
+    return [{"text": " " + w, "is_final": True, "language": lang, "translation_status": "translation"} for w in text.split()]
+
+
+class OwnStreams(Base):
+    """Three languages or more under "none, fast" or the Router: each language Soniox writes has a
+    stream of its own (aron/pipeline/sxlane.py), which the page's source makes and the transcript reads."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = LaneSrc()
+        self.t._env = lambda: {"quote_judge": "off", "heard": ["ro", "en", "hu"]}
+        self.lconn = {}
+
+    def lane(self, lang, ev, **d):
+        if ev == "open":
+            self.lconn[lang] = 100 + len(self.lconn)
+        self.e.post("heard", src=self.src.lanes[lang], conn=self.lconn[lang], ev=ev, **d)
+        self.drain()
+
+    def lane_say(self, lang, *tokens):
+        self.lane(lang, "msg", msg={"tokens": [t for ts in tokens for t in ts]}, audio=(1000.0, 20.0))
+
+    def test_two_targets_both_receive_an_unselected_language(self):
+        self.open(model="none-fast", langs=["en", "hu"], targets_only=True, shared_target="en")
+        self.assertEqual(list(self.src.lanes), ["hu"])
+        self.stream()
+        words = src("Domnul este păstorul meu.")
+        self.say(words, xl("The Lord is my shepherd."))
+        self.lane("hu", "open", tap=None)
+        self.lane_say("hu", words, said_in("Az Úr az én pásztorom.", "hu"))
+        self.assertEqual(self.t.state()["direction"], "ro")
+        self.assertEqual([(a["lang"], a["band"]) for a in self.wall.put_], [("en", 0), ("hu", 1)])
+
+    def test_router_shares_one_stream_per_target_as_the_spoken_language_changes(self):
+        self.t._env = lambda: dict(heard=["fr", "en", "es"], quote_judge="off")
+        self.open(model="gpt-6-sol", router=True, langs=["en", "es"], targets_only=True, shared_target="en")
+        self.assertEqual(list(self.src.lanes), ["es"])
+        self.stream(base=0)
+        self.lane("es", "open", base=0)
+        texts = {"fr": "Le Seigneur est mon berger.", "en": "The Lord is my shepherd.", "es": "El Señor es mi pastor."}
+        for j, (lang, text) in enumerate(texts.items()):
+            for target in ("en", "es"):
+                status = "none" if lang == target else "original"
+                packet = [dict(w, language=lang, translation_status=status,
+                               start_ms=j*2500+i*250, end_ms=j*2500+i*250+180) for i, w in enumerate(src(text))]
+                if target != lang:
+                    packet += said_in(texts[target], target)
+                data = dict(msg={"tokens": packet}, audio=(j*2500+2000, 20))
+                if target == "en":
+                    self.heard("msg", **data)
+                else:
+                    self.lane("es", "msg", **data)
+            self.say([dict(text="<end>", is_final=True)])
+            self.clock.advance(2.5)
+            self.drain()
+            self.assertEqual(self.t.state()["direction"], lang)
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], list(texts.values()))
+        self.assertEqual([(a["lang"], a["band"]) for a in self.wall.put_ if a["kind"] == "final"],
+                         [("en", 0), ("es", 1), ("es", 0), ("en", 0)])
+        self.assertEqual(self.t.state()["router"]["checks"], 4)
+
+    def test_survivor_supplies_the_original_until_the_first_target_catches_up(self):
+        self.open(model="none-fast", langs=["en", "hu"], targets_only=True, shared_target="en")
+        self.stream(base=0)
+        self.lane("hu", "open", base=0)
+        self.heard("lost", why="network", tries=1, wait_ms=250)
+        words = src("Domnul este păstorul meu.")
+        self.lane_say("hu", words, said_in("Az Úr az én pásztorom.", "hu"), [dict(text="<end>", is_final=True)])
+        self.assertEqual(self.t.state()["direction"], "ro")
+        self.assertEqual(self.src.since, 0)               # English still needs that audio
+        self.assertEqual(self.src.lanes["hu"].since, 400)
+        self.stream(base=self.src.since)
+        self.say(words)
+        self.say(xl("The Lord is my shepherd."))
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Domnul este păstorul meu."])
+        self.assertEqual([a["lang"] for a in self.wall.put_], ["hu", "en"])
+
+    def test_survivor_continues_the_original_mid_sentence(self):
+        self.open(model="none-fast", langs=["en", "hu"], targets_only=True, shared_target="en")
+        self.stream(base=0)
+        self.lane("hu", "open", base=0)
+        self.say(src("Domnul este"))
+        self.lane_say("hu", src("Domnul este"))
+        self.heard("lost", why="network", tries=1, wait_ms=250)
+        rest = [dict(t, start_ms=700, end_ms=1100) for t in src("păstorul meu.")]
+        self.lane_say("hu", rest, said_in("Az Úr az én pásztorom.", "hu"))
+        self.stream(base=self.src.since)
+        self.say(src("Domnul este"), rest, xl("The Lord is my shepherd."))
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Domnul este păstorul meu."])
+        self.assertEqual([a["lang"] for a in self.wall.put_], ["hu", "en"])
+
+    def test_faint_reply_only_the_translating_stream_heard(self):
+        # The Romanian stream idles during Romanian speech. Only the English
+        # stream picked up the reply, and its translation was mistaken.
+        self.open(model="none-fast", langs=["ro", "en"], targets_only=True, shared_target="ro")
+        self.stream(base=1000)
+        self.lane("en", "open", base=0)
+        reply = [dict(t, start_ms=1500+i*300, end_ms=1750+i*300, translation_status="original")
+                 for i, t in enumerate(src("Mărire Domnului."))]
+        self.lane_say("en", reply, xl("Mary of the Lord."))
+        self.clock.advance(1.1)
+        self.drain()
+        self.assertEqual(self.t.state()["direction"], "ro")
+        self.say([dict(t, start_ms=t["start_ms"]-1000, end_ms=t["end_ms"]-1000, translation_status="none")
+                  for t in reply])
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Mărire Domnului."])
+        self.assertEqual([a["text"] for a in self.wall.put_], ["Mary of the Lord."])
+
+    def test_reply_after_a_pause_keeps_its_translation_on_its_own_row(self):
+        # The first sentence is still open when a different stream translates a short reply.
+        self.t._env = lambda: {"quote_judge": "off", "heard": ["fr", "en", "es"]}
+        self.open(model="none-fast", langs=["en", "es"], targets_only=True, shared_target="en")
+        self.stream(base=0)
+        self.lane("es", "open", base=0)
+        first = [dict(t, language="fr", translation_status="original") for t in src("Il est bon.")]
+        self.say(first, xl("He is good."))
+        self.lane_say("es", first, said_in("Él es bueno.", "es"))
+        reply = [dict(t, language="en", start_ms=2000, end_ms=2400, translation_status="original")
+                 for t in src("Amen.")]
+        self.lane_say("es", reply, said_in("Amén.", "es"))
+        self.assertEqual(self.wall.put_[-1]["text"], "Amén.")  # no extra wait for the screen
+        self.clock.advance(1.1)
+        self.drain()
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        rows = self.rec.get(S)["rows"]
+        self.assertEqual([(r.get("src"), r.get("tgt")) for r in rows], [("Il est bon.", "He is good."), ("Amen.", "Amén.")])
+        self.assertEqual(rows[0]["more"]["es"]["tgt"], "Él es bueno.")
+
+    def test_missing_reply_precedes_the_next_speaker_even_before_the_timer(self):
+        self.open(model="none-fast", langs=["ro", "en"], targets_only=True, shared_target="ro")
+        self.stream(base=0)
+        self.lane("en", "open", base=0)
+        self.lane_say("en", src("Amin."), xl("Amen."))
+        self.say([dict(t, translation_status="none", start_ms=1200, end_ms=1600) for t in src("Să ne rugăm.")])
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual(" ".join(r["src"] for r in self.rec.get(S)["rows"]), "Amin. Să ne rugăm.")
+
+    def test_first_stream_wins_if_both_heard_the_same_reply(self):
+        self.open(model="none-fast", langs=["ro", "en"], targets_only=True, shared_target="ro")
+        self.stream(base=0)
+        self.lane("en", "open", base=0)
+        self.lane_say("en", src("Maria Domnului."), xl("Mary of the Lord."))
+        self.say([dict(t, translation_status="none") for t in src("Mărire Domnului.")])
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Mărire Domnului."])
+
+    def test_replay_for_a_short_original_does_not_repeat_its_caption(self):
+        self.open(model="none-fast", langs=["en", "hu"], targets_only=True, shared_target="en")
+        self.stream(base=0)
+        self.lane("hu", "open", base=0)
+        self.say(src("Amin."), xl("Amen."))
+        self.lane_say("hu", src("Amin."), said_in("Ámen.", "hu"))
+        self.heard("lost", why="network", tries=1, wait_ms=250)
+        self.assertLess(self.src.since, 400)
+        self.stream(base=self.src.since)
+        self.say(src("Amin."), xl("Amen."))
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Amin."])
+        self.assertEqual([a["lang"] for a in self.wall.put_], ["en", "hu"])
+
+    def test_a_stream_for_each_its_captions_and_the_voice_on_the_first_band(self):
+        self.open(model="gpt-6-sol", router=True, langs=["ro", "en", "hu"],
+                  voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}, "clauses": False})
+        self.assertEqual(list(self.src.lanes), ["ro", "en", "hu"])
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+        for lang in ("en", "hu"):
+            self.lane(lang, "open", tap=None)
+        self.lane_say("en", src("Domnul este păstorul meu."), xl("The Lord is my shepherd."))
+        self.lane_say("hu", src("Domnul este păstorul meu."), said_in("Az Úr az én pásztorom.", "hu"))
+        self.assertEqual([b for w, b in self.asked if w == "translate"], [])
+        self.assertEqual([(a["cap"], a["text"], a.get("lang"), a.get("band")) for a in self.wall.put_],
+                         [("s1", "The Lord is my shepherd.", "en", 0), ("s2", "Az Úr az én pásztorom.", "hu", 1)])
+        caps = self.events("transcript.caption")
+        self.assertEqual([(m["cap"], m["by"], m.get("editable"), "voice" in m) for m in caps],
+                         [("s1", "Soniox", None, True), ("s2", "Soniox", None, False)])
+        self.assertEqual([(j["seg"], j["target_lang"]) for j in self.voice.said], [("s1", "en")])
+        row = self.rec.get(S)["rows"][0]
+        self.assertEqual((row["src"], row["tgt"], row["lang"], row["more"]["hu"]["tgt"], row["more"]["hu"]["band"]),
+                         ("Domnul este păstorul meu.", "The Lord is my shepherd.", "en", "Az Úr az én pásztorom.", 1))
+        self.assertEqual(self.t.state()["router"]["checks"], 2)
+
+    def test_a_row_with_two_captions_in_a_language_the_page_is_told_the_whole_cell(self):
+        """A page opened again has the row's text, and cannot tell the two apart (2026-12-15)."""
+        self.open(model="none-fast", router=False, langs=["ro", "en", "hu"])
+        self.stream()
+        self.say(src("Domnul este păstorul meu, nu voi duce lipsă"))
+        self.lane("en", "open", tap=None)
+        for ro, en in (("Domnul este păstorul meu.", "The Lord is my shepherd."), ("Nu voi duce lipsă.", "I shall not want."), ("și mă paște.", "and he feeds me.")):
+            self.lane_say("en", src(ro), xl(en))
+        self.assertEqual([(m["cap"], m["kind"], m["n"], m["text"], m.get("cell")) for m in self.events("transcript.caption")],
+                         [("s1", "final", 1, "The Lord is my shepherd.", None),
+                          ("s2", "final", 1, "I shall not want.", "The Lord is my shepherd. I shall not want."),
+                          ("s2", "fix", 1, "I shall not want", "The Lord is my shepherd. I shall not want"),
+                          ("s3", "final", 1, "and he feeds me.", "The Lord is my shepherd. I shall not want and he feeds me.")])
+
+    def test_under_none_fast_nothing_but_soniox_is_asked(self):
+        """2026-12-15: three languages without a Model to pay for."""
+        self.t._phones = phones = Phones()
+        self.open(model="none-fast", router=False, langs=["ro", "en", "hu"], out={"text": ["ro", "en", "hu"], "speech": ["en", "hu"]},
+                  voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}, "clauses": True, "delay_s": 12})
+        self.assertEqual(list(self.src.lanes), ["ro", "en", "hu"])
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+        for lang in ("en", "hu"):
+            self.lane(lang, "open", tap=None)
+        self.lane_say("en", src("Domnul este păstorul meu."), xl("The Lord is my shepherd."))
+        self.lane_say("hu", src("Domnul este păstorul meu."), said_in("Az Úr az én pásztorom.", "hu"))
+        self.assertEqual((self.asked, self.history), ([], []))
+        self.assertEqual([(a["cap"], a["text"], a.get("lang"), a.get("band"), a.get("web")) for a in self.wall.put_],
+                         [("s1", "The Lord is my shepherd.", "en", 0, True), ("s2", "Az Úr az én pásztorom.", "hu", 1, True)])
+        self.assertEqual([(j["seg"], j["target_lang"]) for j in self.voice.said], [("s1", "en")])      # the room's voice: the first band
+        self.assertEqual([p[:3] for p in phones.said], [("s2", "Az Úr az én pásztorom.", "hu")])       # Hungarian, for its phones alone
+        self.assertEqual([(m["cap"], "by" in m) for m in self.events("transcript.caption")], [("s1", False), ("s2", False)])   # all Soniox's: not said
+        row = self.rec.get(S)["rows"][0]
+        self.assertEqual((row["src"], row["tgt"], row["by"], row["more"]["hu"]["tgt"], row["more"]["hu"]["by"], "route" in row),
+                         ("Domnul este păstorul meu.", "The Lord is my shepherd.", "Soniox", "Az Úr az én pásztorom.", "Soniox", False))
+        self.assertEqual(self.t.state()["router"]["checks"], 0)
+
+    def test_they_follow_the_settings(self):
+        self.open(model="gpt-6-sol", router=True, langs=["ro", "en", "hu"])
+        self.e.post("audio", ev="page", src=self.src, engine=hello(model="gpt-6-sol", router=False, langs=["ro", "en", "hu"])["engine"])
+        self.drain()
+        self.assertEqual(self.src.lanes, {})
+        self.e.post("audio", ev="page", src=self.src, engine=hello(model="gpt-6-sol", router=True, langs=["ro", "en"])["engine"])
+        self.drain()
+        self.assertEqual(self.src.lanes, {})               # a pair: the one stream translates both ways
+        self.e.post("audio", ev="page", src=self.src, engine=hello(model="none-fast", router=False, langs=["ro", "en", "hu"])["engine"])
+        self.drain()
+        self.assertEqual(list(self.src.lanes), ["ro", "en", "hu"])     # no Model: the streams, unchecked
+
+    def test_one_lost_says_so_and_what_an_older_one_says_is_not_read(self):
+        self.open(model="gpt-6-sol", router=True, langs=["ro", "en", "hu"])
+        self.stream()
+        self.lane("hu", "open", tap=None)
+        self.lane("hu", "lost", why="socket closed", tries=1, wait_ms=1000)
+        self.assertIn("No Hungarian captions" if self.t.pipe.cfg.name("hu") == "Hungarian" else "No hu captions", self.issue("stream hu")["text"])
+        self.lane_say("hu", src("Domnul este bun."), said_in("Az Úr jó.", "hu"))     # its conn is gone
+        self.assertEqual(self.caps(), [])
+        self.lane("hu", "open", tap=None)
+        self.assertIsNone(self.issue("stream hu"))
+
+
+    def test_the_light_says_no_more_of_one_that_is_not_wanted(self):
+        """It went on saying "No Hungarian captions" of a language no one had ticked (2026-12-15)."""
+        def page(**kw):
+            self.e.post("audio", ev="page", src=self.src, engine=hello(**{"model": "none-fast", "router": False, "langs": ["ro", "en", "hu"], **kw})["engine"])
+        for what, do in (("another Model", lambda: page(model="gpt-6-sol")), ("not ticked", lambda: page(langs=["ro", "en", "de"])),
+                         ("muted", lambda: self.mic.move("singing")), ("Stop", lambda: self.e.post("audio", ev="stop", src=self.src, why="stop"))):
+            self.setUp()
+            self.open(model="none-fast", router=False, langs=["ro", "en", "hu"])
+            self.stream()
+            self.lane("hu", "open", tap=None)
+            self.lane("hu", "lost", why="socket closed", tries=1, wait_ms=1000)
+            self.assertIsNotNone(self.issue("stream hu"), what)
+            do()
+            self.drain()
+            self.assertIsNone(self.issue("stream hu"), what)
+
+    def test_each_begins_where_its_captions_stand(self):
+        self.open(model="none-fast", router=False, langs=["ro", "en", "hu"])
+        self.stream(base=0.0)
+        for lang in ("en", "hu"):
+            self.lane(lang, "open", tap=None, base=0.0)
+        self.say(src("Domnul este păstorul meu."))                                    # each word ends at 400
+        self.lane_say("en", src("Domnul este păstorul meu."), xl("The Lord is my shepherd."))
+        self.assertEqual((self.src.since, {x: f.since for x, f in self.src.lanes.items()}), (400.0, {"ro": 0.0, "en": 400.0, "hu": 0.0}))
+
+
+class Tuned(LaneSrc):
+    """A page's source that keeps its audio, and can be told other settings for Soniox (aron/soniox.py tune)."""
+    since = None
+
+    def __init__(self, key="v5"):
+        super().__init__()
+        self.tape, self.key = types.SimpleNamespace(end=0.0), key
+
+    def tune(self, key, connect, hears, lane=None):
+        self.key, self.lanes = key, {}
+        self.did.append(("tune", key))
+
+
+class ASettingWaits(Streamed):
+    """One that opens a stream is taken up in the gap after a sentence (2026-12-15): made in
+    mid-sentence, the captions came late for a minute after. Until then everything is as it was."""
+    PAIR, THREE = ["ro", "en"], ["ro", "en", "hu"]
+
+    def setUp(self):
+        super().setUp()
+        self.src = Tuned()
+        self.t._env = lambda: {"quote_judge": "off", "heard": ["ro", "en", "hu", "de"]}
+
+    def begin(self, **kw):
+        self.open(**{"model": "none-fast", "langs": self.PAIR, **kw})
+        self.stream(base=0.0)
+
+    def press(self, soniox=None, **kw):
+        """How the page has things now. soniox: what it has Soniox told, where that is another."""
+        e = hello(**{"model": "none-fast", "langs": self.PAIR, **kw})["engine"]
+        self.e.post("audio", ev="page", src=self.src, engine=e, streams=(soniox or self.src.key, None, None, None))
+        self.drain()
+
+    def half(self, at=1000, end=4000):
+        """Half a sentence, `end` ms of audio in: its stream would begin more than 2.5 s back."""
+        self.src.tape.end = float(end)
+        self.said([{"text": " " + w, "is_final": True, "language": "ro", "start_ms": at + 300 * k, "end_ms": at + 300 * k + 250}
+                   for k, w in enumerate("Domnul este păstorul".split())], end)
+
+    def rest(self, end=4500):
+        self.src.tape.end = float(end)
+        self.said(xl("The Lord is my shepherd"), end)
+
+    def said(self, tokens, end):
+        self.heard("msg", msg={"tokens": tokens, "total_audio_proc_ms": end - 200}, audio=(float(end), 20.0))
+
+    def pass_(self, s):
+        for _ in range(round(s * 10)):
+            self.clock.advance(.1)
+            self.drain()
+
+    def since(self, n):
+        """What the source was asked since it had been asked n things."""
+        return [d[0] for d in self.src.did[n:]]
+
+    def test_switch_between_one_and_multiple_targets_and_change_the_first(self):
+        self.begin(langs=["en"], targets_only=True, shared_target=None)
+        for langs, shared, extras in [(["en", "hu"], "en", ["hu"]), (["hu", "en"], "hu", ["en"]),
+                                      (["ro", "de"], "ro", ["de"]), (["hu"], None, [])]:
+            self.press(soniox=tuple(langs), langs=langs, targets_only=True, shared_target=shared)
+            self.stream(base=0)
+            self.assertEqual(self.t.pipe.cfg.shared_target, shared)
+            self.assertEqual(list(self.src.lanes), extras)
+            if shared:
+                self.assertTrue(self.t.pipe.sx[shared].stream)
+        self.assertFalse(self.t.pipe.sx)
+        self.say(src("Domnul este păstorul meu."), said_in("Az Úr az én pásztorom.", "hu"))
+        self.assertEqual([a["lang"] for a in self.wall.put_], ["hu"])
+
+    def test_for_the_gap_after_the_sentence(self):
+        self.begin()
+        self.half()
+        n = len(self.src.did)
+        self.press(langs=self.THREE)
+        self.assertEqual((self.t.pipe.cfg.langs, self.t.state().get("bands"), self.src.did[n:]), (self.PAIR, None, []))      # a pair has one band
+        self.rest()
+        self.assertEqual([c[2] for c in self.caps()], ["The Lord is my shepherd"])            # as it would have been
+        self.assertEqual((self.t.pipe.cfg.langs, self.t.state()["bands"], list(self.src.lanes)), (self.THREE, ["en", "hu"], self.THREE))
+        self.assertEqual(self.e.errors, 0)
+
+    def test_four_seconds_at_most(self):
+        self.begin()
+        self.half()
+        self.press(langs=self.THREE)
+        self.pass_(transcript.CHANGE_S - .2)
+        self.assertEqual(self.t.pipe.cfg.langs, self.PAIR)
+        self.press(langs=["ro", "en", "de"])                # another press: the newest counts, the wait is the first one's
+        self.pass_(.3)
+        self.assertEqual((self.t.pipe.cfg.langs, list(self.src.lanes)), (["ro", "en", "de"],) * 2)
+        self.assertEqual([m["msg"] for m in self.events("log") if "taken up" in m["msg"]],
+                         ["settings taken up in the gap after a sentence, 4.0 s after the press"])
+
+    def test_one_taken_back_opens_nothing(self):
+        self.begin()
+        self.half()
+        n = len(self.src.did)
+        self.press(langs=self.THREE)
+        self.press(langs=self.PAIR)
+        self.pass_(5)
+        self.rest()
+        self.assertEqual((self.t._change, self.since(n), [c[2] for c in self.caps()]), (None, [], ["The Lord is my shepherd"]))
+
+    def test_one_that_opens_no_stream_is_made_at_once(self):
+        self.begin(model="gpt-6-sol")
+        self.half()
+        n = len(self.src.did)
+        self.press(model="gpt-6-luna", min_chars=40)
+        self.assertEqual((self.t.pipe.cfg.model, self.t.pipe.cfg.min_chars, self.since(n)), ("gpt-6-luna", 40, []))
+
+    def test_another_recognizer(self):
+        """Each stream is closed and opened anew, told the new one, and what was half said is heard again."""
+        self.begin()
+        self.half()
+        n = len(self.src.did)
+        self.press(soniox="v6")
+        self.assertEqual((self.src.key, self.since(n)), ("v5", []))
+        self.rest()
+        self.assertEqual((self.src.key, self.since(n)), ("v6", ["tune", "reopen"]))
+        self.assertIsNone(self.t._conn)                    # what the old one still says is not read
+
+    def test_made_first_where_there_is_nothing_to_wait_for(self):
+        """A Mute, a Swap, a language picked by hand, a stream lost: the operator goes by the settings as they are."""
+        for what, do in (("Mute", lambda: self.mic.move("singing")), ("lost", lambda: self.heard("lost", why="closed", tries=1, wait_ms=250)),
+                         ("Swap", lambda: self.cmd("direction.swap")), ("no stream", self.gone)):
+            self.setUp()
+            self.begin()
+            self.half()
+            do() if what == "no stream" else None
+            self.press(langs=self.THREE, soniox="v6")
+            if what != "no stream":
+                self.assertEqual((self.t.pipe.cfg.langs, self.src.key), (self.PAIR, "v5"), what)
+                do()
+            self.assertEqual((self.t.pipe.cfg.langs, self.src.key, self.t._change, self.e.errors), (self.THREE, "v6", None, 0), what)
+
+    def gone(self):
+        self.heard("lost", why="closed", tries=1, wait_ms=250)
+
+    def test_muted_it_opens_nothing_until_the_mic_is_back(self):
+        self.begin()
+        self.half()
+        self.mic.move("singing")
+        n = len(self.src.did)
+        self.press(soniox="v6", langs=self.THREE)
+        self.assertEqual([d for d in self.since(n) if d in ("open", "reopen")], [])
+        self.assertEqual((self.src.key, self.t.pipe.cfg.langs), ("v6", self.THREE))
+
+    def test_stop_stops_first_then_takes_them(self):
+        self.begin()
+        self.half()
+        self.press(langs=self.THREE)
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertEqual((self.t.listening, self.t.pipe.cfg.langs, self.t._change), (False, self.THREE, None))
+        self.pass_(5)
+        self.assertEqual(self.e.errors, 0)
+
+    def test_a_new_sockets_hello_says_it_all(self):
+        self.begin()
+        self.half()
+        self.press(langs=self.THREE)
+        self.src = Tuned()
+        self.src.follow = lambda last: None
+        self.open(model="none-fast", langs=["ro", "de"], first=False)
+        self.assertEqual((self.t.pipe.cfg.langs, self.t._change), (["ro", "de"], None))
+        self.pass_(5)
+        self.assertEqual((self.t.pipe.cfg.langs, self.e.errors), (["ro", "de"], 0))
+
+    def test_the_models_caption_first_where_soniox_goes_on(self):
+        """It came after Soniox's next one, and the website had the two the other way round."""
+        self.begin(model="gpt-6-sol")
+        self.src.tape.end = 3000.0
+        self.said([{"text": " " + w, "is_final": True, "language": "ro", "start_ms": 1000 + 300 * k, "end_ms": 1250 + 300 * k}
+                   for k, w in enumerate("Domnul este păstorul meu, nu voi duce lipsă.".split())] + [{"text": "<end>", "is_final": True}], 3600)
+        self.assertEqual(len(self.runs), 1)
+        self.press(model="none-fast", soniox="translating")
+        self.assertEqual(self.t.pipe.cfg.model, "gpt-6-sol")
+        self.answer({"type": "final", "text": "The Lord is my shepherd; I shall not want."})
+        self.said([], 5000)                                # and nobody goes on
+        self.assertEqual((self.t.pipe.cfg.model, [c[2] for c in self.caps()]), ("none-fast", ["The Lord is my shepherd; I shall not want."]))
+
+
+class TwoTimers(Streamed):
+    def test_the_words_before_a_pause_go_though_the_session_is_checked_then(self):
+        """Both were called "transcript idle", and each replaced the other. In steady talk the check for a
+        session left running did, at what was said every half minute: if a pause followed, those words
+        waited for the next ones, or for Stop."""
+        self.open(model="gpt-6-sol", langs=["en"])
+        self.stream()
+        for _ in range(30):
+            for part in ("Domnul este", "păstorul meu."):
+                self.say(src(part))
+                self.clock.advance(.5)
+                self.drain()
+            self.answer({"type": "final", "text": "The Lord is my shepherd."})
+        self.clock.advance(.5)
+        self.say(src("Nu voi duce lipsă"))
+        self.assertEqual(self.runs, [])
+        for _ in range(50):
+            self.clock.advance(.1)
+            self.drain()
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(self.e.errors, 0)
+
+
+class OwnStreamsAndAModel(Streamed):
+    """The Router with a language Soniox does not write: that one keeps its translator, and its
+    caption is not named for the row's (2026-12-14 trial: Armenian said "Soniox")."""
+
+    def test_the_models_caption_names_no_one(self):
+        self.src = LaneSrc()
+        self.t._env = lambda: {"quote_judge": "off", "heard": ["ro", "en"]}
+        self.open(model="gpt-6-sol", router=True, langs=["ro", "en", "hy"])
+        self.assertEqual(list(self.src.lanes), ["ro", "en"])
+        self.stream()
+        self.say(src("Domnul este păstorul meu."))
+        en = self.src.lanes["en"]
+        self.e.post("heard", src=en, conn=100, ev="open", tap=None)
+        self.e.post("heard", src=en, conn=100, ev="msg", msg={"tokens": src("Domnul este păstorul meu.") + xl("The Lord is my shepherd.")},
+                    audio=(1000.0, 20.0))
+        self.drain()
+        self.assertEqual(len(self.runs), 2)              # Armenian's translator, and the English line's check
+        self.runs.pop(1)()                               # the check first: the row is named "Soniox"
+        self.drain()
+        self.assertEqual(self.t.pipe.lines[0]["by"], "Soniox")
+        self.answer({"type": "final", "text": "Տերն է իմ հովիվը։"})
+        caps = {m["lang"]: m for m in self.events("transcript.caption")}
+        self.assertEqual((caps["en"]["by"], caps["hy"].get("by"), caps["hy"]["band"]), ("Soniox", None, 1))
+        row = self.rec.get(S)["rows"][0]
+        self.assertEqual((row["tgt"], row["by"], row["more"]["hy"]["tgt"]), ("The Lord is my shepherd.", "Soniox", "Տերն է իմ հովիվը։"))
 
 
 class AfterARestart(Base):
@@ -884,7 +1759,7 @@ class TheReverseShadow(Base):
         self.clock.advance(0.2)
         self.stream()
         words(("Cinci", "Five"))
-        self.cmd("transcript.clear", upto=0)
+        self.cmd("transcript.clear")
         self.cmd("direction.swap")
         words(("Șase", "Six"))
         self.e.post("audio", ev="other", src=None, hello={})            # a translator's turn
@@ -945,7 +1820,7 @@ class TheReverseShadow(Base):
         self.clock.advance(1.5)
         self.stream()
         unit("Îmi înviorează sufletul meu.")
-        self.cmd("transcript.clear", upto=0)
+        self.cmd("transcript.clear")
         unit("Mă povățuiește pe cărările drepte.")
         self.e.post("audio", ev="stop", src=self.src, why="stop")
         self.drain()

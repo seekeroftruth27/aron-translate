@@ -6,8 +6,8 @@
 
 - **Heard**: what the preacher may speak. This is Soniox's realtime speech
   recognition (stt-rt-v5). The same 60 languages are what Soniox's own
-  translation (**none, fast** and the Router) can write, and the only ones a
-  bilingual pair can use.
+  translation (**none, fast** and the Router) can write. The speaker may
+  use any supported source language, including one outside the selected targets.
 - **Captioned**: what a translator Model can write on the screen. Each Model was
   measured on a real English sermon passage (2 Peter 1), translated caption by
   caption through the app's own code. Two judges from other model families
@@ -25,7 +25,7 @@
 | ✓ | Supported (provider's own list, not measured). |
 | blank | Not offered with that Model or voice. |
 
-Picker ids per measured Model: GPT-6 Sol: gpt-6-sol, gpt-6-sol-fast; GPT-6.1 Terra: gpt-6.1-terra-fast; Gemini 3.5 Flash Lite: gemini-3.5-flash-lite; Claude Haiku 4.5: claude-haiku-4-5.
+Picker ids per measured Model: GPT-6 Sol: gpt-6-sol, gpt-6-sol-fast; GPT-6.1 Terra: gpt-6.1-terra, gpt-6.1-terra-fast; Gemini 3.5 Flash Lite: gemini-3.5-flash-lite; Claude Haiku 4.5: claude-haiku-4-5.
 **Other Models** (Sonnet 5.5, Haiku 5.5, Luna, the other Gemini and Grok
 models) are not measured yet and offer the 29 languages the app has
 captioned since launch.

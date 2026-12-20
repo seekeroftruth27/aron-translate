@@ -4,7 +4,7 @@
 import {test, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B} from './browser.js';
-import {caps} from '../../app/static/operator/caps.js';
+import {playback} from './playback.js';
 import * as P from '../../app/static/operator/player.js';
 import {mp3, b64, SONIOX} from './helpers.js';
 
@@ -13,11 +13,11 @@ beforeEach(()=>{
   B.epoch=0; B.t=100000;
   Object.assign(P.AU,{el:null,ms:null,sb:null,q:[],started:false,broken:false,clipStart:true,tail:false,frame:null});
   P.resetAudioTickets();
-  caps.el_voice_mode='clauses';
+  playback();
 });
 /** A clip of two slices, whose first word he said `ago` ms before now, and what the timeline got. */
 function run({ago, text, clauses=true}){
-  caps.el_voice_mode=clauses?'clauses':'';
+  playback(clauses);
   const t=P.openAudioTicket(null, B.t-ago);
   P.audioSlice(t, b64(A), false, text); P.audioSlice(t, b64(Bb), true, null); P.closeAudioTicket(t);
   return P.AU.q.map(x=>x.buf.length);

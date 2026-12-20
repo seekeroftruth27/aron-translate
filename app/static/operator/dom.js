@@ -7,7 +7,7 @@ export const ttsBox=$('tts'), deviceSel=$('device'), driftEl=$('drift'), ttsOutS
 export const modelSel=$('model');
 export const speedEl=$('speed'), speedV=$('speedV'), delayEl=$('voiceDelay');
 export const elWrap=$('elWrap');
-export const webWrap=$('webWrap'), webStream=$('webStream');
+export const webWrap=$('webWrap');
 export const ppWrap=$('ppWrap'), ppStream=$('ppStream');
 export const elVoice=$('elVoice');
 export const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags'), steadyBox=$('voiceSteady');
@@ -20,7 +20,7 @@ export const gainEl=$('gain'), paceEl=$('pace'), routerBox=$('routerBox');
 
 export const gainV=$('gainV'), paceV=$('paceV');
 
-export const langBtn=$('langBtn'), langMenu=$('langMenu'), swapBtn=$('swapBtn'), autoBtn=$('autoBtn');
+export const langBtn=$('langBtn'), langMenu=$('langMenu');
 export const modeInd=$('modeInd'), micAutoBtn=$('micAuto'), autoModeBox=$('autoMode'), autoPrayerBox=$('autoPrayer'), hearChip=$('hearChip');
 export const musicGateSel=$('musicGate');
 export const levelEl=$('level');

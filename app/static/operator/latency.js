@@ -2,59 +2,35 @@
 // word by word, from the projectors' receipts. The header's stage line and the Diagnostics
 // panel show them.
 import {$, diagChart, diagLat, inkLat} from './dom.js';
-import {diagOpen, log} from './diag.js';
-import {CACHE, cacheRow, nativeMode, renderRouterLight, routerOn, setTip} from './lights.js';
+import {diagOpen} from './diag.js';
+import {setCacheLight, nativeMode, renderRouterLight, routerOn, setTip} from './lights.js';
 import {caps} from './caps.js';
 import {engHere} from './transcript.js';
 
-// ---- latency metrics -------------------------------------------------------
-// The pipe has three cloud stages and one deliberate wait, and until now only
-// the translator reported a number. These five do the rest, each measured at the
-// only place that can actually see it: the STT lag and the assembler hold are
-// browser-side facts, the TTS answer time is a server-side one (only the server
-// can tell the provider's wait apart from the queue in front of it — see
-// _tts_chunk_lines), and the translate legs are the browser timing its own
-// request. They are kept here rather than on the server because four of the five
-// only exist in the browser, and a metric panel split across two processes is a
-// panel nobody reads.
-//
-// Averages run over the last LAT_WINDOW samples, not the whole run. A cumulative
-// mean spends a service slowly forgetting how to move: one bad stretch early on
-// sits in the number for an hour, and a change made at the desk takes hundreds of
-// samples to show through. A window answers "how is it going NOW", which is the
-// question actually being asked of it.
-export const LAT_WINDOW=30;
-export const LAT={};                     // key -> {win:[recent ms], n, last}
-// Router counts since Clear. An expired check records no latency (it has none to
-// give), so the averages alone would look healthy while every check ran out --
-// 'slow' of 'checks' is the figure that says so.
-// earAsk / earGot: sent-on segments that asked for an ear's reading / got one in time.
+// These summaries also back the downloadable record. Reopening a tab keeps the same baseline.
+export let LAT={}, REASONS={}, LAT_WINDOW=30;
 export const RT={checks:0,slow:0,sent:0,why:{},mtFail:0,earAsk:0,earGot:0};
-export function noteLat(key,ms){
-  // A missing timestamp arrives as NaN (and a clock that went backwards as a
-  // negative). Drop both rather than let one poison an average for 30 samples.
-  if(!(isFinite(ms)&&ms>=0)) return;
-  const st=LAT[key]||(LAT[key]={win:[],n:0,last:0});
-  st.last=ms; st.n++;
-  st.win.push(ms); if(st.win.length>LAT_WINDOW) st.win.shift();
+let cache={}, WLAT={}, inkReceiptAt=0, inkNotShown=0;
+export const epochNow=()=>performance.timeOrigin+performance.now();
+export function takeLatency(d){
+  cache=d.cache||{}; setCacheLight(cache);
+  LAT=d.stages; REASONS=d.reasons; LAT_WINDOW=d.window; WLAT=d.words;
+  inkReceiptAt=d.receipt; inkNotShown=d.missing;
   scheduleLatRender();
 }
-export function resetLat(){
-  // Cleared with the captions, because the two are one gesture: Clear means "this
-  // run starts here", and an average that carried across it would describe a
-  // service nobody is looking at any more. Deliberately NOT tied to Stop/Start —
-  // a socket dropping and coming back mid-service should not cost the operator
-  // their baseline.
-  for(const k of Object.keys(LAT)) delete LAT[k];
-  Object.assign(RT,{checks:0,slow:0,sent:0,why:{},mtFail:0,earAsk:0,earGot:0});
-  CACHE.win=[]; CACHE.n=0; CACHE.last=null;
-  resetInk();
-  renderStageLat(); renderLatency();
+function cacheRow(){
+  const c=cache.last;
+  const rate=cache.reported ? Math.round(100*cache.hits/cache.reported)+'% hit' : '—';
+  const note=!cache.n ? 'no translation yet' : !c ? 'not reported by this call'
+    : c.state==='hit' ? c.read+' of '+c.prompt+' prompt tokens from cache'
+    : c.state==='write' ? c.write+' tokens written' : c.prompt+' prompt tokens at full price';
+  return 'Prompt cache'.padEnd(15)+(c?.state||'—').padStart(7)+rate.padStart(9)
+        +(cache.n?'  x'+cache.n:'').padEnd(6)+'   '+note;
 }
-function latAvg(k){ const st=LAT[k]; if(!st||!st.win.length) return null;
-                    return st.win.reduce((a,b)=>a+b,0)/st.win.length; }
-function latLast(k){ const st=LAT[k]; return st&&st.n?st.last:null; }
-function latN(k){ const st=LAT[k]; return st?st.n:0; }
+function latAvg(k){ return LAT[k]?.avg??null; }
+function latLast(k){ return LAT[k]?.last??null; }
+function latN(k){ return LAT[k]?.n||0; }
+function wStats(key,all){ return WLAT[key]?.[all?'all':'recent']; }
 let latRenderTimer=null;
 export function scheduleLatRender(){
   // STT lag lands on every Soniox message — several a second. Repainting that
@@ -64,111 +40,6 @@ export function scheduleLatRender(){
   // screen whether or not anybody has opened Debug.
   if(latRenderTimer) return;
   latRenderTimer=setTimeout(()=>{ latRenderTimer=null; renderStageLat(); renderLatency(); },400);
-}
-// ---- mic -> wall, per word ---------------------------------------------------
-// The number the room actually lives with: from a word leaving the speaker's
-// mouth to its translation being drawn on the LOCAL projector. It crosses every
-// stage above, so it is measured end to end rather than summed:
-//   spoken  the word's audio end on Soniox's clock, converted to wall time as
-//           it arrives (sxEpoch) -- the same definition as the lab's
-//           per-word latency (validation/scripts/wet_ink_eval.py), so a live
-//           figure and a replay figure are the same kind of number;
-//   landed  the caption for it exists in this window (the LLM's final, or
-//           Soniox's own translation under "none, fast");
-//   wall    the projector window drew it -- its own receipt, sent from inside
-//           the typewriter (projector.html reportInk), so the reveal pace and
-//           line hold are counted, not modelled.
-// A caption does not translate word for word, so source word j of n is charged
-// to the target word at the same fraction of the caption, (j+0.5)/n; the first
-// and last words of every caption are exact.
-// Only a projector window on THIS machine can send receipts. With none open
-// the wall rows stay empty and the header falls back to mic -> caption, under
-// that name.
-const WORD_WIN_MS=120000;          // the dashboard window: "how is it going NOW"
-const WORD_ALL_MAX=50000;          // since Clear, for the post-service figure
-const WLAT={};                     // key -> {win:[[at,ms]], all:[ms]}
-export const epochNow=()=>performance.timeOrigin+performance.now();
-function noteWord(key,ms){
-  if(!(isFinite(ms)&&ms>=0)) return;
-  const st=WLAT[key]||(WLAT[key]={win:[],all:[]});
-  st.win.push([performance.now(),ms]);
-  st.all.push(ms); if(st.all.length>WORD_ALL_MAX) st.all.shift();
-  scheduleLatRender();
-}
-// {n, avg, p50, p90} over the window (or, with `all`, since Clear), or null.
-// Percentiles are taken the lab's way (sorted[floor(p*n)]).
-function wStats(key,all){
-  const st=WLAT[key]; if(!st) return null;
-  const cut=performance.now()-WORD_WIN_MS;
-  while(st.win.length && st.win[0][0]<cut) st.win.shift();
-  const a=(all?st.all:st.win.map(x=>x[1])).slice().sort((x,y)=>x-y), n=a.length;
-  if(!n) return null;
-  const q=p=>a[Math.min(n-1,Math.floor(p*n))];
-  return {n, avg:a.reduce((x,y)=>x+y,0)/n, p50:q(.5), p90:q(.9)};
-}
-// One entry per caption on its way to the wall. Registered at dispatch with the
-// source words' spoken times; `m` (target words) arrives when the caption lands;
-// `fin[t]` is when target word t was drawn. Dropped once every word is scored,
-// or when it ages out (see inkGC).
-const INK=new Map();   // segId -> {spoken, scored, m, landed, fin, born}
-const INK_TTL_MS=90000;
-let inkNotShown=0, inkReceiptAt=0;
-export function inkSeg(id,spoken){
-  if(!id || INK.has(id) || !spoken || !spoken.some(x=>x!=null)) return;
-  INK.set(id,{spoken, scored:spoken.map(x=>x==null), m:null, landed:0, fin:[], born:performance.now()});
-  inkGC();
-}
-export function inkLanded(id,text){
-  const k=INK.get(id); if(!k || k.m!=null) return;
-  const m=(String(text||'').match(/\S+/g)||[]).length;
-  if(!m){ INK.delete(id); return; }
-  k.m=m; k.landed=epochNow();
-  for(const w of k.spoken) if(w!=null) noteWord('w_cap',k.landed-w);
-  inkScore(id,k);
-}
-function inkScore(id,k){
-  if(k.m==null) return;
-  const n=k.spoken.length; let left=0;
-  for(let j=0;j<n;j++){
-    if(k.scored[j]) continue;
-    const f=k.fin[Math.min(k.m-1,Math.floor((j+.5)*k.m/n))];
-    if(f==null){ left++; continue; }
-    k.scored[j]=true;
-    const s=k.spoken[j];
-    noteWord('w_wall',f-s);
-    noteWord('w_reveal',f-k.landed);
-  }
-  if(!left) INK.delete(id);
-}
-// A caption that never finished reaching the wall. Its unscored words count as
-// "not shown" only when a projector has been reporting since the caption
-// landed -- with no wall to watch, silence proves nothing.
-function inkGC(){
-  const old=performance.now()-INK_TTL_MS;
-  for(const [id,k] of INK){
-    if(k.born>=old) continue;
-    if(k.m!=null && inkReceiptAt>k.landed) inkNotShown+=k.scored.filter(x=>!x).length;
-    INK.delete(id);
-  }
-}
-export function onInkReceipt(r){
-  inkReceiptAt=+r.at||epochNow();
-  for(const [id,si] of (r.segs||[])){
-    const k=INK.get(id); if(!k) continue;
-    if(k.fin[si]==null) k.fin[si]=inkReceiptAt;
-  }
-  for(const [id] of (r.segs||[])){ const k=INK.get(id); if(k) inkScore(id,k); }
-}
-function resetInk(){
-  // Summed up in the log first: a Clear is where a service (or a stretch of
-  // one) ends, and this is the figure worth comparing Sunday to Sunday.
-  const w=wStats('w_wall',true), c=wStats('w_cap',true);
-  const f=v=>(v/1000).toFixed(2)+'s';
-  if(w) log('info','since clear: mic → wall p50 '+f(w.p50)+' · p90 '+f(w.p90)+' · avg '+f(w.avg)+' ('+w.n+' words'
-            +(inkNotShown?', '+inkNotShown+' not shown':'')+')');
-  else if(c) log('info','since clear: mic → caption p50 '+f(c.p50)+' · p90 '+f(c.p90)+' · avg '+f(c.avg)+' ('+c.n+' words; no local projector open)');
-  for(const k of Object.keys(WLAT)) delete WLAT[k];
-  INK.clear(); inkNotShown=0; inkReceiptAt=0;
 }
 // Sub-second in ms, past that in seconds: 1840ms is a number to read digit by
 // digit, 1.84s is a number you feel.
@@ -180,8 +51,6 @@ const _side=(label,v)=>v==null?'':'   '+label+' '+_lat(v).trim();
 // own '<end>' won the race and tuning it will move the caption, while 'idle' or
 // 'hardidle' mean the browser's backstop timer got there first and the knobs are
 // being overruled by the Pace bar instead.
-export const REASONS={};
-export function noteReason(r){ if(r) REASONS[r]=(REASONS[r]||0)+1; }
 function reasonSummary(){
   const ks=Object.keys(REASONS).sort((a,b)=>REASONS[b]-REASONS[a]);
   if(!ks.length) return '';
@@ -224,21 +93,22 @@ export function renderStageLat(){
   renderRouterLight();
   renderInkLat();
 }
-// The Translation header: mic -> wall, the one figure that spans every stage
-// and both translators. p50 is the typical word, p90 the slow tail the room
-// notices, avg what a stage change moves. Falls back to mic -> caption, and says
-// so, while no local projector window is reporting.
+// At the end of the line under the ribbon (Pace, Voice, Wall): mic -> wall, the one
+// figure that spans every stage and both translators. p50 is the typical word, p90
+// the slow tail the room notices, avg what a stage change moves (left out where the
+// line has no room). Falls back to mic -> caption, and says so, while no local
+// projector window is reporting.
 const _sec=v=>(v/1000).toFixed(1)+'s';
-function inkTriple(st){ return 'p50 <b>'+_sec(st.p50)+'</b> · p90 <b>'+_sec(st.p90)+'</b> · avg <b>'+_sec(st.avg)+'</b>'; }
+function inkTriple(st){ return '<span class="p50">p50 </span><b>'+_sec(st.p50)+'</b> · p90 <b>'+_sec(st.p90)+'</b><span class="avg"> · avg <b>'+_sec(st.avg)+'</b></span>'; }
 function renderInkLat(){
   const w=wStats('w_wall'), c=wStats('w_cap');
   let h='';
   if(w){
     h='mic → wall&nbsp; '+inkTriple(w);
-    inkLat.title='Per word, last 2 minutes: spoken → shown on the projector.';
+    inkLat.title='Per word, last 2 minutes: spoken → shown on the projector. p50 the typical word, p90 the slow ones, then the average.';
   } else if(c){
     h='mic → caption&nbsp; '+inkTriple(c);
-    inkLat.title='Per word, last 2 minutes: spoken → translated. Open Project to time it to the wall.';
+    inkLat.title='Per word, last 2 minutes: spoken → translated (p50 the typical word, p90 the slow ones, then the average). Open Project to time it to the wall.';
   }
   inkLat.innerHTML=h;
 }
@@ -309,14 +179,15 @@ function inkTable(){
     const a=wStats(key), b=wStats(key,true);
     return label.padEnd(15)+cols(a)+'  |'+cols(b)+('  x'+(b?b.n:0)).padEnd(9)+(note||'')+'\n';
   };
-  const any=['w_wall','w_cap'].some(k=>WLAT[k]&&WLAT[k].all.length);
+  const any=['w_wall','w_cap'].some(k=>WLAT[k]&&WLAT[k].all?.n);
   let out='per word'.padEnd(15)+'p50'.padStart(7)+'p90'.padStart(7)+'avg'.padStart(7)
          +'  |'+'p50'.padStart(7)+'p90'.padStart(7)+'avg'.padStart(7)+'  (last 2 min | since clear)\n';
   if(!any) return out+'  waiting for a caption with timed words';
   out+=row('Mic → wall','w_wall',inkReceiptAt?'':'   no projector window open on this machine')
-     +row('Mic → caption','w_cap','   caption exists in this window')
+     +row('Mic → ready','w_ready','   engine finished the caption')
+     +row('Mic → caption','w_cap','   received by the listening browser')
      +row('  wall reveal','w_reveal','   caption → drawn (typewriter, line hold)');
-  const shown=WLAT.w_wall?WLAT.w_wall.all.length:0;
+  const shown=WLAT.w_wall?WLAT.w_wall.all?.n:0;
   if(inkNotShown) out+='not shown'.padEnd(15)+String(inkNotShown).padStart(7)+' words ('
                       +Math.round(100*inkNotShown/(inkNotShown+shown))+'%)   captioned but never drawn\n';
   return out.replace(/\n$/,'');

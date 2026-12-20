@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Áron</title>
+<link rel="modulepreload" href="/static/operator/main.js">
+<link rel="preload" as="fetch" crossorigin href="/caps?view=operator">
 <style>
   /* Áron's "Sanctuary" look (2026-10-29), from the website: night blue and gold.
      Dark by default, light from the sun/moon button. Gold is the one primary
@@ -173,12 +175,11 @@
        f1  Speak, Project, Clear wall, Settings show only their glyph
        f2  the Mic too (its glyph shows on / muted); Start listening -> Start
        f3  Auto -> A
-       f4  the language pair -> its codes (HU → EN)
-     and only with all four in and still no room do the groups wrap, whole.
+     and only with all three in and still no room do the groups wrap, whole.
      A folded label stays in the button for screen readers. */
   .ribbon.measuring { flex-wrap:nowrap; }
   .ribbon.measuring > * { flex-shrink:0; }
-  #langBtn .cur-s, .au .a { display:none; }
+  .au .a { display:none; }
   .ribbon.f1 .vsep { display:none; }
   .ribbon.f1 .fold1 .lbl, .ribbon.f2 .fold2 .lbl, .ribbon.f3 .au .w {
     position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
@@ -187,10 +188,7 @@
   .ribbon.f2 #listen .long { display:none; }
   .ribbon.f3 .au .a { display:inline; }
   .ribbon.f3 .split > .au { width:40px; padding:0; }
-  .ribbon.f4 #langBtn .cur { display:none; }
-  .ribbon.f4 #langBtn .cur-s { display:inline; color:var(--text); }
-  /* Manual and Auto as one split button: the left half does it by hand (swap,
-     mute), the right half hands it to Áron. Doing it by hand turns Auto off, and
+  /* Manual and Auto as one split button: the left half mutes by hand, the right half hands it to Áron. Doing it by hand turns Auto off, and
      only a tap on Auto turns it back on. Two rounded rectangles sharing one edge;
      Auto glows while it is on. */
   .split { display:inline-flex; flex:none; }
@@ -226,17 +224,11 @@
   #speakBtn[aria-pressed="false"] { color:var(--text-2); }
   #themeToggle .g-moon, :root[data-theme="light"] #themeToggle .g-sun { display:none; }
   :root[data-theme="light"] #themeToggle .g-moon { display:block; }
-  /* Language control: one pair picker + the two direction controls. Direction is
-     the only language setting that changes DURING a service, so it lives in the
-     ribbon next to Start rather than in Settings. */
-  .langctl { display:flex; gap:6px; align-items:center; position:relative; }
-  #langBtn .cur { color:var(--text); }
-  /* Auto owns the direction: mark it as observed rather than set, the same way
-     the Mic's Auto chip marks the Gates'. */
-  #langBtn.autodir .cur { text-decoration:underline dotted; text-underline-offset:4px; }
-  .langmenu { position:absolute; top:calc(100% + 8px); left:0; z-index:40; background:var(--bg-panel);
-              border:1px solid var(--border); border-radius:14px; padding:8px; width:21rem; max-width:calc(100vw - 2rem);
-              max-height:52vh; overflow-y:auto; overflow-x:hidden; box-shadow:var(--shadow);
+  .langctl { display:flex; gap:6px; align-items:center; color:var(--text-2); font-size:12px; white-space:nowrap; }
+  #pendingTargets { color:var(--warn); }
+  .langmenu { position:absolute; top:12px; left:92px; z-index:40; background:var(--bg-panel);
+              border:1px solid var(--border); border-radius:14px; padding:8px; width:21rem; max-width:calc(100% - 104px);
+              max-height:calc(100% - 24px); overflow-y:auto; overflow-x:hidden; box-shadow:var(--shadow);
               scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
   .langmenu .hint { font-size:12.5px; line-height:1.45; color:var(--text-2); padding:6px 10px 10px;
                     border-bottom:1px solid var(--border-soft); margin-bottom:6px; }
@@ -273,7 +265,7 @@
           background:transparent; color:var(--text-2); font-size:13px; cursor:pointer; white-space:nowrap; }
   .info b { font-weight:600; color:var(--text-soft); }
   .info:hover { background:var(--bg-panel); }
-  .meter { position:relative; width:200px; height:8px; flex:none; border-radius:99px;
+  .meter { position:relative; height:8px; border-radius:99px;
            background:var(--bg-input); border:1px solid var(--border); overflow:hidden; }
   .meter > #level { height:100%; width:0%; background:var(--meter-off); transition:width .04s; }
   /* What the detectors hear, right of the level bar: Speech, or Music / Prayer --
@@ -287,6 +279,25 @@
   #hearChip[hidden] { display:inline-flex; visibility:hidden; }
   #drift { font-size:12.5px; color:var(--text-2); font-variant-numeric:tabular-nums; }
   #drift:empty { display:none; }
+  /* mic -> wall, at the end of the line: the whole pipe's figure. Not uppercased -- it is numbers
+     and units, and "S" for seconds misreads. Its average only where the line has room. */
+  .inklat { margin-left:auto; padding:0 8px; font-size:13px; color:var(--text-2); white-space:nowrap;
+            font-variant-numeric:tabular-nums; }
+  .inklat:empty { display:none; }
+  .inklat b { font-weight:600; color:var(--text-soft); }
+  /* The level bar and the names of the device and the voice share the room the line has left, each
+     up to the whole of itself; a name ends in … where there is less, and reads whole when pointed
+     at. So the line stays one line down to 1280, with long names and the voice's delay (#drift) on
+     it. A narrower window also leaves out the average and the "p50". */
+  .strip .meter { flex:1 1 0; min-width:60px; max-width:200px; }
+  .strip .meta { flex:1 1 0; min-width:7em; max-width:max-content; }
+  .strip .info.named { flex:1 1 0; min-width:8em; max-width:max-content; }
+  #devName, #voiceInfo { overflow:hidden; text-overflow:ellipsis; }
+  @media (max-width:1549px) { .inklat .avg { display:none; } }
+  @media (max-width:1399px) {
+    .strip { column-gap:10px; }
+    .inklat .p50 { display:none; }
+  }
   /* Reserved for PROBLEMS only -- mic/worklet failures, reconnects, the auto-stop.
      :empty collapses it, so nothing wrong looks like nothing at all. */
   #status { color:var(--warn); font-size:.82rem; font-variant-numeric:tabular-nums; padding:0 6px; }
@@ -322,9 +333,11 @@
            color:var(--text); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   input[type=range] { accent-color:var(--gold-bg); }
   .ytrow { display:flex; gap:6px; align-items:center; flex:none; }
+  #paperThumb { width:64px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
   .ytrow input[type=time] { height:36px; padding:0 8px; border-radius:9px; border:1px solid var(--border);
            background:var(--bg-input); color:var(--text); font-size:14px; font-variant-numeric:tabular-nums; }
   .help { margin:3px 0 0; font-size:12.5px; line-height:1.45; color:var(--text-2); font-weight:400; }
+  .help:empty { display:none; }
   .exp { margin-left:8px; font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--gold);
          border:1px solid var(--gold-bg); border-radius:99px; padding:1px 8px; }
   /* A reopened page that picked the service up again (resumeService): one quiet
@@ -409,21 +422,95 @@
      as the source it came from -- they line up instead of drifting in two
      independently-scrolling columns. The panel fills what the page leaves and is
      the only thing that scrolls, so captions never grow the page. */
-  .panels { flex:1 1 auto; min-height:480px; display:flex; flex-direction:column; background:var(--bg-panel);
+  .panels { position:relative; flex:1 1 auto; min-height:480px; display:flex; background:var(--bg-panel);
             border:1px solid var(--border); border-radius:18px; overflow:hidden; }
-  .phead { display:grid; grid-template-columns:1fr 1fr; flex:0 0 auto; border-bottom:1px solid var(--border); }
-  .phead h2 { display:flex; align-items:center; gap:10px; margin:0; min-height:54px; padding:8px 14px 8px 22px;
-              font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--text-2); }
-  .phead h2 + h2 { border-left:1px solid var(--border); }
-  .phead h2 .who { color:var(--accent-text); }
-  /* mic -> wall in the Translation header: the whole pipe's figure, so it sits
-     over the column it measures. Not uppercased -- it is numbers and units, and
-     "S" for seconds misreads. */
-  .phead h2 .inklat { margin-left:auto; text-transform:none; letter-spacing:.02em; font-weight:400; font-size:12.5px;
-                      color:var(--text-2); font-variant-numeric:tabular-nums; }
-  .phead h2 .inklat b { font-weight:600; color:var(--text-soft); }
+  /* A tag for each language of the service, on the left. The one picked shows its column
+     beside the original, and the header above it says where that language goes. */
+  .rail { flex:none; width:84px; display:flex; flex-direction:column; align-items:center; gap:8px; padding:12px 8px;
+          background:var(--bg-input); border-right:1px solid var(--border); overflow-y:auto; scrollbar-width:none; }
+  .rail .tags { display:flex; flex-direction:column; gap:8px; }
+  .rail .tag { width:68px; min-height:64px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+               gap:4px; padding:6px 2px; border-radius:12px; border:1px solid var(--border); background:var(--bg-raised);
+               color:var(--text); font-size:19px; font-weight:700; letter-spacing:.03em; cursor:pointer;
+               transition:border-color .15s, background .15s, color .15s; }
+  .rail .tag:hover { border-color:var(--text-2); }
+  .rail .tag[aria-selected="true"] { background:var(--gold-soft); border-color:var(--gold-bg); }
+  .rail .tag small { display:flex; align-items:center; gap:3px; font-size:10.5px; font-weight:500; letter-spacing:0;
+                     color:var(--text-2); white-space:nowrap; }
+  .rail .tag small:empty { display:none; }
+  .rail .tag small svg.i { width:11px; height:11px; stroke-width:2.2; }
+  .rail .tag[aria-selected="true"] small { color:var(--gold); }
+  .rail .tag.source { border-style:dashed; background:transparent; color:var(--text-2); }
+  .rail .tag.source[aria-selected="true"] { background:var(--gold-soft); color:var(--text); }
+  .rail .tag.add { min-height:46px; border-style:dashed; background:transparent; color:var(--gold); }
+  .rail .tag.add[disabled] { opacity:.4; cursor:default; }
+  .rail .tagn { font-size:11px; color:var(--text-3); text-align:center; }
+  /* A language a phone on the website asks for (lanes.js): a click adds it, the × says no. */
+  .rail .tagn.askn { margin-top:6px; color:var(--gold); }
+  .rail .tagn[hidden] { display:none; }
+  .rail .tag.ask { min-height:56px; border-style:dashed; border-color:var(--gold-bg); background:transparent; color:var(--gold); }
+  .rail .tag.ask:hover { background:var(--gold-soft); }
+  .rail .tag.ask small { color:var(--gold); }
+  /* The × in a tag's corner takes its language away: shown while the pointer is over the tag (or
+     the keyboard is on it: Delete does the same). While listening the first click asks. */
+  .rail .tagw { position:relative; }
+  .rail .tagx { position:absolute; top:-6px; right:-6px; width:22px; height:22px; padding:0; display:none;
+                align-items:center; justify-content:center; border-radius:50%; border:1px solid var(--border);
+                background:var(--bg-raised); color:var(--text-2); cursor:pointer; }
+  .rail .tagx svg.i { width:12px; height:12px; stroke-width:2.4; }
+  .rail .tagx:hover { color:var(--danger-text); border-color:var(--danger-line); background:var(--danger-soft); }
+  .rail .tagw:hover .tagx, .rail .tagw:has(.tag:focus-visible) .tagx, .rail .tagw.arm .tagx { display:flex; }
+  .rail .tagx[hidden] { display:none !important; }
+  .rail .tagw.arm .tag { border-color:var(--danger-line); }
+  .rail .tagw.arm .tag small { color:var(--danger-text); }
+  .rail .tagw.arm .tagx { color:var(--danger-text); border-color:var(--danger-line); background:var(--danger-soft); }
+  .lane { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+  /* The language's own settings: over the transcript's right side, beside its tag's column. */
+  .lset { position:absolute; top:0; right:0; bottom:0; z-index:30; width:min(380px, calc(100% - 84px)); overflow-y:auto;
+          padding:16px 18px 18px; background:var(--bg-raised); border-left:1px solid var(--border); box-shadow:var(--shadow);
+          display:flex; flex-direction:column; gap:14px; }
+  .lset[hidden] { display:none; }
+  .lset .lsh { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .lset h3 { margin:0; font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); }
+  .lset h4 { margin:0 0 4px; font-size:14px; font-weight:600; color:var(--text); }
+  .lset section { padding-bottom:12px; border-bottom:1px solid var(--border-soft); }
+  .lset .addr { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
+  .lset .addr code { flex:1 1 100%; padding:7px 9px; border-radius:8px; background:var(--bg-input); border:1px solid var(--border);
+                     font-size:12.5px; color:var(--text-soft); overflow-wrap:anywhere; user-select:all; }
+  .lset .btn.danger { align-self:flex-start; color:var(--danger-text); border-color:var(--danger-line); background:transparent; }
+  .lset .btn.danger:hover { background:var(--danger-soft); }
+  /* One row over the two columns (2026-12-14: it was two). Over the original: what is being
+     spoken, and Clear. Over the language picked: its name, and where it goes. */
+  .phead { display:grid; grid-template-columns:repeat(var(--cols,2),1fr); flex:0 0 auto; border-bottom:1px solid var(--border); }
+  .phead .ph { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; min-width:0; min-height:54px; padding:8px 14px 8px 22px; }
+  .phead .ph + .ph { border-left:1px solid var(--border); }
+  .phead h2 { margin:0; font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--text-2); }
+  /* Its language is the one being spoken: its captions come when another is. Under its name, so
+     where it goes stays on one line. */
+  /* The language shown, in the Original's own letters (2026-12-14: it was large), and what its tag
+     says beside it: source or voice. */
+  .phead .nm { display:flex; align-items:center; gap:10px; min-width:0; }
+  .phead .now { display:inline-flex; align-items:center; gap:3px; font-size:11.5px; color:var(--text-3); }
+  .phead .now svg.i { width:12px; height:12px; stroke-width:2.2; }
+  .phead .now:empty { display:none; }
+  .phead .outs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-left:auto; }
+  .phead .out { height:32px; font-size:12.5px; font-weight:500; border-radius:10px; padding:0 10px; gap:6px; }
+  .phead .out .dot { width:8px; height:8px; border-radius:50%; background:var(--meter-off); }
+  .phead .out[aria-pressed="true"] .dot { background:var(--ok); }
+  .phead .out[aria-pressed="false"] { color:var(--text-2); }
+  .phead .out.set { width:32px; padding:0; justify-content:center; color:var(--gold); }
+  .phead .out svg.i { width:16px; height:16px; }
+  /* A narrow window (a laptop at 150%): the projector is its icon, the phones' speech "Phones". */
+  .phead .ph { container-type:inline-size; }
+  .phead #clear { margin-left:auto; }
+  .phead .out .ts { display:none; }
+  @container (max-width:540px) {
+    .phead .out .t { display:none; }
+    .phead .out .ts { display:inline; }
+    .phead #laneProj { width:32px; padding:0; justify-content:center; }
+  }
   #transcript { flex:1 1 auto; min-height:0; overflow-y:auto; display:grid;
-                grid-template-columns:1fr 1fr; align-content:start; padding:.4rem 0;
+                grid-template-columns:repeat(var(--cols,2),1fr); align-content:start; padding:.4rem 0;
                 scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
   /* Two lines are reserved on EVERY row, always. The live row's height would
      otherwise track its text as the translation types out (1 line -> 2 -> back
@@ -491,6 +578,8 @@
      target says why nothing came. Muted + italic, never an error colour --
      this is the system working, not failing. */
   .line.tgt.skip { color:var(--text-3); font-style:italic; font-size:.9rem; }
+  /* A row's cell for a language that was the one spoken: nothing comes for it. */
+  .line.tgt.rest { opacity:.5; }
 
   #diag { background:var(--bg-diag); border:1px solid var(--border); border-radius:14px; }
   .diaghdr { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; padding:.5rem .7rem;
@@ -582,17 +671,8 @@
 
   <section class="ribbon" aria-label="Service controls">
     <button id="listen" type="button" title="Start listening (Space)"><svg class="i f g-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.9-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z"/></svg><svg class="i f g-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg><span id="listenTxt">Start</span><span class="long" id="listenLong"> listening</span></button>
-    <span class="vsep"></span>
     <div class="langctl">
-      <button id="langBtn" class="btn" type="button" aria-haspopup="true" aria-expanded="false"
-              title="Target language. Tick one to translate everything into it; tick two for a bilingual service."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg><span class="cur">…</span><span class="cur-s" aria-hidden="true"></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M6 9l6 6 6-6"/></svg></button>
-      <div id="langMenu" class="langmenu" hidden></div>
-      <div class="split" role="group" aria-label="Direction">
-        <button id="swapBtn" class="btn ico" type="button" aria-label="Swap direction"
-                title="Swap which language is being spoken."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg></button>
-        <button id="autoBtn" class="btn au" type="button" aria-pressed="false" aria-label="Auto-flip"
-                title="Follow the speaker's language automatically."><span class="w">Auto</span><span class="a" aria-hidden="true">A</span></button>
-      </div>
+      <span id="pendingTargets" hidden title="The engine will apply this change at the next pause">Pending</span>
     </div>
     <span class="vsep"></span>
     <div class="split solo" id="micSplit" role="group" aria-label="Microphone"><button id="modeInd" class="btn tgl fold2" type="button" aria-pressed="false"><svg class="i g-on" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="i g-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 9.4V6a3 3 0 0 0-5.7-1.3M9 9v2.5a3 3 0 0 0 4.9 2.3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 10.8 4.9M18.4 13.2c.1-.6.1-1.1.1-1.7M12 18v3M4 4l16 16"/></svg><span class="mt lbl">Mic on</span></button><button id="micAuto" class="btn au" type="button" aria-pressed="true" aria-label="Auto-mute" hidden><span class="w">Auto</span><span class="a" aria-hidden="true">A</span></button></div>
@@ -616,16 +696,62 @@
     <button class="info" type="button" data-sec="voice" title="Change in Settings">Voice <b id="voiceInfo">off</b></button>
     <span id="drift" title="Spoken audio behind live speech. ×N = sped-up playback."></span>
     <button class="info" type="button" data-sec="wall" title="Change in Settings">Wall <b id="wallInfo">3 lines</b></button>
+    <span id="inkLat" class="inklat"></span>
   </div>
   <div id="status" aria-live="polite"></div>
 
   <div class="panels">
-    <div class="phead">
-      <h2>Original</h2>
-      <h2>Translation <span id="inkLat" class="inklat"></span><button id="clear" class="btn ico sm" type="button"
-          aria-label="Clear transcript" title="Clear both caption columns (keeps listening)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg></button></h2>
+    <nav class="rail" aria-label="Translation targets">
+      <div class="tags" id="tags" role="tablist" aria-label="Translation targets" aria-orientation="vertical"></div>
+      <button id="langBtn" class="tag add" type="button" aria-haspopup="true" aria-expanded="false"
+              aria-label="Add a target language"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px"><path d="M12 5v14M5 12h14"/></svg></button>
+      <span class="tagn" id="tagCount"></span>
+      <span class="tagn askn" id="asksHead" hidden>asked</span>
+      <div class="tags" id="asks" role="group" aria-label="Languages asked for on the website"></div>
+    </nav>
+    <div id="langMenu" class="langmenu" hidden></div>
+    <div class="lane">
+      <div class="phead">
+        <div class="ph">
+          <h2 id="srcHead">Original</h2>
+          <button id="clear" class="btn ico sm" type="button"
+            aria-label="Clear transcript" title="Clear the transcript (keeps listening)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg></button>
+        </div>
+        <div class="ph lh">
+          <div class="nm"><h2 id="laneName"></h2><span id="laneNow" class="now"></span></div>
+          <span class="outs">
+            <button class="btn out" id="laneProj" type="button" aria-label="Projector"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg><span class="t">Projector</span></button>
+            <button class="btn out" id="laneWeb" type="button" aria-pressed="false"><span class="dot"></span>Website</button>
+            <button class="btn out" id="laneSpeech" type="button" aria-pressed="false"><span class="dot"></span><span class="t">Speech on phones</span><span class="ts">Phones</span></button>
+            <button class="btn out set" id="laneSet" type="button" aria-expanded="false" aria-controls="laneSettings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span id="laneSetTxt" class="sr"></span></button>
+          </span>
+        </div>
+      </div>
+      <div id="transcript"></div>
     </div>
-    <div id="transcript"></div>
+    <aside class="lset" id="laneSettings" aria-labelledby="lsetTitle" hidden>
+      <div class="lsh"><h3 id="lsetTitle"></h3>
+        <button id="lsetClose" class="btn ico sm" type="button" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <section>
+        <h4>Projector</h4>
+        <p class="help" id="lsetProjHelp"></p>
+        <div class="addr"><code id="lsetProjUrl"></code>
+          <button id="lsetCopy" class="btn sm" type="button">Copy address</button>
+          <button id="lsetOpen" class="btn sm" type="button">Open</button></div>
+      </section>
+      <section id="lsetWebSec">
+        <h4>Website</h4>
+        <label class="f"><div>Captions<p class="help" id="lsetWebHelp"></p></div>
+          <input type="checkbox" class="sw" id="lsetWeb"></label>
+        <label class="f"><div>Speech on phones<p class="help" id="lsetSpeechHelp"></p></div>
+          <input type="checkbox" class="sw" id="lsetSpeech"></label>
+      </section>
+      <p class="help hide" id="lsetNoWeb">The website is not set up on this computer: it needs CT_PUBLISH_URL and
+        CT_PUBLISH_TOKEN in the .env file (web/captions/README.md).</p>
+      <p class="help">The same for every language, in Settings: the translator, Soniox, the pace, the wall, the voice
+        in the room, ProPresenter, YouTube and the Gates.</p>
+      <button id="lsetRemove" class="btn sm danger" type="button"></button>
+    </aside>
   </div>
   <div id="diag" hidden>
     <div class="diaghdr"><span>Diagnostics</span>
@@ -681,35 +807,9 @@
   <section class="dsec" id="sec-translate">
     <h3><span class="num">2</span>Translate</h3>
     <label class="f" title="The translator. claude-haiku-4-5 is the default; gpt-6-sol repairs mis-hears best; none, fast = Soniox's own translation, no LLM."><span>Model</span>
-      <select id="model">
-          <!-- Labels are the model ids exactly as the APIs spell them, so the picker,
-               the stage chip, the Diagnostics log, the server console, the pins file
-               and the validation tables all name a model the same way. -->
-          <!-- Not a model: Soniox's own live translation IS the caption, no LLM
-               call at all. The control arm for judging the LLM lanes; first in
-               the list because it is the "off" position of everything below.
-               Each Soniox segment (~5 words) goes up the moment its translation
-               is final: no grey tentative words, no waiting for a sentence end,
-               and text on the wall never changes once shown. The slower entry
-               beside it ("none": tentative words, captions at sentence ends,
-               5.4 s a word against 1.3 s) left the menu 2026-09-24; its code
-               stays for replay-native, and a saved "none" opens as this. -->
-          <option value="none-fast">none, fast — Soniox segments, final text only</option>
-          <option value="claude-haiku-4-5" selected>claude-haiku-4-5</option>
-          <option value="claude-haiku-5-5">claude-haiku-5-5</option>
-          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
-          <option value="gpt-6-luna" title="The same model as the fast tier at half the price; about 0.2 s slower a caption.">gpt-6-luna (standard tier)</option>
-          <option value="gpt-6-luna-fast" title="The quickest and cheapest of OpenAI’s; gpt-6-sol and gpt-6.1-terra translate better.">gpt-6-luna (fast tier)</option>
-          <option value="gpt-6-sol" title="The same model as the fast tier at half the price; about 0.2 s slower a caption (0.4 s at p90).">gpt-6-sol (standard tier)</option>
-          <option value="gpt-6-sol-fast">gpt-6-sol (fast tier)</option>
-          <option value="gpt-6.1-terra" title="The same model as the fast tier at the standard price; a little slower a caption.">gpt-6.1-terra (standard tier)</option>
-          <option value="gpt-6.1-terra-fast" title="Sol's quality at half the price; about 0.1 s slower to the first word than gpt-6-sol on the fast tier.">gpt-6.1-terra (fast tier)</option>
-          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
-          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-          <!-- gemini-3.6-flash + audio is offered only with CT_GEMINI_AUDIO=1 (loadCaps);
-               xAI options are injected from /caps at load (live catalogue) -->
-        </select>
+      <select id="model"></select>
     </label>
+    <p class="help" id="modelHelp" style="margin-top:-10px"></p>
     <label class="f hide" id="routerWrap" title="Needs an OpenAI key."><div>Decision Router<p class="help" id="routerHelp">Shows Soniox’s translation at once; gpt-6-luna sends doubtful lines to the model.</p></div>
       <input type="checkbox" class="sw" id="routerBox"></label>
   </section>
@@ -727,9 +827,19 @@
           <button type="button" data-v="2">2 lines</button><button type="button" data-v="3">3 lines</button></div></div>
       <label title="How many recent sentences stay bright; older ones dim.">Bright
         <select id="wallHighlight"><option value="12">all bright</option><option value="1">1 sentence</option><option value="2">2 sentences</option><option value="3">3 sentences</option></select></label>
+      <label class="hide" id="bandsWrap" title="How many translations the wall shows, one band above the other, the first at the bottom. Another screen can show the others: /projector?band=2, or one language alone: its address is in its tag's settings (/projector?lang=hu).">Bands
+        <select id="wallBands"><option value="5" selected>all</option><option value="1">1 band</option><option value="2">2 bands</option><option value="3">3 bands</option><option value="4">4 bands</option></select></label>
     </div>
-    <label class="f hide" id="webWrap" title="Needs CT_PUBLISH_URL and CT_PUBLISH_TOKEN."><div>Web captions<p class="help">Stream to your website.</p></div>
-      <input type="checkbox" class="sw" id="webStream"></label>
+    <div class="f" id="paperWrap" title="A picture behind the captions on every projector, filling the screen. A dark strip behind the words keeps them readable, and fades with them after a silence. PNG, JPEG, WebP or GIF, up to 25 MB."><div>Wallpaper<p class="help" id="paperHelp">None: the captions on black.</p></div>
+      <span class="ytrow"><img id="paperThumb" alt="" hidden><button type="button" id="paperPick" class="btn sm">Choose…</button><button type="button" id="paperDel" class="btn sm" hidden>Remove</button>
+        <input type="file" id="paperFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></span></div>
+    <label class="f" id="stripWrap" title="A dark band behind the caption lines on every projector, so the words read over a picture. It fades with the captions after a silence. Leave it off if other software draws one."><div>Dark strip<p class="help">Behind the captions, for reading over a picture.</p></div>
+      <input type="checkbox" class="sw" id="wallStrip"></label>
+    <div class="f hide" id="webWrap"><div>Website<p class="help">Each language's tag says whether its captions and its speech go to the website: its settings, beside the transcript.</p></div></div>
+    <label class="f hide" id="askWrap" title="The website's page gets a More languages menu. A reader picks a language this service does not have, and the request shows beside the language tags: a click adds it, with its captions on the website, and its speech where the other languages have theirs. The × turns it down until Clear. Needs this version's files on the website (web/captions)."><div>Languages on request<p class="help" id="askHelp">A phone on the website may ask for a language. The request shows beside the tags.</p></div>
+      <input type="checkbox" class="sw" id="webAsk"></label>
+    <label class="f hide" id="askAutoWrap" title="For a service nobody watches. A language asked for joins by itself, five languages at most, and leaves when no phone has read it for ten minutes. Each one adds to the cost: its captions, and its speech where phones get speech."><div>Add them without asking<p class="help">A language asked for joins by itself, and leaves when no phone reads it.</p></div>
+      <input type="checkbox" class="sw" id="webAskAuto"></label>
     <div class="f" id="ytWrap" title="YouTube: with CT_YOUTUBE_CAPTION_URL set, each finished line is posted live as the stream's captions (Normal latency, with a 30-60 s broadcast delay). For the replay, download the lines as an .srt timed from when the stream started and upload it in YouTube Studio as an extra caption track."><div>YouTube captions<p class="help" id="ytHelp">Live captions and a replay .srt.</p></div>
       <span class="ytrow"><input type="time" id="ytStart" step="1" aria-label="When the stream started"><button type="button" id="ytDl" class="btn sm" title="The captions for the replay, timed from when the stream started">.srt</button><button type="button" id="ytVoice" class="btn sm" title="The spoken translation for the replay, as one mp3 timed from when the stream started: an extra audio language in YouTube Studio">.mp3</button></span></div>
     <label class="f hide" id="ppWrap" title="Needs CT_PROPRESENTER_URL and CT_PROPRESENTER_MESSAGE."><div>ProPresenter<p class="help">Show captions in a ProPresenter message.</p></div>

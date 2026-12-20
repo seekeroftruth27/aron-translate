@@ -1,6 +1,6 @@
 // The page's one socket to the server (V3-DESIGN.md §6, static/shared/channel.js): what the
-// server tells this page, and the commands this page sends. loadCaps opens it once the page
-// knows what the server offers. It imports nothing of the page's, so a module may add its
+// server tells this page, and the commands this page sends. loadCaps opens it while the page
+// builds its controls. It imports nothing of the page's, so a module may add its
 // handlers as it loads.
 import {Channel} from '../shared/channel.js';
 

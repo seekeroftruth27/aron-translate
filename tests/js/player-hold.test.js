@@ -4,7 +4,7 @@ import {describe, test, beforeEach, afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, tick} from './browser.js';
 import {steadyBox} from '../../app/static/operator/dom.js';
-import {caps} from '../../app/static/operator/caps.js';
+import {playback} from './playback.js';
 import {J} from '../../app/static/operator/record.js';
 import * as P from '../../app/static/operator/player.js';
 
@@ -14,7 +14,7 @@ let steady=false;
 
 beforeEach(()=>{
   B.epoch=0;                                  // epochNow() is then the test's own clock
-  caps.el_voice_mode='clauses';
+  playback();
   P.resetAudioTickets();
   P.AU.el=null; P.AU.q=[];
   J.log.length=0; J.events.length=0;
@@ -171,16 +171,11 @@ describe('Steady delay', ()=>{
   });
 });
 
-describe('Sentence wait', ()=>{
-  // Settings › Voice › Sentence wait: how far behind him the voice sits, never under 8 s while
-  // the Expression director styles the clips.
-  const delayEl=document.getElementById('voiceDelay'), tags=document.getElementById('exprTags');
-  beforeEach(()=>{ Object.assign(caps,{voice_delay_s:12, voice_style_s:0, voice_director:'claude'}); delete delayEl.dataset.saved; tags.checked=false; });
-  test("the server's delay until the slider is moved", ()=>{ assert.equal(P.voiceDelayS(), 12); });
-  test('the slider', ()=>{ delayEl.value='7'; delayEl.dataset.saved='1'; assert.equal(P.voiceDelayS(), 7); });
-  test('Expression tags wait at least 8 s', ()=>{
-    delayEl.dataset.saved='1'; tags.checked=true;
-    delayEl.value='6'; assert.equal(P.voiceDelayS(), 8);
-    delayEl.value='10'; assert.equal(P.voiceDelayS(), 10);
-  });
+test('the engine supplies the effective delay including any extra time for tags',()=>{
+  const voice=playback();
+  assert.equal(P.voiceDelayS(),12);
+  voice.delay_s=8; voice.styled=true;
+  document.getElementById('voiceDelay').value='6';
+  assert.equal(P.voiceDelayS(),8);
+  assert.equal(P.voiceStyled(),true);
 });

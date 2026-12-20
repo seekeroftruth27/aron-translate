@@ -34,16 +34,9 @@ export function renderAttendant(st){
     : st.on ? 'On · '+st.how : st.err ? 'Not running: '+st.err : 'Starting…';
   if(!attendant || !st.on){ $('versePill').classList.add('hide'); verseCur=null; }
 }
-export async function sendAttendant(){
-  try{
-    const r=await fetch('/verse',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'enable',on:attendant})});
-    renderAttendant(await r.json());
-  }catch(e){ renderAttendant({err:'the server did not answer'}); }
-}
 $('attendant').addEventListener('change',()=>{
   attendant=$('attendant').checked;
-  saveSettings(); renderAttendant(); sendAttendant();
+  saveSettings(); renderAttendant();
   log('info','Attendant '+(attendant?'ON (experimental)':'OFF'));
 });
 function showVerse(){

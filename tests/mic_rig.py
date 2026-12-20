@@ -7,7 +7,7 @@ import os
 import re
 
 from mic_page import CALLS, ROOT, STUBS, MiniRacer, cut, started
-from aron import engine as eng, hub, mic, protocol
+from aron import engine as eng, hub, mic, protocol, settings
 from aron.clock import FakeClock
 
 JS = """
@@ -18,7 +18,9 @@ function WS(){ this.open=false; socks.push(this); }
 WS.prototype.send=function(t){ WIRE.push(t); };
 WS.prototype.close=function(){ this.closed=true; };
 var setApplying=false, MODE_WAS='speaking', MODES_N=0;
-function saveSettings(){}
+function saveSettings(){
+  chan.cmd('settings.set',{changes:{autoMode,autoPrayer}}).catch(()=>{});
+}
 function log(level,msg){ SAID.push([level,msg]); const m=/^Mic is on Manual and (music|communal prayer) is playing/.exec(msg);
   if(m) OUT.push(['nudge',{hears:m[1]==='music'?'music':'prayer'}]); }
 """
@@ -107,15 +109,24 @@ class Page:
 class Rig:
     def __init__(self, **kw):
         self.kw, self.clock, self.pages, self.kept = kw, FakeClock(), [], []
+        self.saved = {"at": 0, "settings": {}, "keys": {}}
         self.restart()
 
     def restart(self):
-        """The server starts again: it knows nothing."""
+        """Restart with the last saved settings and no live detector state."""
         for p in self.pages:
             p.client = None
             p.do("RIG.drop()")
         self.e = eng.Engine(self.clock, lambda s: hub.Hub(self.clock, s, "9"), log=lambda *a, **k: self.kept.append(a[0]))
-        self.mic = mic.Mic(self.e, **self.kw)
+        def save(values):
+            self.saved = values
+
+        def gates(values):
+            return values.get("autoMode", False), values.get("autoPrayer", False)
+
+        self.settings = settings.Settings(self.e, self.saved, save)
+        self.mic = mic.Mic(self.e, gates=gates(self.settings.values), **self.kw)
+        self.settings.watchers.append(lambda v: self.mic.set_gates(*gates(v)))
         self.stalled = False
 
     def page(self, name="A"):

@@ -29,6 +29,22 @@ before(async()=>{
   await S.mdLoad();
 });
 
+test('no saved speakers leaves the model idle until the first Learn', async()=>{
+  const VP=await import('../../app/static/operator/speaker.js');
+  B.answer=url=>url==='/voiceprints'?{speakers:[]}:undefined;
+  await VP.vpStart();
+  assert.equal(VP.vpState,'idle');
+  assert.equal(sent.length,0);
+  assert.equal(B.fetches.some(c=>c.url.startsWith('/voices')),false);
+  const learning=VP.learnVoice();
+  assert.equal(VP.vpState,'loading');
+  await VP.vpLoad();
+  assert.equal(sent.length,1,'a concurrent load uses the same worker');
+  await settle(5);
+  await VP.learnVoice();   // stop the short take without enrolling a speaker
+  await learning;
+});
+
 test('the model loads in the worker, and each window goes there and its print comes back', async()=>{
   const VP=await import('../../app/static/operator/speaker.js');
   await VP.vpLoad();

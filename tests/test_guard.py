@@ -125,8 +125,8 @@ class Served(unittest.TestCase):
         for m, path in self.routes(srv):
             r = c.open(path, method=m, base_url="http://192.168.1.50:5000",
                        environ_overrides={"REMOTE_ADDR": THERE})
-            self.assertIn(r.status_code, (200, 403), (m, path))
-            if r.status_code == 200:
+            self.assertIn(r.status_code, (200, 403, 404), (m, path))      # 404: /wallpaper with none set
+            if r.status_code != 403:
                 ok.add((m, path))
         return ok
 

@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 
 # What another computer may GET with CT_LAN=1. A new endpoint is closed to it until
 # it is added here.
-LAN_PATHS = {"/projector", "/caption-feed", "/caps", "/static/shared/channel.js", "/static/projector/main.js"}
+LAN_PATHS = {"/projector", "/caption-feed", "/caps", "/static/shared/channel.js", "/static/projector/main.js",
+             "/wallpaper"}
 LAN_SOCKET = "/ws"           # as a view: the wall, and no commands (aron/hub.py)
 # What a link on another site may open.
 PAGES = {"/", "/projector", "/help"}
@@ -23,7 +24,8 @@ SAFE = {"GET", "HEAD", "OPTIONS"}
 
 BODY_MAX = 256 * 1024
 BODY_LIMITS = {"/voice-clone": 64 * 1024 * 1024,     # up to 2 minutes of WAV
-               "/caption": 64 * 1024}
+               "/caption": 64 * 1024,
+               "/wallpaper": 25 * 1024 * 1024}          # the projector's picture (aron/wallpaper.py)
 WS_MESSAGE_MAX = 256 * 1024                          # audio frames are 4 KB
 LAN_RATE, LAN_BURST, LAN_CLIENTS = 30.0, 60.0, 64    # requests a second, at once, computers
 

@@ -200,13 +200,26 @@ def _classify(m):
     }
 
 
-def list_models(force=False):
-    """Live text-model catalogue, classified and TTL-cached.
+def _fallback_models():
+    return [{"id": m, "non_reasoning": "non-reasoning" in m,
+             "context_length": None, "in_price": None, "cached_price": None,
+             "out_price": None, "recommended": True, "fallback": True}
+            for m in XAI_MODELS]
 
-    NEVER raises and never blocks longer than a short timeout: the caption
-    server calls this from /caps, which gates the whole UI, so an xAI outage
-    must degrade to the static fallback rather than hang the operator's page.
-    """
+
+def cached_models(saved=None):
+    """Local choices during startup. Keep a saved Grok selection through a slow discovery."""
+    with _CATALOGUE_LOCK:
+        models = list(_catalogue["models"]) or _fallback_models()
+    if (isinstance(saved, str) and len(saved) <= 64 and saved.isprintable()
+            and is_xai_model(saved) and not is_reasoning_model(saved)
+            and saved not in {m["id"] for m in models}):
+        models.append({"id": saved, "fallback": True})
+    return models
+
+
+def list_models(force=False):
+    """Refresh the TTL cache on a provider thread. Startup and /caps use cached_models."""
     now = time.time()
     with _CATALOGUE_LOCK:
         fresh = _catalogue["models"] and now - _catalogue["at"] < _CATALOGUE_TTL_S
@@ -234,12 +247,7 @@ def list_models(force=False):
             print(f"[xai] model catalogue fetch failed ({exc}); using fallback",
                   file=sys.stderr)
     if not models:
-        # Static fallback: whatever this module shipped with, so the picker is
-        # never empty and the operator is never blocked from translating.
-        models = [{"id": m, "non_reasoning": "non-reasoning" in m,
-                   "context_length": None, "in_price": None, "cached_price": None,
-                   "out_price": None, "recommended": True, "fallback": True}
-                  for m in XAI_MODELS]
+        models = _fallback_models()
     with _CATALOGUE_LOCK:
         _catalogue.update(at=now, models=models)
     return list(models)
@@ -424,26 +432,12 @@ def _get_session():
     return _session
 
 
-def warm():
-    """Pre-open the pooled TLS connection to the API host (unauthenticated
-    GET; any response counts -- urllib3 pools it with no idle-time expiry).
-    Called at server startup so the first Grok translation doesn't pay the
-    handshake. Best-effort."""
-    try:
-        from urllib.parse import urlsplit
-        u = urlsplit(XAI_URL)
-        _get_session().get(f"{u.scheme}://{u.netloc}/",
-                           timeout=(CONNECT_TIMEOUT_S, 5.0))
-    except Exception:
-        pass
-    # Populate the model catalogue on the same background thread, so /caps is
-    # served from cache on the operator's first page load instead of blocking
-    # on an upstream round trip.
-    try:
-        list_models(force=True)
-        check_default_model()   # catch a silently-remapped pin at startup, not mid-service
-    except Exception:
-        pass
+def warm(on_models=None):
+    """The catalogue request itself warms the pooled TLS connection."""
+    models = list_models(force=True)
+    if on_models and not any(m.get("fallback") for m in models):
+        on_models(models)
+    check_default_model()
 
 
 def _build_payload(text, history, model, target_lang, stream, temperature,

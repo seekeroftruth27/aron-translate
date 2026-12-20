@@ -11,8 +11,8 @@ import voice_director
 import voice_shorten
 from synthesize import AUDIO_MIME, SX_TTS_MODEL
 from translate_claude import ascii_key_problem, LANGUAGES, TARGET_LANGUAGES
-from translate_xai import list_models as xai_list_models
-from aron.config import _env_on, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY
+from translate_xai import cached_models as xai_cached_models
+from aron.config import _env_on, CT_LAN, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY
 from aron import speaker
 from aron.session import RECORDING
 from aron.outputs.web import PUBLISH_CAPABLE
@@ -42,7 +42,7 @@ if TONGUE_GATE not in ("drop", "watch", "off"):
 GEMINI_AUDIO = _env_on("CT_GEMINI_AUDIO", "0")
 
 
-def _caps():
+def _caps(saved_model=None):
     return dict(
         projector_socket=True,                         # projectors read the wall from /ws (polling where it cannot open)
         languages=LANGUAGES,                           # {code: display name}, includes "auto"
@@ -102,6 +102,7 @@ def _caps():
         ears=([{"name": n, "label": l} for n, l in extra_ears.available()]   # extra ears beside Soniox
               if EARS_ENABLED else []),                                      # (off unless CT_EARS=1)
         publish=PUBLISH_CAPABLE,     # the website's relay configured
+        lan=CT_LAN,                  # other computers may open the projector (each language's has an address)
         youtube=YOUTUBE_CAPABLE,     # live captions posted to YouTube (CT_YOUTUBE_CAPTION_URL)
         youtube_lang=CT_YOUTUBE_LANG,  # ...in this language, which the replay .srt also keeps
         propresenter=PROJECT_CAPABLE, # ProPresenter's Message configured
@@ -132,7 +133,7 @@ def _caps():
         # turnover instead of rotting. Served from the background-refreshed
         # cache (see translate_xai.list_models) -- this endpoint gates the whole
         # UI, so it must never block on an upstream call.
-        xai_models=xai_list_models() if HAS_XAI_KEY else [],
+        xai_models=xai_cached_models(saved_model) if HAS_XAI_KEY else [],
         # Model health, both halves of it: identity drift found at startup, and
         # any model whose live median has run away from its pinned baseline.
         # Advisory -- the UI shows it, nothing acts on it.
@@ -163,7 +164,8 @@ def _pipeline_env():
     """The .env's part of the pipeline's settings (aron/pipeline/model.py), as /caps tells the page."""
     return {"tongue_gate": TONGUE_GATE, "quote_judge": QUOTE_JUDGE if HAS_OPENAI_KEY else "off",
             "router_timeout_ms": ROUTER_TIMEOUT_MS, "router_unsure": ROUTER_UNSURE, "ear_wait_ms": EAR_WAIT_MS,
-            "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES}
+            "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES,
+            "heard": sorted(languages.HEARD)}
 
 
 def _netdiag():

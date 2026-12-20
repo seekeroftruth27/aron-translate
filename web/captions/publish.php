@@ -3,15 +3,22 @@
 //
 // The operator app's Flask server POSTs one finalized caption here (server to
 // server, so the token never touches a browser and there is no CORS). Body is
-// JSON: {"id","text","done","lang"?,"src"?,"t"?} to add/update a segment, or {"action":"clear"} to
+// JSON: {"id","text","done","lang"?,"src"?,"t"?,"band"?} to add/update a segment, or {"action":"clear"} to
 // wipe the wall between services. Auth: X-Publish-Token header must equal
 // PUBLISH_TOKEN.
+//
+// Languages on request: {"action":"menu","on":[..],"speech":[..],"offer":[..],"names":{..}} every few
+// seconds while Áron takes requests ({"action":"menu","off":true} when it stops). The
+// answer carries how many phones read or ask for each language: {"ok":true,"want":{"pt":2}}.
+// See ask-store.php and ask.php.
 //
 // Store (captions.json): {"epoch","rev","segs":[{"id","text","done","lang"?}]}.
 //   lang   the language the caption was translated into ("ro", "en"), when the
 //          app sends it, so a bilingual website can show each language its own
 //   src    the words the caption translates, and t when the first of them was
 //          spoken (epoch ms): kept for the archive (feed.php leaves them out)
+//   band   with three languages or more, which band the caption is in (0: the
+//          main one); a phone then shows the one language its reader picks
 //   epoch  bumped on clear, so the viewer knows to reset its screen
 //   rev    monotonic; every change bumps it, so feed.php can short-circuit polls
 //   segs   last MAX_SEGS segments, in order; an edit updates the segment in place
@@ -142,6 +149,32 @@ if (!hash_equals(PUBLISH_TOKEN, (string) $token)) {
     exit;
 }
 
+// Languages on request: what the service offers goes in, what the phones want comes back.
+// Before the caption store is opened: this one is asked every few seconds.
+if (($body['action'] ?? '') === 'menu') {
+    require_once __DIR__ . '/ask-store.php';
+    [$afp, $asks] = ct_asks_open();
+    if (!$afp) {
+        http_response_code(500);
+        echo json_encode(['error' => 'store not writable']);
+        exit;
+    }
+    $now = time();
+    $on    = ct_ask_codes($body['on'] ?? [], 5);
+    $offer = ct_ask_codes($body['offer'] ?? [], ASK_MAX_MENU);
+    $asks['menu'] = !empty($body['off']) ? null : [
+        'at'     => $now,
+        'on'     => $on,
+        'speech' => ct_ask_codes($body['speech'] ?? [], 5),
+        'offer'  => $offer,
+        'names'  => ct_ask_names($body['names'] ?? [], array_merge($on, $offer)),
+    ];
+    ct_asks_prune($asks, $now);
+    ct_asks_close($afp, $asks);
+    echo json_encode(['ok' => true, 'want' => (object) ct_asks_count($asks)]);
+    exit;
+}
+
 $fp = fopen(STORE_FILE, 'c+');
 if (!$fp) {
     http_response_code(500);
@@ -176,6 +209,9 @@ if ($action === 'clear') {
     $src = (string) ($body['src'] ?? '');
     if (mb_strlen($src) > 2000) $src = mb_substr($src, 0, 2000);
     $t = (int) ($body['t'] ?? 0);
+    // Three languages or more: every caption is in a band (0 is the service's main one), and
+    // a phone shows the one language its reader picks (index.html).
+    $band = isset($body['band']) && is_int($body['band']) ? max(0, min(7, $body['band'])) : null;
 
     $found = false;
     foreach ($store['segs'] as &$s) {                 // edit-in-place by id
@@ -185,13 +221,14 @@ if ($action === 'clear') {
             if ($lang !== '') $s['lang'] = $lang;
             if ($src !== '' && empty($s['src'])) $s['src'] = $src;
             if ($t > 0 && empty($s['t'])) $s['t'] = $t;
+            if ($band !== null) $s['band'] = $band;
             $found = true;
             break;
         }
     }
     unset($s);
     if (!$found) $store['segs'][] = ['id' => $id, 'text' => $text, 'done' => $done] + ($lang !== '' ? ['lang' => $lang] : [])
-        + ($src !== '' ? ['src' => $src] : []) + ($t > 0 ? ['t' => $t] : []);
+        + ($src !== '' ? ['src' => $src] : []) + ($t > 0 ? ['t' => $t] : []) + ($band !== null ? ['band' => $band] : []);
     foreach ($store['segs'] as $s) {                  // the line as it now stands, to the full log
         if (($s['id'] ?? null) === $id) { ct_log_line($store['epoch'] ?? 0, $s); break; }
     }

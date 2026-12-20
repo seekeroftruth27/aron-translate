@@ -7,6 +7,8 @@ import {autoMode, autoPrayer, micManual, micReading} from './mic.js';
 
 if(window.ort&&ort.env&&ort.env.wasm){   // self-hosted ORT wasm; single-thread avoids needing COOP/COEP (SharedArrayBuffer)
   ort.env.wasm.wasmPaths='/vad/'; ort.env.wasm.numThreads=1;
+  // Keep model initialization and inference off the operator and microphone event loop.
+  ort.env.wasm.proxy=typeof Worker==='function';
 }
 
 // ---- prayer detector (experimental) ------------------------------------------

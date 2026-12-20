@@ -153,6 +153,8 @@ class YouTube:
         self._put = put
 
     def caption(self, c, a):
+        if c.get("band") and not c.get("lang"):
+            return                                       # one track: CT_YOUTUBE_LANG's, in whatever band it is
         self._put(c["cap"], c["text"], c.get("lang"), c.get("t"))
 
     def clear(self):

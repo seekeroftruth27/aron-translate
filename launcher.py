@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """
-Launcher for Church Translate — starts the Flask server in the background and
-opens a browser window. Handles graceful shutdown and system tray integration.
+Launcher for Church Translate — opens the browser as soon as the local server is listening.
 
 When frozen with PyInstaller, this becomes the entry point (church-translate.exe).
 """
+import importlib.util
 import os
 import re
 import sys
 import subprocess
 import time
 import webbrowser
-import threading
-import atexit
 from pathlib import Path
 
 # Fix Windows console encoding so Unicode characters don't crash the launcher.
@@ -22,17 +20,6 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
-
-# When running as a PyInstaller bundle, sys.executable points to the exe.
-# We need the Python interpreter inside the bundle (_internal/python.exe on Windows).
-def get_python_executable():
-    if getattr(sys, 'frozen', False):
-        # Running as PyInstaller bundle
-        bundle_dir = Path(sys.executable).parent
-        python_exe = bundle_dir / '_internal' / 'python.exe'
-        if python_exe.exists():
-            return str(python_exe)
-    return sys.executable
 
 
 def resolve_app_dir():
@@ -100,8 +87,7 @@ def load_env_file(path):
     which is why keys in a bundled .env were silently ignored. resolve_env_file()
     finds the real file; loading it here makes the .env method work in the frozen
     build too. Uses setdefault semantics (a real environment variable is never
-    overridden), and the value propagates to the server whether it runs in-process
-    (frozen: a thread) or as a subprocess (source: inherits os.environ).
+    overridden). Both builds load the server in this process.
     """
     loaded = set()
     try:
@@ -211,17 +197,27 @@ def ask_key_in_terminal(path):
         return False
 
 
+def port_free(port):
+    """No program listens on this port. On Linux a server that just closed leaves its port waiting
+    (TIME_WAIT) for about a minute; the server binds it anyway (SO_REUSEADDR), so this look does too,
+    or Áron started again at once would move to the next port, and its projector's address with it.
+    Not elsewhere: on Windows that option binds a port another program is listening on."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sys.platform.startswith('linux'):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(('127.0.0.1', port))
+            return True
+    except OSError:
+        return False
+
+
 def find_free_port(start=5000, end=5100):
     """Find an available TCP port."""
-    import socket
     for port in range(start, end):
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.bind(('127.0.0.1', port))
-            sock.close()
+        if port_free(port):
             return port
-        except OSError:
-            continue
     raise RuntimeError("No free port found in range 5000-5100")
 
 
@@ -233,6 +229,10 @@ def running_aron(start=5000, end=5100):
     import socket
     import urllib.request
     for port in range(start, end):
+        # On Windows a connection to each empty port can take the full timeout.
+        # Only look for an existing server on ports already in use.
+        if port_free(port):
+            continue
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=0.3):
                 pass
@@ -370,92 +370,21 @@ def main():
     print(f"Starting Church Translate server on port {port}...")
     print()
 
-    server_process = None
-    if getattr(sys, 'frozen', False):
-        import importlib.util
+    # The same entry point serves both the source launcher and the single-file build.
+    spec = importlib.util.spec_from_file_location('church_server', server_py)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load server module from {server_py}")
+    server = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = server
+    spec.loader.exec_module(server)
 
-        spec = importlib.util.spec_from_file_location('church_server', server_py)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"Could not load server module from {server_py}")
+    def open_operator(url):
+        if '--autostart' in sys.argv[1:]:
+            url += '/?autostart=1'
+        print(f"Opening {url} in browser...", flush=True)
+        webbrowser.open(url)
 
-        server_module = importlib.util.module_from_spec(spec)
-        sys.modules['church_server'] = server_module
-        spec.loader.exec_module(server_module)
-
-        server_thread = threading.Thread(
-            target=server_module.app.run,
-            kwargs={'host': '0.0.0.0' if server_module.CT_LAN else '127.0.0.1', 'port': server_module.PORT, 'threaded': True},
-            daemon=True,
-        )
-        server_thread.start()
-    else:
-        python_exe = get_python_executable()
-        server_process = subprocess.Popen(
-            [python_exe, str(server_py)],
-            cwd=str(app_dir),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-
-    # Register cleanup for subprocess-based runs only.
-    def cleanup():
-        if server_process is not None and server_process.poll() is None:
-            print("\nShutting down server...")
-            server_process.terminate()
-            try:
-                server_process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server_process.kill()
-
-    atexit.register(cleanup)
-
-    # Wait for server to be ready (up to 30 seconds)
-    print("Waiting for server to start...")
-    url = f'http://localhost:{port}'
-    # --autostart (Windows Task Scheduler before a service, docs/scheduled-start.md):
-    # the page turns Web captions on and starts listening by itself.
-    open_url = url + '/?autostart=1' if '--autostart' in sys.argv[1:] else url
-    max_tries = 30
-    for attempt in range(max_tries):
-        try:
-            import socket
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            result = sock.connect_ex(('127.0.0.1', port))
-            sock.close()
-            if result == 0:
-                print("✓ Server ready!")
-                break
-        except Exception:
-            pass
-        time.sleep(1)
-    else:
-        print(f"⚠ Server did not respond after {max_tries}s — trying to open browser anyway...")
-
-    # Open browser
-    print(f"Opening {open_url} in browser...")
-    webbrowser.open(open_url)
-    print()
-    print("=" * 60)
-    print("Church Translate is running")
-    print("=" * 60)
-    print(f"URL: {url}")
-    print("Close this window to stop the server")
-    print()
-
-    # Keep the launcher alive so the bundled server stays up.
-    try:
-        if server_process is None:
-            while True:
-                time.sleep(1)
-        for line in server_process.stdout:
-            if line:
-                print(f"[server] {line.rstrip()}")
-    except KeyboardInterrupt:
-        print("\nKeyboard interrupt received")
-    finally:
-        cleanup()
+    server.serve(open_operator)
 
 
 if __name__ == '__main__':

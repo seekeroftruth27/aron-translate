@@ -95,16 +95,17 @@ if QUOTE_JUDGE not in ("off", "log", "on"):
 CT_LOG_MT_INPUT = (os.environ.get("CT_LOG_MT_INPUT") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _warm_mt():
+def _warm_mt(on_xai_models=None):
     """Pre-open the translator TLS connections in the background so the first
     caption of the service doesn't pay client construction + TCP/TLS handshake
     on top of the model call."""
     import translate_claude, translate_openai, translate_xai, translate_gemini
+    if HAS_XAI_KEY:
+        # An unrelated provider warming up slowly must not delay the model list.
+        threading.Thread(target=translate_xai.warm, args=(on_xai_models,), daemon=True, name="xai").start()
     translate_claude.warm()
     if HAS_OPENAI_KEY:
         translate_openai.warm()
-    if HAS_XAI_KEY:
-        translate_xai.warm()
     if HAS_GEMINI_KEY:
         translate_gemini.warm()
         # Catch a moved reasoning floor at startup rather than mid-service --
@@ -118,7 +119,7 @@ def _warm_mt():
 def _check_pins():
     """Report any pinned model that is no longer what it was validated as.
 
-    Runs in the background AFTER "ready" is printed, on purpose: it makes up to
+    Runs in the background during startup, on purpose: it makes up to
     three provider calls, and a slow catalogue must never stand between the
     operator and a service that is about to start. Advisory only -- the result
     is printed and offered on /caps, and never changes which model is used."""

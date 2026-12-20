@@ -4,14 +4,16 @@ import {takeHearing} from './speaker.js';
 import {$} from './dom.js';
 import {chan} from './chan.js';
 import {diagOpen, log, renderUsage} from './diag.js';
-import {onInkReceipt} from './latency.js';
+import {takeLatency} from './latency.js';
 import {setDot, takePipe} from './lights.js';
 import {caps} from './caps.js';
 import {listening} from './listen.js';
 import {renderRec} from './recording.js';
 import {clearLocal, localIssue, takeHealth, takeInstances} from './health.js';
+import {takeAsks} from './lanes.js';
 
 const CHAN_PARTS={
+  latency:takeLatency,
   outputs:v=>takePipe(v),
   record:v=>{ if(caps.record) renderRec(v); },
   cost:v=>{ renderCost(v.cost); if(diagOpen) renderUsage(v); },
@@ -19,11 +21,11 @@ const CHAN_PARTS={
   health:v=>takeHealth(v),
   instances:v=>takeInstances(v),
   hearing:v=>takeHearing(v),            // who is speaking, by voiceprint (aron/speaker.py)
+  asks:v=>takeAsks(v),                  // languages the website's phones ask for (aron/asks.py)
 };
 export let chanEngine=null, chanWas=false;
 for(const k of Object.keys(CHAN_PARTS)) chan.on('status.'+k,CHAN_PARTS[k]);
-chan.on('status.reveal',d=>onInkReceipt(d));      // a projector here drew these words
-chan.on('log',d=>log(d.level,d.msg));             // what the server did that this page's log should say
+chan.on('log',d=>log(d.level,d.msg,false));             // what the server did that this page's log should say
 chan.on('snapshot:status',d=>{ for(const k of Object.keys(CHAN_PARTS)) if(k in d) CHAN_PARTS[k](d[k]); });
 chan.on('state',s=>{
   if(s==='live'){ if(chanWas) log('info','server link back'); chanWas=true; }

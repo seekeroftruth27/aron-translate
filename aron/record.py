@@ -1,19 +1,10 @@
-"""The session record on the server (V3-DESIGN.md §10). The page sends what changed;
-this keeps the record and has it written.
-
-record.put {id, new?, head?, rows?: [[i, row], ...], events_from?, events?, log_from?, log?, flush?}
-    Rows are replaced by their index; events and log lines are appended at theirs, and
-    what is already held is skipped, so the same piece twice is once. A session this
-    server does not hold is refused ("unknown") unless `new`: the page sends it all again.
-session.new {id}
-    The page chose to start fresh: that session is not offered again.
-
-Where the engine decides a stream (aron/transcript.py), it writes those rows itself (row()), and a
-page's copy of one of them is not taken over it. A session the engine begins (this server started
-again mid-service) is the page's to fill: it is "unknown" to the page until the page has sent it
-all, and is not written before.
+"""Session records. The engine owns identity, rows, configuration and service events.
+The active browser contributes only local observations and a recovery copy of missing rows.
 """
+import datetime
+import json
 import re
+from pathlib import Path
 import threading
 
 ID = re.compile(r"session-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d")
@@ -33,6 +24,7 @@ def _count(x, limit):
 class _Session:
     def __init__(self, sid):
         self.head, self.rows, self.events, self.log, self.log_n = {"id": sid}, [], [], [], 0
+        self.active = False
         self.owner, self.mine, self.partial = None, set(), False      # the rows the engine wrote; begun by it
 
 
@@ -45,10 +37,14 @@ class Record:
         self._lock = threading.Lock()
         self._sessions = {}                       # id -> _Session, the newest few
         self.last = None
+        self._reserved = set()
         self._due = False
         engine.command("record.put", self.put, journal=False)      # it has its own file
-        engine.command("session.new", lambda a: self.mark(self._id(a), resume_declined=engine.clock.wall_ms()))
+        engine.command("session.new", self._decline)
+        engine.coming(self._coming)
         engine.gone(self._gone)
+        engine.command("record.browser", self.browser, journal=False)
+        engine.command("record.recover", self.recover, journal=False)
 
     @staticmethod
     def _id(a):
@@ -58,6 +54,177 @@ class Record:
         return sid
 
     # ---- the engine's thread ---------------------------------------------------
+    def restore(self, directory, load=True):
+        """At startup only, before the engine runs. Reserve names even for unreadable records."""
+        root = Path(directory)
+        if not root.is_dir():
+            return
+        try:
+            self._reserved = {p.name for p in root.iterdir() if ID.fullmatch(p.name)}
+            if not self._reserved or not load:
+                return
+            sid = max(self._reserved)
+            path = root / sid / "session.json"
+            if self._engine.clock.wall_ms() - path.stat().st_mtime * 1000 > 1200000:
+                return
+            rec = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(rec, dict) or rec.get("id") != sid or rec.get("resume_declined"):
+                return
+            rec.pop("server", None)
+            rec.setdefault("closed", int(path.stat().st_mtime * 1000))
+            self.replace(rec)
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"[session] unable to restore: {exc}")
+
+    def _decline(self, a):
+        sid = self._id(a)
+        self.mark(sid, resume_declined=self._engine.clock.wall_ms())
+        if sid == self.last:
+            self._soon(0)
+
+    def _coming(self, client, hello):
+        # The control link can drop and return while the same page still streams audio.
+        with self._lock:
+            s = self._sessions.get(self.last)
+            if s and s.active and s.owner and s.owner == hello.get("client"):
+                s.head.pop("closed", None)
+
+    def started(self, sid):
+        with self._lock:
+            s = self._sessions.get(sid)
+            return s.head.get("started") if s else None
+
+    def recovery(self):
+        """Only the count crosses the channel on a normal connection."""
+        with self._lock:
+            s = self._sessions.get(self.last)
+            return {"id": self.last, "rows": len(s.rows) if s else 0}
+
+    def recover(self, a):
+        """Reconcile the last saved rows with newer revisions the engine sent before it stopped."""
+        sid = self._id(a)
+        offset = _count(a.get("offset"), ROWS_MAX)
+        started = _count(a.get("started"), 2 ** 53 - 1)
+        rows = a.get("rows")
+        if not isinstance(rows, list) or offset + len(rows) > ROWS_MAX or not all(isinstance(r, dict) for r in rows):
+            raise ValueError("rows")
+        for i, r in enumerate(rows, offset):
+            if r and r.get("n") != i + 1:
+                raise ValueError("row number")
+            _count(r.get("_rev", 0), 10**9)
+        with self._lock:
+            s = self._sessions.get(sid)
+            if s is None:
+                if offset or sid in self._reserved or self.last:
+                    raise ValueError("another service")
+                s = self._sessions[sid] = _Session(sid)
+                s.head.update(started=started, opened=started, closed=self._engine.clock.wall_ms())
+                self.last = sid
+            if s.head.get("resume_declined") or "closed" not in s.head or s.owner not in (None, self._engine.by):
+                raise ValueError("another service")
+            if len(s.rows) < offset:
+                raise ValueError("gap")
+            s.owner = self._engine.by
+            for i, r in enumerate(rows, offset):
+                if i == len(s.rows):
+                    s.rows.append(r)
+                elif r.get("_rev", 0) > s.rows[i].get("_rev", 0):
+                    s.rows[i] = r
+                else:
+                    continue
+                if type(r.get("seq")) is int:
+                    s.head["seq"] = max(s.head.get("seq", 0), min(10**9, r["seq"]))
+
+    def begin(self, sid, client, settings):
+        now = self._engine.clock.wall_ms()
+        with self._lock:
+            s = self._sessions.get(sid) if isinstance(sid, str) and sid == self.last else None
+            if s is None or s.head.get("resume_declined"):
+                at = datetime.datetime.fromtimestamp(now / 1000)
+                sid = at.strftime("session-%Y-%m-%d_%H-%M-%S")
+                while sid in self._sessions or sid in self._reserved:
+                    at += datetime.timedelta(seconds=1)
+                    sid = at.strftime("session-%Y-%m-%d_%H-%M-%S")
+                self._reserved.add(sid)
+                s = self._sessions[sid] = _Session(sid)
+                while len(self._sessions) > KEEP:
+                    self._sessions.pop(next(iter(self._sessions)))
+            s.owner, s.partial = client, False
+            s.head.setdefault("opened", now)
+            s.head.setdefault("started", now)
+            if not s.active:
+                s.head["caps"] = max(s.head.get("caps", 0), now)
+                s.active = True
+            if s.head.pop("closed", None):
+                s.events.append(dict(at=now, kind="resume", rows=len(s.rows)))
+            head = dict(s.head)
+        self._current(sid)
+        self.configure(settings)
+        return head
+
+    def configure(self, settings):
+        config = settings.service.describe(settings.values, settings.plan)
+        with self._lock:
+            s = self._sessions.get(self.last)
+            if not s or "closed" in s.head:
+                return
+            config.update(s.head.get("devices", {}))
+            self._config(s, config)
+        self._soon(WRITE_S)
+
+    def _config(self, s, config):
+        s.head.setdefault("config_start", config)
+        old = s.head.get("config_now") or config
+        for key in sorted(old.keys() | config.keys()):
+            if old.get(key) != config.get(key) and len(s.events) < EVENTS_MAX:
+                s.events.append({"at": self._engine.clock.wall_ms(), "kind": "set", "key": key,
+                                 "from": old.get(key), "to": config.get(key)})
+        s.head["config_now"] = config
+
+    def event(self, sid, kind, **fields):
+        with self._lock:
+            s = self._sessions.get(sid)
+            if not s:
+                return
+            if len(s.events) < EVENTS_MAX:
+                s.events.append(dict(at=self._engine.clock.wall_ms(), kind=kind, **fields))
+        self._soon(0 if kind == "listen" and not fields["on"] else WRITE_S)
+
+    def log(self, level, msg):
+        with self._lock:
+            s = self._sessions.get(self.last)
+            if not s or not s.active:
+                return
+            s.log.append(dict(at=self._engine.clock.wall_ms(), level=level, msg=msg))
+            s.log_n += 1
+            del s.log[:-LOG_MAX]
+        self._soon(WRITE_S)
+
+    def browser(self, a):
+        sid = self._id(a)
+        events, log = a.get("events", []), a.get("log", [])
+        if not (isinstance(events, list) and isinstance(log, list) and all(isinstance(x, dict) for x in events + log)):
+            raise ValueError("browser")
+        with self._lock:
+            s = self._sessions.get(sid)
+            if not s or s.owner != self._engine.by:
+                raise ValueError("not listening here")
+            for k in ("page", "long_tasks"):
+                if isinstance(a.get(k), dict):
+                    s.head[k] = a[k]
+            if isinstance(a.get("devices"), dict):
+                devices = {k: str(v)[:200] for k, v in a["devices"].items() if k in ("Input device", "Voice output", "Gain")}
+                if devices and devices != s.head.get("devices"):
+                    s.head["devices"] = devices
+                    self._config(s, {**s.head.get("config_now", {}), **devices})
+            s.events.extend(x for x in events if isinstance(x.get("kind"), str)
+                            and x["kind"] not in ("listen", "set", "clear", "mode", "resume", "push_gap", "hearing"))
+            del s.events[EVENTS_MAX:]
+            s.log.extend(log)
+            s.log_n += len(log)
+            del s.log[:-LOG_MAX]
+        self._soon(0 if a.get("flush") else WRITE_S)
+
     def put(self, a):
         sid = self._id(a)
         rows, events, log, head = a.get("rows", []), a.get("events", []), a.get("log", []), a.get("head", {})
@@ -77,6 +244,8 @@ class Record:
                 s = self._sessions[sid] = _Session(sid)
                 while len(self._sessions) > KEEP:
                     self._sessions.pop(next(iter(self._sessions)))
+            if s.active:
+                raise ValueError("engine record")
             s.partial = False
             n = len(s.rows)
             for i, _ in sorted(rows, key=lambda x: x[0]):
@@ -117,6 +286,8 @@ class Record:
                 while len(self._sessions) > KEEP:
                     self._sessions.pop(next(iter(self._sessions)))
             s.rows += [{} for _ in range(i + 1 - len(s.rows))]
+            if s.active:
+                row["_rev"] = s.rows[i].get("_rev", 0) + 1
             s.rows[i] = row
             s.mine.add(i)
         if sid != self.last:
@@ -167,7 +338,7 @@ class Record:
         """The record as it stands: its own lists, of rows that are replaced, never changed."""
         with self._lock:
             s = self._sessions.get(sid)
-            return None if s is None else {**s.head, "events": list(s.events), "rows": list(s.rows), "log": list(s.log)}
+            return None if s is None else {**s.head, "saved": self._engine.clock.wall_ms(), "events": list(s.events), "rows": list(s.rows), "log": list(s.log)}
 
     def log_n(self, sid):
         """How many log lines the session has had, dropped ones too."""

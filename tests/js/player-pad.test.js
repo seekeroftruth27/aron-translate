@@ -5,7 +5,7 @@
 import {test, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, FakeAudio} from './browser.js';
-import {caps} from '../../app/static/operator/caps.js';
+import {playback} from './playback.js';
 import * as P from '../../app/static/operator/player.js';
 import {mp3, b64, SONIOX, ELEVEN} from './helpers.js';
 
@@ -20,9 +20,9 @@ beforeEach(()=>{
   Object.assign(P.AU,{el:null,ms:null,sb:null,q:[],started:false,broken:false,clipStart:true,tail:false,frame:null});
   if(P.AU.padTimer){ clearTimeout(P.AU.padTimer); P.AU.padTimer=0; }
   P.resetAudioTickets();
-  caps.el_voice_mode='clauses'; target=0;
+  playback(); target=0;
 });
-const set=({queued, clauses})=>{ if(queued!=null) target=queued; if(clauses!=null) caps.el_voice_mode=clauses?'clauses':''; };
+const set=({queued, clauses})=>{ if(queued!=null) target=queued; if(clauses!=null) playback(clauses); };
 const feed=(last=false, bytes=mp3(SONIOX))=>{ if(!P.AU.el) P.AU.el=audio(); P.enqueueAudio(b64(bytes), last, null); };
 const padWait=()=>{ const t=B.timers.find(t=>t.id===P.AU.padTimer); return t?Math.round(t.at-B.t):null; };
 function fire(){ const t=B.timers.find(t=>t.id===P.AU.padTimer); B.timers=B.timers.filter(x=>x!==t); t.fn(); }

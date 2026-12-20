@@ -1,12 +1,14 @@
 """The operator's settings: one schema, one copy (V3-DESIGN.md §11). Pure: the server
 loads and saves; this says what is valid and holds what is current.
 
-A setting never chosen is absent, and the page's own default stands (some defaults
-come from .env by way of /caps).
+The live service resolves defaults from the installation before the first tab opens.
 """
 import re
 
-LANGS = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?(,[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?")
+from .pipeline.model import MAX_LANGS
+
+LANG = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+LANGS = re.compile(rf"{LANG.pattern}(,{LANG.pattern}){{0,{MAX_LANGS - 1}}}")
 FLAGS = {"router": "ct_router", "webstream": "ct_webstream", "ppstream": "ct_ppstream"}   # in the file's `keys`
 
 
@@ -46,18 +48,39 @@ def _names(v):
     return [_text(32)(x) for x in v]
 
 
+def _codes(v):
+    """Languages, each at most once: those of the service that something is on for."""
+    if not isinstance(v, list) or len(v) > MAX_LANGS:
+        raise ValueError("up to five languages")
+    out = []
+    for x in v:
+        if not isinstance(x, str) or not LANG.fullmatch(x):
+            raise ValueError("a language code")
+        if x not in out:
+            out.append(x)
+    return out
+
+
 SCHEMA = {
     "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
     "wallWps": _num(0, 1000), "wallDwell": _num(0, 10000), "wallHighlight": _num(1, 12),
-    "wallLines": _num(1, 12),
+    "wallLines": _num(1, 12), "wallBands": _num(1, 5, {1, 2, 3, 4, 5}),
     "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
-    "langs": _text(32, LANGS), "autoFlip": _bool, "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
+    "langs": _text(64, LANGS), "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
     "autoPrayer": _bool,
     "attendant": _bool, "tts": _bool, "ttsProv": _text(64), "elVoice": _text(), "sxVoice": _text(),
     "speed": _num(70, 120), "voiceDelay": _num(6, 12), "exprTags": _bool, "voiceSteady": _bool, "ears": _names,
     "voiceFit": _text(16, choices={"condense", "luna", "late"}), "voiceprintMatch": _bool,
     "cloneAccent": _bool, "cloneStrength": _text(16, choices={"light", "medium", "strong"}),
     "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool, "ppstream": _bool,
+    # Under each language's tag: its captions on the website, and its speech for phones.
+    "webText": _codes, "webSpeech": _codes,
+    # Languages on request (aron/asks.py): a phone on the website may ask for one; one asked for
+    # joins without the operator; the languages that are here because a phone asked.
+    "webAsk": _bool, "webAskAuto": _bool, "webAsked": _codes,
+    # The projector's picture: the id /wallpaper gave it, "" for none (aron/wallpaper.py).
+    "wallpaper": _text(16, re.compile(r"[0-9a-f]{0,16}")),
+    "wallStrip": _bool,            # a dark band behind the captions, opt-in: other software may draw one
 }
 NULLABLE = {"voiceDelay"}          # null: back to the server's own
 
@@ -96,6 +119,8 @@ def migrate(settings, keys=None):
             pass
     if s.get("pace") in (0, "0"):                              # that stop left the menu; it cut like Pronto
         s["pace"] = 1
+    if s.get("wallBands") in (4, "4") and not s.get("targetsOnly"):
+        s["wallBands"] = 5
     model = s.get("model")
     if isinstance(model, str) and model.endswith("+hears"):
         model = model[:-6]
@@ -107,6 +132,12 @@ def migrate(settings, keys=None):
     for k, old in FLAGS.items():
         if isinstance(keys, dict) and keys.get(old) is not None:
             s[k] = str(keys[old]) == "1"
+    # Before each language had its own (2026-12-14), one Web switch sent every language's captions,
+    # and the voice's speech with them while it spoke.
+    if "webText" not in s and s.get("webstream") is True and isinstance(s.get("langs"), str):
+        s["webText"] = s["langs"].split(",")
+        if "webSpeech" not in s and s.get("tts") is True:
+            s["webSpeech"] = s["langs"].split(",")
     out = {}
     for k, v in s.items():
         try:
@@ -119,7 +150,7 @@ def migrate(settings, keys=None):
 def to_file(values, at):
     """The file's shape, which an older version reads too."""
     s = {k: v for k, v in values.items() if k not in FLAGS}
-    return {"at": at, "settings": {**s, "paceV": 2},
+    return {"at": at, "settings": {**s, "paceV": 2, "targetsOnly": True},
             "keys": {old: "1" if values[k] else "0" for k, old in FLAGS.items() if k in values}}
 
 
@@ -127,20 +158,45 @@ class Settings:
     """The copy that counts. set() is the engine thread's alone; `values` is replaced,
     never changed, so any thread may read it."""
 
-    def __init__(self, engine, saved, save):
+    def __init__(self, engine, saved, save, service=None):
         self._engine, self._save, self.watchers = engine, save, []
         saved = saved if isinstance(saved, dict) else {}
         self.values = migrate(saved.get("settings"), saved.get("keys"))
+        self.service = service
+        if service:
+            self.values = service.resolve(self.values)
+        self._snapshot = self._state(self.values)
         self.at = saved.get("at") or 0
         engine.command("settings.set", lambda args: self.set(check(args.get("changes"))))
-        engine.snapshot("settings", lambda: {"values": self.values})
+        engine.snapshot("settings", self.snapshot)
+
+    def _state(self, values):
+        if not self.service:
+            return {"values": values}
+        self.plan = self.service.plan(values)
+        return {"values": values, "menu": self.service.menu, "plan": self.service.operator(self.plan)}
+
+    def snapshot(self):
+        return self._snapshot
+
+    def refresh_xai(self, models):
+        """Refresh the choices on the engine thread without changing or saving a live service."""
+        if not self.service.refresh_xai(models, self.values["model"]):
+            return
+        self._snapshot = self._state(self.values)
+        self._engine.hub.publish("settings", "settings.changed", {
+            "changes": {}, "menu": self.service.menu, "plan": self._snapshot["plan"]})
 
     def set(self, changes):
+        if self.service:
+            changes = self.service.resolve({**self.values, **changes}, changes)
         new = {k: v for k, v in changes.items() if k not in self.values or self.values[k] != v}
         if not new:
             return
         self.values, self.at = {**self.values, **new}, self._engine.clock.wall_ms()
-        self._engine.hub.publish("settings", "settings.changed", {"changes": new, "by": self._engine.by})
+        self._snapshot = self._state(self.values)
+        self._engine.hub.publish("settings", "settings.changed", {"changes": new, "by": self._engine.by,
+                                 **({"plan": self._snapshot["plan"]} if self.service else {})})
         self._save(to_file(self.values, self.at))
         for fn in self.watchers:
             fn(self.values)

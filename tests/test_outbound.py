@@ -227,10 +227,7 @@ class Sockets(Case):
         for s in (fake, httpd):
             threading.Thread(target=s.serve_forever, daemon=True).start()
             self.addCleanup(s.shutdown)
-        hello = {"hints": ["en", "ro"], "translate_to": "auto", "sample_rate": 16000,
-                 "engine": {"client": "A", "session": "s-outbound", "first": True, "resumed": False, "seq": 0, "rows": 0, "caps": 0,
-                            "home": "", "langs": ["en", "ro"], "model": "none-fast", "router": False, "auto_flip": True,
-                            "min_chars": 25, "ears": [], "voice": {"on": False}, "out": {}}}
+        hello = {"client": "A", "sample_rate": 16000}
         with mock.patch.object(srv, "SONIOX_WS_URL", "ws" + host.url[4:]), mock.patch.object(srv, "HAS_SONIOX_KEY", True), \
                 mock.patch.dict(os.environ, {"SONIOX_API_KEY": KEY}), mock.patch.object(srv, "_page_gone_later", lambda gen: None):
             with connect(f"ws://127.0.0.1:{httpd.server_port}/stt-stream") as page:

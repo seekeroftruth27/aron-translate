@@ -89,3 +89,7 @@ class Dispatched:
             return True, None
         self._newest = [(text, start, stop), *self._newest][:DISPATCH_MEMORY]
         return False, (start - before[2]) / 1000 if before else None
+
+    def forget(self, texts):
+        """These were never translated: they may come again."""
+        self._newest = [d for d in self._newest if d[0] not in texts]

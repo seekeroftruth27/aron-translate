@@ -12,6 +12,7 @@ from collections import deque
 import soundfile as sf
 
 import languages
+from aron.pipeline.model import MAX_LANGS
 from translate_claude import SOURCE_LANGUAGES
 from witness_align import (packet_state as witness_state, reaches_end as witness_reaches_end,
                            stale as witness_stale)
@@ -43,12 +44,14 @@ EARS_ENABLED = os.environ.get("CT_EARS", "1").strip().lower() not in ("0", "fals
 
 
 def parse_hints(raw):
-    """Normalize a language-hint request into a list of at most two valid codes.
+    """Normalize a language-hint request into a list of at most five valid codes.
 
     Accepts a list, a comma-separated string, or a single code; "auto" and
     anything not in SOURCE_LANGUAGES is dropped, as are duplicates. The result's
     LENGTH is what the rest of the pipeline switches on: 0 = auto-detect,
-    1 = a pinned one-way hint, 2 = a bilingual pair with automatic direction."""
+    1 = a pinned one-way hint, 2 = a bilingual pair with automatic direction,
+    3 to 5 = the room's languages, each translated into all the others (Soniox
+    only hears them: the translators write every caption)."""
     if isinstance(raw, str):
         raw = raw.split(",")
     elif not isinstance(raw, (list, tuple)):
@@ -58,7 +61,7 @@ def parse_hints(raw):
         code = str(h or "").strip().lower()
         if code and code != "auto" and code in SOURCE_LANGUAGES and code not in out:
             out.append(code)
-    return out[:2]
+    return out[:MAX_LANGS]
 
 
 def _soniox_lang_config(hints):
@@ -410,7 +413,7 @@ def soniox_auth():
 
 
 def _soniox_config(hello):
-    """What Soniox is told when one of the page's streams opens, from the page's first message:
+    """What Soniox is told when one of the page's streams opens, from the recognition plan:
     (config, hints, sample rate, how the log names it). The key is not in it: it goes with the
     connection (soniox_auth), the only way Soniox takes it from 15 January 2027."""
     hints = parse_hints(hello.get("hints") or hello.get("source"))
@@ -430,7 +433,7 @@ def _soniox_config(hello):
         "enable_endpoint_detection": True,   # '<end>' tokens mark phrase boundaries
     }
     config.update(_soniox_lang_config(hints))
-    if endpoint_ms:                          # the page's SX_ENDPOINT_MS (3 s) -> endpoint delay
+    if endpoint_ms:                          # recognition plan (3 s) -> endpoint delay
         config["max_endpoint_delay_ms"] = max(500, min(3000, endpoint_ms))
     # The two detector knobs, off by default so the stream is byte-identical to
     # what it was before they existed -- which is what makes an A/B honest.
@@ -441,7 +444,8 @@ def _soniox_config(hello):
     # With a PAIR, Soniox's own two_way mode translates in whichever direction it
     # hears, which is why a direction flip never needs the socket re-handshaking
     # the way the one-way target does -- the config is already symmetric.
-    if translate_to and len(hints) == 2:
+    # The engine's plan says which (pair); the v2 page's hello meant it by two hints.
+    if translate_to and len(hints) == 2 and hello.get("pair", True):
         config["translation"] = {"type": "two_way",
                                  "language_a": hints[0], "language_b": hints[1]}
     elif (translate_to and translate_to != "auto" and [translate_to] != hints

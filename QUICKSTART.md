@@ -3,8 +3,7 @@
 > New to Áron? The illustrated step-by-step guide is **[QUICKSTART.pdf](QUICKSTART.pdf)**.
 > This page is the operator's reference.
 
-Everything runs in the cloud — there's nothing to install beyond Python, and no
-special hardware. Two audiences: **A. Operators** (machine is already set up —
+Áron runs on the local computer and connects to cloud speech and translation providers. Two audiences: **A. Operators** (machine is already set up —
 just run it) and **B. New machine** (standing it up from scratch).
 
 ---
@@ -15,9 +14,8 @@ just run it) and **B. New machine** (standing it up from scratch).
    builds the Python env on first run, and the browser opens at
    `http://localhost:5000`. *(On other platforms: `python app/server.py` — see
    section B.)*
-2. Pick a **Translate into** language (stage 2). This is fixed for the whole
-   session — every segment, in whatever language it's spoken, is translated
-   into this one target.
+2. Choose one to five **target languages** using the tags beside the transcript.
+   Áron detects the speaker's language automatically. You can change targets during a service.
 3. Click **Start Listening** (or press Space). The button turns red.
 4. Speak, in any supported language. The **Original** panel fills as it's
    transcribed; the **Translation** panel fills with the chosen target
@@ -27,13 +25,18 @@ just run it) and **B. New machine** (standing it up from scratch).
    key already covers Soniox's voices).
 6. To stop: click **Stop**, then close the console window.
 
-What a service needs is in one row: **Start listening**, **Translate into**,
+The ribbon has **Start listening**, a read-only **Source** indicator,
 **Mic** (mute it for music), **Speak**, **Project**, **Clear wall** and, last,
 **Settings**, which holds everything else by pipeline stage: **1 Listen** (input / gain / **Pace** / **Gate music** and its **Talk over music** /
 **Extra ears**), **2 Translate** (**Model** and the **Decision Router**), **3
-Wall** (the projector's knobs, web captions, ProPresenter) and **4 Voice**. The
+Wall** (the projector's knobs, its wallpaper and dark strip, ProPresenter) and **4 Voice**. The
 lights across the top show each link of the pipe at a glance; **Download**
 (the session record, the spoken audio) sits beside them.
+
+**The languages** are the tags beside the transcript, up to five: **+** adds one, and the tag
+picked shows its column. Its header opens its own **Projector** and turns its **Website**
+captions and **Speech on phones** on and off; its settings hold its projector's address and
+**Remove**.
 
 **The health light** appears beside the name when anything is wrong anywhere in
 the pipe (nothing wrong, no light): amber is worth a look, red is broken — and red
@@ -57,11 +60,12 @@ One entry uses no model at all and captions Soniox's own translation:
 than any model path, and nothing on the wall changes once shown — but Soniox
 translates Romanian idioms word for word. Nothing is spoken under it.
 
-- **Source language** is an accuracy *hint* for Soniox, not a restriction —
-  leave it on **Auto-detect** (the default) unless you know only one language
-  will be spoken and want to pin it for slightly better accuracy. Soniox
-  streams continuously and marks phrase ends itself (lowest latency); if
-  the stream ever fails, the light says why and it reconnects until it is back.
+- **Source** always follows the speaker. Choose EN and ES to translate Romanian into
+  both. When the speaker switches to English, only Spanish needs a translation.
+  The first remaining tag supplies the room voice when supported. **none, fast** and
+  the Decision Router open only the Soniox streams someone needs: EN and ES share one,
+  translating both ways. A guest speaking a language you did not select gets one
+  stream per target until they finish.
 - **Text-to-speech** shows ElevenLabs controls: a **Voice** dropdown (from
   your ElevenLabs account — one voice covers every target language, since
   ElevenLabs' multilingual voices speak whatever language the text is in), an
@@ -118,15 +122,13 @@ panel (engine/capability status + a live event log, with a Copy button), and
 (or `W`) wipes only what the room is reading — projector, website, ProPresenter —
 and keeps the transcript.
 
-Settings — including your **Source language** and **Translate into** picks —
-are remembered between sessions — in the browser and on the server too
-(`operator-settings.json` in the recordings folder), so a different browser,
-a private window or a cleared cache still opens on your settings.
+The server saves target languages and service settings in `operator-settings.json`
+in the recordings folder. The input device, gain and playback device stay in this browser.
 
 ### If the page closes mid-service
 
-The operator page runs the service: it listens to the microphone, asks for each
-translation and plays the voice. **Closing it (or the browser) stops the
+The operator page captures audio and plays the voice. The engine manages recognition
+and translation. **Closing it (or the browser) stops the
 translation.** The black console window — the server — keeps running, and the
 projector and website keep the last captions on screen (the projector fades
 them after 15 s of silence). Keep the page open for the whole service; you can
@@ -158,7 +160,8 @@ What comes back:
 
 What does not: anything said while the page was closed was never heard, so it is
 not translated. Restored rows are text only — no ▶ replay and no editing. After
-more than 20 minutes away, or a server restart, the page starts a new service.
+more than 20 minutes away the page starts a new service. Recovery after restarting
+the server requires a saved record or a listening page that still has the transcript.
 Only a session a page has left is picked up: a second tab opened beside a page
 that is still running starts on its own.
 

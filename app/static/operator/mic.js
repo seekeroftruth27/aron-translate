@@ -5,7 +5,7 @@ import {$, autoModeBox, autoPrayerBox, hearChip, micAutoBtn, modeInd, musicGateS
 import {chan} from './chan.js';
 import {log} from './diag.js';
 import {renderLights} from './lights.js';
-import {saveSettings, setApplying} from './settings.js';
+import {saveSettings} from './settings.js';
 import {listening} from './listen.js';
 import {jEvent} from './record.js';
 
@@ -41,8 +41,6 @@ function micAsk(name,args,show){
   });
   return true;
 }
-// A Gate switched here. Switched in another window, the server has it already.
-function micGates(){ return setApplying ? micOnChan() : micAsk('gates.set',{music:autoMode,prayer:autoPrayer}); }
 export function micListen(on){
   if(!chan.live) micOwn=true;
   else if(!on) chan.cmd('listen.stop',{t:performance.now()}).catch(()=>{});
@@ -52,7 +50,7 @@ export function micListen(on){
 function micTell(fresh){
   if(micTelling) return;
   micTelling=true; micOwn=false;
-  chan.cmd('listen.start',{t:performance.now(),gates:{music:autoMode,prayer:autoPrayer},
+  chan.cmd('listen.start',{t:performance.now(),
       ...(fresh?{}:{mic:{...micNow(),since:lastModeAt}})})
     .then(()=>true,e=>{ if(e.message!=='no answer'){ log('warn','Mic: '+e.message); return false; } micOwn=true; return true; })
     .then(again=>{ micTelling=false; if(again) micSettle(); });
@@ -133,9 +131,7 @@ export const MODE_LABEL={speaking:'Speaking',singing:'Music',prayer:'Prayer'};
 // What the target cell says when the gate held a unit. Phrased as a state of the
 // room, not as an error -- see .line.tgt.skip.
 export let serviceMode='speaking';
-// May the detector move the mode by itself? A MODE, exactly like autoFlip on the
-// direction control -- and like it, the manual action stays live while it is on,
-// so an operator correcting a bad call has nothing to remember to switch back.
+// The music gate can move the microphone mode. Manual mute remains available.
 // Persisted (the operator's standing preference), unlike serviceMode itself.
 export let autoMode=false;
 // The same, for the prayer detector (Gate prayer, experimental). Separate, so a
@@ -305,7 +301,7 @@ modeInd.addEventListener('click',()=>{
 });
 autoModeBox.addEventListener('change',()=>{
   autoMode=autoModeBox.checked;
-  const srv=micGates();
+  const srv=micOnChan();
   saveSettings();
   renderModeUI();
   log('info','gate music '+(autoMode
@@ -319,7 +315,7 @@ autoModeBox.addEventListener('change',()=>{
 });
 autoPrayerBox.addEventListener('change',()=>{
   autoPrayer=autoPrayerBox.checked;
-  const srv=micGates();
+  const srv=micOnChan();
   saveSettings();
   renderModeUI();
   log('info','gate prayer '+(autoPrayer

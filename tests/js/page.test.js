@@ -9,6 +9,13 @@ import {B, tick, settle, OPERATOR} from './browser.js';
 const CAPS={languages:{en:'English', ro:'Romanian'}, target_languages:['en','ro'], heard_languages:['en','ro'],
             tts:true, stt:true, stt_stream:true, tts_providers:[{id:'soniox'}]};
 before(async()=>{
+  localStorage.setItem('ct_settings',JSON.stringify({rec:false,attendant:true,langs:'ro',autoFlip:false}));
+  CAPS.record=true; CAPS.record_on=true;
+  CAPS.initial_settings={values:{langs:'en',rec:true,attendant:false,model:'none-fast',ttsProv:'soniox'},
+                         menu:{max_targets:5,models:[{id:'none-fast',label:'native',provider:'Soniox'},
+                                                    {id:'other',label:'Another model',provider:'Vendor'}],
+                               voices:[{id:'soniox',label:'Soniox v2',provider:'soniox'}]},
+                         plan:{native:true,all_native:true,models:['none-fast'],targets:['en','ro'],voice:{fit:'late',languages:['en']}}};
   B.answer=url=>url.startsWith('/caps') ? CAPS : undefined;
   await import('../../app/static/operator/main.js');
   await settle(); tick(100); await settle();
@@ -21,9 +28,16 @@ test('every module is in window.aron', ()=>{
 
 test('it asks the server what it offers, then opens its socket', ()=>{
   const asked=B.fetches.map(f=>f.method+' '+f.url.split('?')[0]);
-  for(const u of ['GET /caps', 'GET /session/resume', 'POST /verse']) assert.ok(asked.includes(u), u);
+  for(const u of ['GET /caps', 'GET /session/resume']) assert.ok(asked.includes(u), u);
+  assert.equal(asked.some(u=>u==='POST /verse'||u==='POST /record'),false);
+  assert.ok(B.fetches.some(c=>c.url==='/caps?view=operator'));
+  assert.equal(window.aron.recording.recBox.checked,true);
   assert.deepEqual(B.sockets.map(s=>s.url), ['ws://localhost:5000/ws']);
   assert.deepEqual(window.aron.languages.langs, ['en']);
+  const {modelSel}=window.aron.dom;
+  assert.deepEqual([...modelSel.options].map(o=>[o.value,o.textContent,o.disabled]),
+                   [['none-fast','native',false],['other','Another model',true]]);
+  assert.equal(window.aron.voice.ttsProvider(),'soniox');
 });
 
 test('Project and Help open their pages', ()=>{
@@ -36,4 +50,104 @@ test('keys: 2 mutes the Mic, 1 unmutes it', ()=>{
   const key=k=>document.dispatchEvent(new KeyboardEvent('keydown', {key:k, bubbles:true, target:document.body}));
   key('2'); assert.equal(window.aron.mic.serviceMode, 'singing');
   key('1'); assert.equal(window.aron.mic.serviceMode, 'speaking');
+});
+
+const socket=()=>B.sockets.filter(w=>w.url.endsWith('/ws')).at(-1);
+const commands=()=>socket().sent.map(x=>JSON.parse(x)).filter(m=>m.type==='cmd');
+function welcome(epoch){
+  socket().up();
+  socket().say({type:'welcome',epoch,seq:0,role:'operator'});
+  socket().say({type:'snapshot',topic:'settings',seq:0,data:CAPS.initial_settings});
+  tick(0);
+}
+
+test('initial load is read-only, gates and wall each send one ordered delta and gain stays local',async()=>{
+  const {dom, outputs}=window.aron;
+  const firstOption=dom.modelSel.options[0];
+  welcome('run1');
+  assert.equal(dom.modelSel.options[0],firstOption,'the matching snapshot keeps the original menu');
+  assert.deepEqual(commands(),[]);
+  dom.gainEl.value='6'; dom.gainEl.dispatchEvent(new Event('input'));
+  assert.equal(JSON.parse(localStorage.getItem('ct_audio')).gain,'6');
+  dom.autoModeBox.checked=true; dom.autoModeBox.dispatchEvent(new Event('change'));
+  outputs.wallLines.value='2'; outputs.wallLines.dispatchEvent(new Event('change'));
+  assert.deepEqual(commands().map(m=>[m.name,m.args.changes]),[['settings.set',{autoMode:true}]]);
+  socket().say({type:'settings.changed',seq:1,data:{changes:{autoMode:true}}});
+  socket().say({type:'ack',ok:true,cid:commands()[0].cid});
+  await settle();
+  assert.deepEqual(commands().slice(1).map(m=>[m.name,m.args.changes]),[['settings.set',{wallLines:'2'}]]);
+  socket().say({type:'settings.changed',seq:2,data:{changes:{wallLines:2}}});
+  socket().say({type:'ack',ok:true,cid:commands()[1].cid});
+  await settle();
+  assert.equal(dom.$('pendingTargets').hidden,true);
+});
+
+test('a disconnected operator keeps an unsent choice through a new settings snapshot',async()=>{
+  const {dom,settings}=window.aron;
+  socket().drop();
+  dom.autoPrayerBox.checked=true; dom.autoPrayerBox.dispatchEvent(new Event('change'));
+  assert.equal(dom.$('pendingTargets').hidden,false);
+  tick(250);
+  CAPS.initial_settings.values.autoPrayer=false;
+  welcome('run2');
+  assert.equal(dom.autoPrayerBox.checked,true);
+  assert.deepEqual(commands().map(m=>m.args.changes),[{autoPrayer:true}]);
+  socket().say({type:'ack',ok:false,cid:commands()[0].cid,error:'refused'});
+  await settle();
+  assert.equal(dom.autoPrayerBox.checked,false);
+  assert.deepEqual(settings.setTodo,{});
+  assert.equal(dom.$('pendingTargets').hidden,true);
+});
+
+test('after an engine restart, wait for its record count before sending the tail',async()=>{
+  const {record,chan:{chan}}=window.aron;
+  const session='session-2026-12-16_12-00-00';
+  record.adoptSession({session,client:chan.client,started:1234});
+  record.J.rows=Array.from({length:123},(_,i)=>({n:i+1,src:'Text'}));
+  socket().drop(); tick(250); welcome('run3');
+  assert.ok(record.needsRecovery());
+  await assert.rejects(record.recoverSession(),/snapshot/);
+  socket().say({type:'snapshot',topic:'transcript',seq:0,data:{state:{listening:false},recovery:{id:session,rows:120}}});
+  const done=record.recoverSession();
+  for(const [index,offset,count] of [[0,20,100],[1,120,3]]){
+    const m=commands()[index];
+    assert.deepEqual([m.name,m.args.id,m.args.offset,m.args.rows.length],['record.recover',session,offset,count]);
+    socket().say({type:'ack',ok:true,cid:m.cid});
+    await settle();
+  }
+  await done;
+  assert.equal(record.needsRecovery(),false);
+});
+
+test('changes made while waiting for an acknowledgement retain the newest edit',async()=>{
+  const {outputs:{wallLines},settings}=window.aron;
+  const change=v=>{ wallLines.value=v; wallLines.dispatchEvent(new Event('change')); };
+  const accepted=(seq,value)=>socket().say({type:'settings.changed',seq,data:{changes:{wallLines:value}}});
+  change('3');
+  const first=commands().at(-1);
+  assert.deepEqual(first.args.changes,{wallLines:'3'});
+  accepted(1,3);
+  change('2');
+  accepted(2,1);    // another page changed it before this one received its acknowledgement
+  socket().say({type:'ack',ok:true,cid:first.cid});
+  await settle();
+  const last=commands().at(-1);
+  assert.deepEqual(last.args.changes,{wallLines:'2'});
+  assert.equal(wallLines.value,'2');
+  accepted(3,2);
+  socket().say({type:'ack',ok:true,cid:last.cid});
+  await settle();
+  assert.equal(settings.setSrv.wallLines,2);
+  assert.deepEqual(settings.setTodo,{});
+});
+
+test('a background model list updates available choices without changing the selected model',()=>{
+  const {dom:{modelSel},settings}=window.aron;
+  const before=commands().length, selected=modelSel.value;
+  const menu={...settings.menu,models:[...settings.menu.models,{id:'grok-new',label:'Grok',provider:'xAI'}]};
+  const plan={...settings.plan,models:[...settings.plan.models,'grok-new']};
+  socket().say({type:'settings.changed',seq:4,data:{changes:{},menu,plan}});
+  assert.equal(modelSel.value,selected);
+  assert.equal([...modelSel.options].find(o=>o.value==='grok-new').disabled,false);
+  assert.equal(commands().length,before);
 });

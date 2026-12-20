@@ -10,12 +10,13 @@ import {J} from './record.js';
 const LOG=[], LOG_MAX=300;
 export let diagOpen=false;
 const J_LOG_MAX=10000;
-export function log(level,msg){
+export function log(level,msg,local=true){
   const e={t:new Date().toLocaleTimeString(),level:level||'info',msg};
   LOG.push(e); if(LOG.length>LOG_MAX) LOG.shift();
-  J.logN++;
-  J.log.push({at:Date.now(),level:e.level,msg}); if(J.log.length>J_LOG_MAX) J.log.shift();
-  J.dirty=true;
+  if(local){
+    J.log.push({at:Date.now(),level:e.level,msg}); if(J.log.length>J_LOG_MAX) J.log.shift();
+    J.dirty=true;
+  }
   if(diagOpen) appendLogLine(e);
 }
 function appendLogLine(e){

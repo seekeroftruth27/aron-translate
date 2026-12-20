@@ -1,53 +1,18 @@
 // The voice: which service and model speak, the voices on offer, and the soundcheck capture
 // that clones the speaker.
 import {$, cloneAccent, cloneCapture, cloneDel, cloneMsgBox, cloneStrength, cloneTest, deviceSel, elVoice,
-        exprTags, speedEl, sxVoice, ttsProv, voiceFit} from './dom.js';
+        sxVoice, ttsProv, voiceFit} from './dom.js';
 import {log} from './diag.js';
 import {clearLocal, localIssue} from './health.js';
 import {caps, LANG_NAMES} from './caps.js';
 import {langs, renderLangUI} from './languages.js';
-import {renderStrip, saveSettings, settingsFilled} from './settings.js';
+import {plan, renderStrip, saveSettings, settingsFilled} from './settings.js';
 import {playB64} from './transcript.js';
-import {clauseMode, voiceLag} from './player.js';
-import {matchOn, printOfClip, reflectMatch, savePrint, voicesChanged, vpState} from './speaker.js';
+import {clauseMode} from './player.js';
+import {printOfClip, reflectMatch, savePrint, voicesChanged, vpLoad, vpState} from './speaker.js';
 
-// One Speech menu names the service and its model together: 'soniox' (Soniox
-// v2), 'eleven_v4' or 'eleven_v4_turbo'. The older ElevenLabs models left it
-// 2026-10-28; the prices are on the website now, not in the menu.
-export const TTS_CHOICES={soniox:'Soniox v2', eleven_v4:'ElevenLabs v4', eleven_v4_turbo:'ElevenLabs v4 Turbo'};
-export function ttsProvider(){ return ttsProv.value==='soniox' ? 'soniox' : 'elevenlabs'; }
-export function elModelId(){ return ttsProv.value.startsWith('eleven_') ? ttsProv.value : 'eleven_v4_turbo'; }
-export function sxModelId(){ return caps.sx_tts_model||'tts-rt-v2'; }
-// Stream, Expression, Stability and Tighten pauses are set in .env (CT_EL_STREAM,
-// CT_EL_EXPRESSION, CT_EL_STABILITY, CT_SX_TIGHTEN); /caps reports them. Eleven
-// v4 and v4 Turbo take no other knob, so Speed is Soniox's alone.
-function sxSettings(){ return {speed:speedEl.value/100}; }
-// The per-request TTS block, identical for the live stream and for Replay so
-// a replayed line is spoken exactly the way the live one was.
-export function ttsParams(){
-  return {tts_provider:ttsProvider(),
-          vs:{}, el_voice:elVoice.value, el_model:elModelId(),
-          // the continuous voice (Stream): how far behind the captions it is, so
-          // the server can hold sentences for more context while the room is
-          // still hearing older audio
-          voice_lag:+voiceLag().toFixed(2),
-          // the clauses voice: a delivery tag per sentence (Settings › Voice), opt-in
-          voice_tags:!!(exprTags&&exprTags.checked),
-          // the clauses voice far behind him: Settings › Voice › When behind (aron/tts.py _fit)
-          voice_fit:voiceFitMode(),
-          // Settings › Voice › Voiceprint match: a captured speaker's lines in his voice (aron/speaker.py)
-          voiceprint_match:matchOn(),
-          sx:sxSettings(), sx_voice:sxVoice.value, sx_model:sxModelId()};
-}
-// Settings › Voice › When behind, as the server's keys allow it (caps.voice_fit): shortening needs
-// an Anthropic key (Sonnet) or an OpenAI one (Terra); leaving out what matters least needs Luna's
-// (OpenAI). Without them the choice falls back a step, and the help line says so.
-export function voiceFitMode(){
-  const want=voiceFit?voiceFit.value:'condense', f=caps.voice_fit||{};
-  if(want==='condense'&&f.shorten) return 'condense';
-  if((want==='condense'||want==='luna')&&f.luna) return 'luna';
-  return 'late';
-}
+export function ttsProvider(){ return ttsProv.selectedOptions[0]?.dataset.provider||''; }
+export function voiceFitMode(){ return plan.voice?.fit||'late'; }
 export function reflectFit(){
   if(!voiceFit) return;
   const f=caps.voice_fit||{}, opt=v=>voiceFit.querySelector('option[value="'+v+'"]');
@@ -66,13 +31,7 @@ export function reflectFit(){
 export function reflectTtsProvider(){
   const sx = ttsProvider()==='soniox';
   renderLangUI();   // the "no voice" marks follow the voice and its model
-  const clone=(caps.voice_clone_providers||[]).includes(ttsProvider());
-  // The accent pass is an ElevenLabs capability, not a universal one -- Soniox
-  // clones are the speaker exactly as captured -- so its controls appear only
-  // where they mean something rather than sitting greyed out.
-  const accent=clone && (caps.voice_clone_accent||[]).includes(ttsProvider());
-  // Expression tags: the clauses voice only (ElevenLabs or Soniox), and only with a model to choose them.
-  const expr=clauseMode() && (caps.voice_director||'off')!=='off';
+  const {clone,accent,expression:expr}=plan.voice||{};
   for(const [id,on] of [['elVoiceWrap',!sx],['speedWrap',sx],['delayWrap',clauseMode()],['steadyWrap',clauseMode()],['fitWrap',clauseMode()],['sxVoiceWrap',sx],['exprWrap',expr],
                         ['cloneWrap',clone],
                         ['cloneAccentWrap',accent],['cloneStrengthWrap',accent&&cloneAccent.checked]]){
@@ -167,6 +126,7 @@ export function captureClip(secs,onTick,ctl){
 export async function startVoiceCapture(){
   if(cloneBusy){ cloneRec && cloneRec.stop(); return; }   // second click = stop early
   cloneBusy=true; cloneMsg('');
+  const ready=vpLoad();
   cloneCapture.classList.add('on'); cloneCapture.querySelector('span').textContent='Stop';
   const reset=()=>{ cloneRec=null; cloneBusy=false;
                     cloneCapture.classList.remove('on'); cloneCapture.querySelector('span').textContent='Capture'; };
@@ -187,6 +147,7 @@ export async function startVoiceCapture(){
   // song or a quiet room has too little of him in it, and a clone of it would not sound like him
   // either (2026-12-06 19:26: half the take was the band).
   let vp=null;
+  await ready;
   if(vpState==='ready'){
     cloneMsg('checking the take…');
     try{ vp=await printOfClip(clip.samples,clip.rate); }catch(err){ log('warn','voiceprint: '+err.message); }
@@ -201,7 +162,7 @@ export async function startVoiceCapture(){
   const prov=ttsProvider();
   // The accent pass needs to know WHICH language to sound native in, and that
   // is the target language this service is being translated into.
-  const accent=(prov!=='soniox' && cloneAccent.checked && langs && langs.length) ? langs[0] : '';
+  const accent=(plan.voice?.accent && cloneAccent.checked && langs && langs.length) ? langs[0] : '';
   const q='/voice-clone?provider='+encodeURIComponent(prov)+'&name='+encodeURIComponent(name)
         + (accent ? '&accent='+encodeURIComponent(accent)+'&strength='+encodeURIComponent(cloneStrength.value) : '');
   cloneMsg(accent ? `uploading ${clip.seconds.toFixed(0)}s, then remixing the accent — this takes a minute…`
@@ -230,16 +191,12 @@ export async function startVoiceCapture(){
 }
 export async function testCapturedVoice(){
   const id=selectedCloneId(); if(!id) return;
-  const lang=(langs&&langs.length?langs[0]:'en');
-  const LINE={en:'Grace and peace to you from God our Father.',
-              ro:'Har și pace vouă de la Dumnezeu, Tatăl nostru.',
-              es:'Gracia y paz a vosotros de parte de Dios nuestro Padre.'};
   cloneTest.disabled=true; cloneMsg('speaking a test line…');
   try{
     const r=await fetch('/speak',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text:LINE[lang]||LINE.en,target_lang:lang,...ttsParams()})});
+      body:JSON.stringify({soundcheck:id})});
     const d=await r.json();
-    if(d.audio){ playB64(d.audio,d.mime); cloneMsg('played in '+(LANG_NAMES[lang]||lang)); }
+    if(d.audio){ playB64(d.audio,d.mime); cloneMsg('played in '+(LANG_NAMES[d.language]||d.language)); }
     else cloneMsg(d.error||'no audio',true);
   }catch(err){ cloneMsg('test failed: '+err.message,true); }
   finally{ cloneTest.disabled=false; }
@@ -295,7 +252,8 @@ export async function fetchVoices(provider,chosen){       // chosen: the operato
     if(v.description) o.title=v.description;
     sel.appendChild(o);
   }
-  sel.value=sel.dataset.want||'';                      // restore the saved pick if it still exists
+  const pick=sel.dataset.want || (sx ? d.default?.voice_id : '');
+  sel.value=pick||'';                                  // show the engine's default until explicitly changed
   if(sx && !sel.value) sel.selectedIndex=0;            // no "Default" to fall back to
   reflectCloneButtons();     // both rosters can contain captured voices now
   reflectMatch();

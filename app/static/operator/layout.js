@@ -22,7 +22,7 @@ themeToggleBtn.addEventListener('click',()=>{
 
 // ---- fitting the header and the ribbon to the window -----------------------
 // Half a screen is a normal place for this page, so neither row may break
-// unevenly. fitRibbon folds the ribbon one step at a time (f1-f4, see the CSS)
+// unevenly. fitRibbon folds the ribbon one step at a time (f1-f3, see the CSS)
 // until it fits in one line with FIT_SLACK to spare, and only with every step in
 // does it let the groups wrap. fitHeader gives the lights a line of their own
 // when they would not fit beside the name, and smaller pills if they need them. Both measure the real buttons, so a
@@ -32,7 +32,7 @@ themeToggleBtn.addEventListener('click',()=>{
 // and short form mid-service.
 const FIT_SLACK=24;
 const ribbonEl=document.querySelector('.ribbon'), topEl=document.querySelector('.top');
-const RIB_STEPS=['f1','f2','f3','f4'];
+const RIB_STEPS=['f1','f2','f3'];
 // The children's widths in one line, gaps included. Only while .measuring is on:
 // no wrapping and no shrinking, so each child shows the width it wants.
 function rowNeed(el){

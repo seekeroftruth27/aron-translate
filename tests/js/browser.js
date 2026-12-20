@@ -273,7 +273,7 @@ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:store(B
 Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:store(B.session)});
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{
   userAgent:'node', language:'en',
-  mediaDevices:{enumerateDevices:async()=>[], getUserMedia:async()=>new MediaStream(), addEventListener(){}},
+  mediaDevices:{enumerateDevices:async()=>B.devices||[], getUserMedia:async c=>B.openMic?B.openMic(c):new MediaStream(), addEventListener(){}},
   clipboard:{writeText:async t=>{ B.clipboard=t; }},
 }});
 
@@ -299,7 +299,7 @@ FakeSocket.CONNECTING=0; FakeSocket.OPEN=1; FakeSocket.CLOSING=2; FakeSocket.CLO
 globalThis.WebSocket=FakeSocket;
 
 // ---- audio
-class MediaStream{ getTracks(){ return [{stop(){}}]; } }
+class MediaStream{ constructor(id=''){ this.id=id; this.stopped=false; } getTracks(){ return [{stop:()=>{ this.stopped=true; }}]; } }
 globalThis.MediaStream=MediaStream;
 globalThis.HTMLMediaElement=class{ setSinkId(){ return Promise.resolve(); } };
 export class FakeAudio extends Elem{
@@ -326,7 +326,7 @@ class AudioCtx{
     this.audioWorklet={addModule:async u=>{ B.worklets=(B.worklets||[]).concat(u); }}; B.contexts=(B.contexts||[]).concat(this); }
   resume(){ this.state='running'; return Promise.resolve(); }
   close(){ this.state='closed'; return Promise.resolve(); }
-  createMediaStreamSource(){ return {connect:n=>n, disconnect(){}}; }
+  createMediaStreamSource(stream){ const n={stream, on:false, connect(x){ n.on=true; return x; }, disconnect(){ n.on=false; }}; B.sources=(B.sources||[]).concat(n); return n; }
   createGain(){ return {gain:{value:1}, connect:n=>n, disconnect(){}}; }
   decodeAudioData(){ return Promise.reject(new Error('no decoding in the stand-in')); }
 }

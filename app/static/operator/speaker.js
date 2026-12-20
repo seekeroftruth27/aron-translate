@@ -14,9 +14,8 @@ import {chan} from './chan.js';
 import {log} from './diag.js';
 import {caps} from './caps.js';
 import {setDot} from './lights.js';
-import {jEvent} from './record.js';
 import {yamOver, yamScores} from './sensors.js';
-import {saveSettings} from './settings.js';
+import {plan, saveSettings} from './settings.js';
 import {captureClip, ttsProvider} from './voice.js';
 
 const SR=16000, WIN=4*SR, HOP=2*SR, SCALE=256, LEARN_SECS=30, LEARN_MIN_S=12;
@@ -46,8 +45,13 @@ function startWorker(url){
     wk.postMessage({load:url, wasm:'/vad/'});
   });
 }
-export async function vpLoad(){
-  if(vpState==='ready' || vpState==='loading' || !caps.voiceprint) return;
+let loading;
+export function vpLoad(){
+  if(vpState==='ready' || !caps.voiceprint) return;
+  if(vpState!=='loading') loading=loadVoiceprint();
+  return loading;
+}
+async function loadVoiceprint(){
   vpState='loading';
   const url='/models/'+caps.voiceprint;
   try{
@@ -71,6 +75,8 @@ export async function vpStart(){
   reflectMatch();
   if(!caps.voiceprint) return;
   await refreshPrints();
+  // With nobody enrolled, load the model during the first Learn or Capture.
+  if(!speakers.length && !hearing.prints && !matchOn()) return;
   voicesChanged();
   await vpLoad();
 }
@@ -198,12 +204,10 @@ export async function voicesChanged(){
 }
 
 // ---- who is speaking: the server's word (the status part "hearing") ------------------------
-export function matchOn(){ const b=$('voiceprintMatch'); return !!(b&&b.checked&&caps.voiceprint); }
+export function matchOn(){ return !!plan.voice?.match; }
 export function takeHearing(v){
-  const was=hearing.who;
   hearing=v||{who:null, prints:0};
-  if(hearing.who!==was && (hearing.who||was))
-    jEvent('hearing',{who:hearing.who, id:hearing.id, score:hearing.score, match:matchOn()});
+  if(hearing.prints && vpState==='idle') vpLoad();  // a first speaker learned in another window
   reflectMatch();
 }
 export function reflectMatch(){
@@ -306,7 +310,7 @@ export function renderTable(force){
 export async function learnVoice(){
   const btn=$('printLearn');
   if(learnCtl){ learnCtl.stopped=true; learnCtl.stop&&learnCtl.stop(); return; }   // Stop: what was heard so far is used
-  if(vpState!=='ready'){ say('The voiceprint model is not loaded yet.'); return; }
+  const ready=vpLoad();
   learnCtl={};
   btn.classList.add('on'); btn.textContent='Stop';
   const recent=[];
@@ -326,9 +330,11 @@ export async function learnVoice(){
   try{
     btn.disabled=true;
     say('Making the voiceprint…');
+    await ready;
     const got=await printOfClip(clip.samples,clip.rate);
     if(!got.print){ say(`Only ${Math.round(got.speech_s)} s of speech in ${Math.round(got.of_s)} s (it needs ${LEARN_MIN_S} s): learn him again while he speaks.`); return; }
     const id=await savePrint(got,'learn',{});
+    if(!lists.soniox || !lists.elevenlabs) voicesChanged();
     const sp=speakers.find(x=>x.id===id), name=sp?sp.name:'';
     say(`Learned ${Math.round(got.speech_s)} s of speech, kept as ${name}. Type his name over it, and choose the voice that speaks for him.`);
     log('info','voiceprint learned: '+name+' ('+Math.round(got.speech_s)+' s of speech)');
@@ -340,6 +346,6 @@ export async function learnVoice(){
 }
 
 const box=$('voiceprintMatch');
-if(box) box.addEventListener('change',()=>{ reflectMatch(); saveSettings(); });
+if(box) box.addEventListener('change',saveSettings);
 $('ttsProv')?.addEventListener('change',reflectMatch);       // which column speaks
 $('printLearn')?.addEventListener('click',learnVoice);

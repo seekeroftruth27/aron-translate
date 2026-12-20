@@ -15,6 +15,7 @@ import * as record from './record.js';
 import * as recording from './recording.js';
 import * as layout from './layout.js';
 import * as languages from './languages.js';
+import * as lanes from './lanes.js';
 import * as mic from './mic.js';
 import * as lights from './lights.js';
 import * as attendant from './attendant.js';
@@ -27,7 +28,7 @@ import * as player from './player.js';
 import * as outputs from './outputs.js';
 import * as health from './health.js';
 
-window.aron={dom, chan, voice, status, transcript, diag, latency, record, recording, layout, languages, mic,
+window.aron={dom, chan, voice, status, transcript, diag, latency, record, recording, layout, languages, lanes, mic,
              lights, attendant, caps, settings, listen, sensors, speaker, player, outputs, health};
 
 // The caption strip is its own page, served at /projector (app/projector.html). The Project
@@ -53,7 +54,7 @@ document.addEventListener('keydown',e=>{
 // The server's settings come with the channel's snapshot (applySettings).
 try { layout.loadTheme(); } catch(e) { console.warn('loadTheme', e); }
 try { settings.loadSettings(); } catch(e) { console.warn('loadSettings', e); }
-try { attendant.renderAttendant(); attendant.sendAttendant(); } catch(e) { console.warn('attendant', e); }
+try { attendant.renderAttendant(); } catch(e) { console.warn('attendant', e); }
 // After loadSettings, so the badge shows the restored autoMode. The MODE itself
 // is always SPEAKING on load -- deliberately not persisted (see setServiceMode).
 mic.renderModeUI();
@@ -85,9 +86,8 @@ async function autostartFromUrl(){
   history.replaceState(null,'',location.pathname);
   // Wait for loadCaps (its languages fill in when /caps answers), up to 20 s.
   for(let i=0;i<100 && !Object.keys(caps.caps.languages||{}).length;i++) await new Promise(r=>setTimeout(r,200));
-  if(caps.caps.publish && dom.webStream && !dom.webStream.checked){
-    dom.webStream.checked=true; dom.webStream.dispatchEvent(new Event('change'));
-  }
+  try{ await chan.chan.cmd('service.scheduled',{}); }
+  catch(e){ diag.log('warn','Scheduled website captions: '+e.message); }
   if(listen.listening) return;
   diag.log('info','auto-start: starting to listen (scheduled)');
   await listen.start();

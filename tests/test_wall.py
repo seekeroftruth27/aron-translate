@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,6 +58,15 @@ class WallRules(unittest.TestCase):
         self.assertEqual(self.shown(), [("s1", "Peace to you.", True)])
         self.assertEqual(self.out.got, [("s1", "Peace to you.", "final")])     # a partial is the projector's alone
 
+    def test_a_language_learned_later_is_kept(self):
+        """With two languages a partial does not say its language, its final does: the projector of
+        one language alone (/projector?lang=ro) never showed it (2026-12-15)."""
+        self.put(1, "Peace ", "partial")
+        self.put(1, "Peace to you.", lang="en")
+        self.put(1, "Peace to you", "fix")
+        (seg,) = self.w.feed(-1)["segs"]
+        self.assertEqual((seg["text"], seg["lang"]), ("Peace to you", "en"))
+
     def test_a_fix_replaces_in_place(self):
         self.put(1, "One.")
         self.put(2, "two.")
@@ -98,6 +108,37 @@ class WallRules(unittest.TestCase):
         for i in range(1000):
             self.put(i + 1000, "x", lang="en")
         self.assertLessEqual(len(self.w._meta), wall.REMEMBER)
+
+    def test_each_band_keeps_its_own_and_says_which_it_is(self):
+        """Three languages or more: a caption's band and language go to the projectors with it."""
+        got = []
+        for i in range(wall.SEGS + 5):
+            self.put(2 * i + 1, f"en {i}", lang="en", band=0)
+            self.put(2 * i + 2, f"hu {i}", lang="hu", band=1)
+        segs = self.w.feed(-1)["segs"]
+        self.assertEqual([len([x for x in segs if x["band"] == b]) for b in (0, 1)], [wall.SEGS, wall.SEGS])
+        self.assertEqual(segs[-1], {"id": f"s{2 * wall.SEGS + 10}", "text": f"hu {wall.SEGS + 4}", "done": True, "band": 1, "lang": "hu"})
+        self.out.caption = lambda c, a: got.append(c)
+        self.put(500, "egy", lang="hu", band=1)
+        self.put(500, "Egy.", "fix")
+        self.assertEqual((got[1]["band"], got[1]["lang"]), (1, "hu"))
+        self.put(501, "one", lang="en")                    # two languages: its language, for /projector?lang=en
+        self.assertEqual(self.w.feed(-1)["segs"][-1], {"id": "s501", "text": "one", "done": True, "lang": "en"})
+
+    def test_a_captions_band_is_the_one_last_said(self):
+        """A language unticked while a line is coming: its bands move up. The wall kept the band it
+        first heard of, which no projector showed any more (2026-12-15)."""
+        self.put(1, "Jó ", kind="partial", lang="hu", band=3)
+        self.put(1, "Jó reggelt", lang="hu", band=2)
+        self.put(2, "Jó ", kind="partial", lang="hu", band=1)
+        self.put(2, "Jó estét", lang="hu")                 # two languages now, and the one band
+        self.assertEqual([(s["text"], s.get("band")) for s in self.w.segs], [("Jó reggelt", 2), ("Jó estét", None)])
+
+    def test_bands_are_a_pace_only_when_set(self):
+        self.w.set_pace({"wps": 8})
+        self.assertNotIn("bands", self.w.pace)
+        self.w.set_pace({"wps": 8, "bands": 9})
+        self.assertEqual(self.w.pace["bands"], wall.BANDS)
 
     def test_language_source_and_time_stay_with_a_fix(self):
         got = []
@@ -333,6 +374,14 @@ class Each(unittest.TestCase):
         p.clear()
         self.assertTrue(until(lambda: got == ["one", "ONE", "hide"]), got)
 
+    def test_propresenter_takes_the_first_band_alone(self):
+        got = []
+        p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), log=quiet)
+        for cap, text, band in (("s1", "one", 0), ("s2", "egy", 1), ("s3", "two", None)):
+            p.caption({"cap": cap, "text": text, "kind": "final", **({"band": band} if band is not None else {})}, {"project": True})
+            until(lambda: p.out.state()["waiting"] == 0)
+        self.assertTrue(until(lambda: got == ["one", "two"]), got)
+
     def test_following_the_mic_it_takes_no_text(self):
         got = []
         p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), follow_mic=True, log=quiet)
@@ -367,6 +416,22 @@ class Each(unittest.TestCase):
         got = []
         youtube.YouTube(lambda *a: got.append(a)).caption({"cap": "s1", "text": "a", "kind": "fix", "lang": "en", "t": 5}, {})
         self.assertEqual(got, [("s1", "a", "en", 5)])
+
+    def test_of_several_bands_propresenter_takes_the_first_and_youtube_its_language(self):
+        """YouTube's one track is CT_YOUTUBE_LANG's. Which band a language is in turns with who
+        speaks: by the first band alone its captions came and went (2026-12-15)."""
+        got, said = [], []
+        y = youtube.YouTube(lambda *a: got.append(a))
+        p = propresenter.ProPresenter(lambda t: (said.append(t), (True, None))[1], lambda: (True, None), None, log=quiet)
+        for c in ({"cap": "s1", "text": "Good morning", "lang": "en", "band": 0}, {"cap": "s2", "text": "Bună dimineața", "lang": "ro", "band": 1},
+                  {"cap": "s3", "text": "Welcome", "lang": "en", "band": 1}, {"cap": "s4", "text": "no language said", "band": 1}):
+            y.caption({**c, "kind": "final"}, {})
+            p.caption({**c, "kind": "final"}, {"project": True})
+        until(lambda: said)
+        self.assertEqual([(cap, lang) for cap, _, lang, _ in got], [("s1", "en"), ("s2", "ro"), ("s3", "en")])
+        self.assertEqual(said, ["Good morning"])
+        with mock.patch.object(youtube, "CT_YOUTUBE_LANG", "en"):
+            self.assertEqual([youtube._yt_lang_ok(x) for x in ("en", "ro", "en-GB", None)], [True, False, True, True])
 
 
 class Audio(unittest.TestCase):
@@ -434,6 +499,79 @@ class Audio(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(self.got, [("s4", b"D")])
         self.assertEqual(self.w._line, [])
+
+    def test_phones_alone_each_language_in_its_order_none_waits_for_another(self):
+        """Website › Speech in a language the room's voice is not saying (web.PhoneSpeech): each
+        caption made whole and sent as its clip, a language's in the order they came."""
+        slow, made = threading.Event(), []
+
+        def make(text, params, lang):
+            made.append((text, lang))
+            if text == "hu 1":
+                slow.wait(2)                                   # Hungarian's first takes its time
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        for seg, text, lang in (("s1", "hu 1", "hu"), ("s2", "es 1", "es"), ("s3", "hu 2", "hu"), ("s4", "es 2", "es")):
+            p.say(seg, text, lang, {"tts_provider": "soniox"})
+        self.assertTrue(until(lambda: self.got == [("s2", b"es 1"), ("s4", b"es 2")]), self.got)   # Spanish goes on
+        slow.set()
+        self.assertTrue(until(lambda: self.got[2:] == [("s1", b"hu 1"), ("s3", b"hu 2")]), self.got)
+        self.assertEqual((p.made, p.failed, p.dropped), (4, 0, 0))
+
+    def test_phones_alone_a_failure_is_one_caption_and_a_clear_drops_what_waits(self):
+        go, made = threading.Event(), []
+
+        def make(text, params, lang):
+            made.append(text)
+            if text == "boom":
+                raise RuntimeError("Soniox TTS 500")
+            go.wait(2)
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        p.say("s1", "boom", "es", {})
+        p.say("s2", "one", "es", {})
+        self.assertTrue(until(lambda: made == ["boom", "one"]))
+        p.say("s3", "two", "es", {})                           # waiting behind "one"
+        p.clear()                                              # Clear: "one" is moot, "two" is not made
+        go.set()
+        time.sleep(0.1)
+        self.assertEqual((made, self.got, p.failed), (["boom", "one"], [], 1))
+
+    def test_phones_alone_two_clips_are_made_at_a_time(self):
+        """Soniox takes 7 voices at once for the whole account, and the room's comes first: five
+        languages of phones asked for five at once (2026-12-15)."""
+        go, now, most, lock = threading.Event(), [0], [0], threading.Lock()
+
+        def make(text, params, lang):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            go.wait(2)
+            with lock:
+                now[0] -= 1
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        for i, lang in enumerate(("ro", "hu", "es", "uk", "en")):
+            p.say(f"s{i}", lang, lang, {})
+        self.assertTrue(until(lambda: now[0] == web.PhoneSpeech.AT_ONCE))
+        time.sleep(0.05)
+        self.assertEqual(now[0], 2)
+        go.set()
+        self.assertTrue(until(lambda: len(self.got) == 5), self.got)
+        self.assertEqual(most[0], 2)
+
+    def test_phones_alone_far_behind_lets_the_oldest_go(self):
+        go = threading.Event()
+        p = web.PhoneSpeech(lambda text, params, lang: (go.wait(2), text.encode())[1], self.w.whole, log=quiet)
+        n = web.PhoneSpeech.WAITING_MAX + 4
+        for i in range(n):
+            p.say(f"s{i}", f"t{i}", "ro", {})
+        go.set()
+        self.assertTrue(until(lambda: self.got and self.got[-1] == (f"s{n - 1}", f"t{n - 1}".encode())), self.got)   # the newest is said
+        time.sleep(0.05)
+        # WAITING_MAX waiting at most, and the one being made if the worker had taken it already
+        self.assertIn(len(self.got), (web.PhoneSpeech.WAITING_MAX, web.PhoneSpeech.WAITING_MAX + 1))
+        self.assertEqual(p.dropped + len(self.got), n)
 
     def test_a_clip_the_room_heard_shorter_comes_whole_in_its_place(self):
         """A translator's batch, three clips; the middle one said shorter in the room: the website

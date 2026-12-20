@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aron import engine as eng, health, hub, instances, transcript            # noqa: E402
@@ -213,6 +214,12 @@ class TheLauncher(unittest.TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    def test_unused_ports_do_not_cost_a_connection_timeout(self):
+        launcher = self.launcher()
+        with mock.patch.object(launcher, "port_free", return_value=True), mock.patch.object(socket, "create_connection") as dial:
+            self.assertIsNone(launcher.running_aron())
+            dial.assert_not_called()
+
     def test_it_finds_aron_and_what_it_is_doing(self):
         port = self.serve({"/instance": {"app": "aron", "version": "3.0.1", "listening": True}})
         self.assertEqual(self.launcher().running_aron(port, port + 1), {"port": port, "version": "3.0.1", "listening": True})
@@ -220,6 +227,22 @@ class TheLauncher(unittest.TestCase):
     def test_an_older_aron_answers_caps(self):
         port = self.serve({"/caps": {"tts_providers": [], "version": "3.0.0"}})
         self.assertEqual(self.launcher().running_aron(port, port + 1)["port"], port)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the wait after a close is Linux's")
+    def test_a_port_just_closed_is_free_again_and_one_in_use_is_not(self):
+        L = self.launcher()
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        self.assertFalse(L.port_free(port))                  # listening: in use
+        cli = socket.create_connection(("127.0.0.1", port))
+        conn, _ = srv.accept()
+        conn.close()                                         # the server's side closes first, so its port waits
+        srv.close()
+        self.addCleanup(cli.close)
+        self.assertTrue(L.port_free(port))                   # Áron started again at once keeps its port
 
     def test_something_else_on_the_port_is_not_aron(self):
         port = self.serve({"/caps": {"hello": 1}})

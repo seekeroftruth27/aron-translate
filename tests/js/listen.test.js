@@ -4,22 +4,32 @@
 import {test, before, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, tick, settle} from './browser.js';
-import {statusEl, streamDot} from '../../app/static/operator/dom.js';
+import {deviceSel, modelSel, paceEl, statusEl, streamDot, sxModelSel} from '../../app/static/operator/dom.js';
 import {chan} from '../../app/static/operator/chan.js';
 import {caps} from '../../app/static/operator/caps.js';
 import {J} from '../../app/static/operator/record.js';
+import {issues} from '../../app/static/operator/health.js';
+import * as L from '../../app/static/operator/languages.js';
 import * as listen from '../../app/static/operator/listen.js';
 
 const streams=()=>B.sockets.filter(s=>s.url.endsWith('/stt-stream'));
 const last=()=>streams().at(-1);
 const ws=()=>B.sockets.find(s=>s.url.endsWith('/ws'));
 const said=t=>J.log.filter(e=>e.msg.includes(t)).length;
+/** What a socket was told after its hello, its audio aside. */
+const told=s=>s.sent.slice(1).filter(x=>typeof x==='string').map(x=>JSON.parse(x));
 /** The wait the stream's retry was given, as it was set. */
 const retryWait=()=>{ const t=B.timers.filter(t=>t.every==null).sort((a,b)=>b.id-a.id)[0]; return t?Math.round(t.at-B.t):null; };
 /** What the microphone hears while the socket is down: a frame of one value. */
 const heard=v=>B.nodes.at(-1).port.onmessage({data:new Float32Array(1600).fill(v)});
 
-before(()=>{ caps.stt_stream=true; });
+before(()=>{
+  caps.stt_stream=true;
+  for(const id of ['none-fast','other']){
+    const o=document.createElement('option'); o.value=id; modelSel.appendChild(o);
+  }
+  modelSel.value='none-fast';
+});
 beforeEach(async()=>{
   if(listen.listening) listen.stop();
   J.log.length=0; statusEl.textContent='';
@@ -28,8 +38,21 @@ beforeEach(async()=>{
 });
 
 test('the server takes the stream', ()=>{
-  assert.equal(JSON.parse(last().sent[0]).engine.constructor, Object);      // the hello says it is the engine's
+  const hello=JSON.parse(last().sent[0]);
+  assert.deepEqual(Object.keys(hello).sort(),['client','sample_rate']);
+  assert.equal(hello.client,chan.client);
   assert.deepEqual([streamDot.className, statusEl.textContent], ['dot live', '']);
+});
+
+test('the audio hello carries only device facts and a resume token even after changing targets',async()=>{
+  listen.stop();
+  J.id='session-2026-11-26_10-00-00';
+  try{
+    await listen.start(); await settle(); last().up();
+    const hello=JSON.parse(last().sent[0]);
+    assert.equal(hello.session,J.id);
+    assert.deepEqual(Object.keys(hello).sort(),['client','sample_rate','session']);
+  }finally{ delete J.id; }
 });
 
 test('it never gives up, and slows to every five seconds', ()=>{
@@ -75,22 +98,118 @@ test('Stop during a retry opens nothing', ()=>{
   assert.equal(streams().length, n);
 });
 
-test('a socket the page closed is no error', ()=>{
+test('a socket the page closed is no error', async()=>{
   const old=last();
-  listen.restartSonioxSocket('a setting');
-  old.onerror&&old.onerror();
+  listen.stop(); old.onerror&&old.onerror();
   assert.equal(said('Soniox stream socket error'), 0);
-  last().onerror();                                                         // its own, lost
+  await listen.start(); await settle(); last().onerror();                   // its own, lost
   assert.equal(said('Soniox stream socket error'), 1);
 });
 
+/** The audio a socket was sent after its hello: each frame's value, in tenths. */
+const audio=s=>s.sent.slice(1).filter(x=>typeof x!=='string').map(b=>Math.round(new Int16Array(b)[0]/3276.7));
 test('the audio of the wait goes first', ()=>{
   // The server has what it was sent; what was heard while the socket was down goes ahead
   // of the rest, across a second failure too.
   last().drop(); heard(0.1); tick(retryWait()); last().drop(); heard(-0.1); tick(retryWait()); last().up();
-  const audio=last().sent.slice(1).map(b=>Math.sign(new Int16Array(b)[0]));
-  assert.deepEqual(audio, [1,-1]);
+  heard(0.2);
+  assert.deepEqual(audio(last()), [1,-1,2]);
   assert.ok(said('replayed 0.1 s from before the reopen'));
+});
+
+// Whatever is changed, the audio goes on: no setting closes the socket (2026-12-15: what was heard
+// while the next one opened went nowhere, some 0.3 s of it each time).
+test('a setting never interrupts audio or sends a second copy on the audio socket', ()=>{
+  const was=[modelSel.value, paceEl.value], n=streams().length, pick=m=>{ modelSel.value=m; modelSel.dispatchEvent(new Event('change')); };
+  const other=[...modelSel.options].map(o=>o.value).find(v=>v!==was[0]&&v!=='none-fast');
+  try{
+    assert.equal(other,'other');
+    heard(0.1); pick(other); heard(0.2); tick(0); heard(0.3);
+    assert.deepEqual([streams().length, audio(last()), told(last()).map(m=>[m.type,m.engine.model])], [n, [1,2,3], []]);
+    last().drop(); pick(was[0]); tick(0); tick(retryWait());
+    assert.equal(streams().length, n+1); last().up(); tick(0);
+    assert.deepEqual([JSON.parse(last().sent[0]).engine, told(last())], [undefined, []]);
+  }finally{ [modelSel.value,paceEl.value]=was; }
+});
+
+test('twenty seconds of it at most, the newest', ()=>{
+  last().drop();
+  const ms=1600/48;                                                         // a frame's length at 48 kHz
+  for(let i=0;i<700;i++) heard(i<90?-0.1:0.1);                              // 23 s
+  tick(retryWait()); last().up();
+  const got=audio(last());
+  assert.ok(Math.abs(got.length*ms-20000)<=2*ms && got.every(v=>v===1), got.length+' frames');
+});
+
+test('what is heard before Start, or after Stop, is no one\'s', async()=>{
+  last().drop(); heard(0.1); listen.stop();
+  await listen.start(); await settle(); heard(0.2); last().up(); heard(0.3);
+  assert.deepEqual(audio(last()), [2,3]);
+});
+
+// Another recognizer is the server's to take up, and not another service: it used to Stop and Start.
+test('another recognizer leaves the microphone and session alone', ()=>{
+  const n=streams().length, id=J.id, was=sxModelSel.value;
+  const log=J.rows.length;
+  sxModelSel.innerHTML='<option value="stt-rt-v5">v5</option><option value="stt-rt-v6">v6</option>'; sxModelSel.value='stt-rt-v6';
+  try{
+    sxModelSel.dispatchEvent(new Event('change')); heard(0.1); tick(0);
+    assert.deepEqual([streams().length, listen.listening, J.id, J.rows.length, said('stopped')], [n, true, id, log, 0]);
+    assert.deepEqual([told(last()).map(m=>[m.type,m.sx_model]), audio(last())], [[], [1]]);
+  }finally{ sxModelSel.innerHTML=''; sxModelSel.value=was; }
+});
+
+// Another input, picked while listening, takes the old one's place and the service goes on.
+test('another input takes the place of the old one', async()=>{
+  const opened=[], n=streams().length, first=B.sources.at(-1);
+  deviceSel.innerHTML='<option value="">Default</option><option value="usb">USB</option><option value="line">Line in</option>';
+  const pick=v=>{ deviceSel.value=v; deviceSel.dispatchEvent(new Event('change')); };
+  try{
+    B.openMic=async c=>{ const s=new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||''); opened.push(s); return s; };
+    pick('usb'); assert.equal(first.on, true);                              // the old one listens until the new one is open
+    await settle();
+    assert.deepEqual([opened.map(s=>s.id), first.on, first.stream.stopped, B.sources.at(-1).on, B.sources.at(-1).stream.id], [['usb'], false, true, true, 'usb']);
+    assert.deepEqual([streams().length, listen.listening, said('stopped'), listen.micStream], [n, true, 0, opened[0]]);
+    heard(0.1); assert.deepEqual(audio(last()), [1]);                       // on the same socket
+    // two picks, and the first to be picked opens last: the newest stands
+    const wait=[]; B.openMic=c=>new Promise(r=>wait.push(()=>{ const s=new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||''); opened.push(s); r(s); }));
+    pick('line'); pick(''); wait[1](); await settle(); wait[0](); await settle();
+    assert.deepEqual([listen.micStream.id, opened.map(s=>[s.id,s.stopped])], ['', [['usb',true],['',false],['line',true]]]);
+    // one that does not open: the one before goes on, and the menu says so
+    B.openMic=async()=>{ throw new Error('Requested device not found'); };
+    pick('usb'); await settle();
+    assert.deepEqual([deviceSel.value, listen.micStream.id, listen.micStream.stopped, listen.listening], ['', '', false, true]);
+    assert.match(issues().find(i=>i.key==='mic').text, /could not be opened: Requested device not found/);
+    // Stop while it opens: it is let go
+    B.openMic=c=>new Promise(r=>wait.push(()=>{ const s=new MediaStream('late'); opened.push(s); r(s); }));
+    pick('line'); listen.stop(); wait.at(-1)(); await settle();
+    assert.deepEqual([opened.at(-1).id, opened.at(-1).stopped, listen.micStream], ['late', true, null]);
+  }finally{ B.openMic=null; deviceSel.innerHTML='<option value="">Default device</option>'; }
+});
+
+test('an input the browser will not join to the graph: from the start, with it', async()=>{
+  const ctx=B.contexts.at(-1), make=ctx.createMediaStreamSource;
+  deviceSel.innerHTML='<option value="">Default</option><option value="usb">USB</option>';
+  B.devices=[{kind:'audioinput', deviceId:'usb', label:'USB'}];
+  B.openMic=async c=>new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||'');
+  ctx.createMediaStreamSource=()=>{ throw new Error('different sample-rate'); };
+  try{
+    deviceSel.value='usb'; deviceSel.dispatchEvent(new Event('change')); await settle();
+    assert.deepEqual([listen.listening, listen.micStream.id, B.contexts.at(-1)===ctx], [true, 'usb', false]);
+  }finally{ ctx.createMediaStreamSource=make; B.openMic=B.devices=null; deviceSel.innerHTML='<option value="">Default device</option>'; }
+});
+
+// The menu's choice is known only once the browser lists the inputs, which a first Start waits for:
+// the service is opened on the default one, and moves to it.
+test('the input chosen, listed only after Start, is the one that listens', async()=>{
+  listen.stop();
+  deviceSel.innerHTML='<option value="">Default device</option>'; deviceSel.dataset.want='usb';
+  B.devices=[{kind:'audioinput', deviceId:'usb', label:'USB'}];
+  B.openMic=async c=>new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||'');
+  try{
+    await listen.start(); await settle();
+    assert.deepEqual([deviceSel.value, listen.micStream.id, listen.listening], ['usb', 'usb', true]);
+  }finally{ B.openMic=B.devices=null; delete deviceSel.dataset.want; deviceSel.innerHTML='<option value="">Default device</option>'; }
 });
 
 test('the server is told when the page starts listening, and stops', async()=>{

@@ -1,217 +1,85 @@
-// The session record: this page's copy, the server's (aron/record.py) that it keeps in step,
-// picking a service up again on a reopened page, and the downloads.
-import {$, deviceSel, elVoice, musicGateSel, exprTags, gainEl, modelSel, ppStream, speedEl, steadyBox, sxVoice,
-        transcript, ttsBox, ttsOutSel, ttsProv, webStream} from './dom.js';
+// The engine owns the session. Only browser observations and a recovery copy live here.
+import {$, deviceSel, gainEl, transcript, ttsOutSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {LAT, REASONS, RT} from './latency.js';
-import {routerOn} from './lights.js';
-import {caps} from './caps.js';
-import {autoFlip, homeLang, langs} from './languages.js';
-import {autoMode, autoPrayer} from './mic.js';
-import {earLabels, earsEnabled, earWaitMs, hearOn, selectedEars} from './settings.js';
-import {pace, sonioxTranslateWanted, sxModel} from './listen.js';
-import {engSnap, engView, KEEP_ROWS, langBadge, srcRows} from './transcript.js';
-import {recAutoBox, recBox} from './recording.js';
-import {wallDwell, wallFont, wallHighlight, wallLines, wallWps} from './outputs.js';
-import {elModelId, sxModelId, ttsProvider, voiceFitMode} from './voice.js';
-import {matchOn} from './speaker.js';
-// Settings › Voice › When behind, as the record names it (what the voice did, after the keys had their say).
-const FIT_NAMES={condense:'say it shorter, then leave out what matters least', luna:'leave out what matters least (Luna)',
-                 late:'leave out what is 30 s late'};
-import {voiceDelayS} from './player.js';
+import {engSnap, engSnapEpoch, engView, fillCells, KEEP_ROWS, langBadge, laneCells, placeRow, srcRows} from './transcript.js';
 
-// The session record (see "the session record" below): declared up here because
-// log() feeds it from the first line the page writes.
-export const J={opened:Date.now(), started:null, rows:[], events:[], log:[], logN:0, cfg0:null, cfg:null, dirty:false,
+export const J={started:null, rows:[], events:[], log:[], dirty:false,
                 long:{n:0,total_ms:0,max_ms:0}};       // this page's main-thread stalls over 200 ms
 try{
   new PerformanceObserver(l=>{ for(const e of l.getEntries()) if(J.started && e.duration>200){
-    J.long.n++; J.long.total_ms+=Math.round(e.duration); J.long.max_ms=Math.max(J.long.max_ms,Math.round(e.duration)); } })
+    J.dirty=true; J.long.n++; J.long.total_ms+=Math.round(e.duration); J.long.max_ms=Math.max(J.long.max_ms,Math.round(e.duration)); } })
     .observe({type:'longtask'});
 }catch(e){}                                     // a browser without it: none counted
-// ---- the session record -----------------------------------------------------
-// What a review after the service needs and the caption grid does not hold: for
-// each row, when it was heard, what every extra ear heard, the Router's scores,
-// who translated it (Soniox or which model, and why), the translator's delivery
-// tag, timings and any hand edit; the settings when listening first started and
-// every change after, with its time; listening on/off, service mode, Clear; and
-// the event log. Rows stay in the record when the grid is cleared.
-//
-// The page pushes the record to the local server (POST /session) every few
-// seconds while it changes. The server keeps it on disk as
-// recordings/<session>/session.json + session.html (so a crash or a closed
-// window loses at most the last push), puts the same two files into a speech
-// recording's save and .zip, and serves them to the ⭳ HTML button. The HTML is
-// app/session.html with the record inside it: one renderer for every copy.
-function jStamp(t){
-  const d=new Date(t), p=n=>String(n).padStart(2,'0');
-  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds());
-}
 export function jEvent(kind,data){ J.events.push({at:Date.now(),kind,...data}); J.dirty=true; }
 export function optText(sel){ const o=sel&&sel.selectedOptions&&sel.selectedOptions[0]; return o?o.textContent.trim():''; }
-// Every setting that changes what reaches the room, by the name the panel gives
-// it. Settings that only apply to the voice in use are listed only while it is.
-function jConfig(){
-  const tts=!!(ttsBox.checked&&caps.tts), sx=ttsProvider()==='soniox';
-  const c={
-    'Target languages':langs.join(' + '),
-    'Follow the speaker (Auto)':autoFlip,
-    'Gate music':autoMode,
-    'Talk over music':musicGateSel.value==='loose'?'Loose (let through)':'Tight (muted)',
-    'Gate prayer (experimental)':autoPrayer,
-    'Input device':optText(deviceSel)||'Default device',
-    'Gain':gainEl.value+' dB',
-    'Pace':pace().name,
-    'Speech-to-text':'Soniox '+sxModel()+' (stream)',
-    'Soniox translation':sonioxTranslateWanted(),
-    'Tongues gate':(caps.tongue_gate||'drop')+(homeLang?' · home '+homeLang:''),
-    'Decision Router':routerOn()?'on · '+(caps.router_model||'gpt-6-luna')+' · threshold '+Math.round(100*(caps.router_th||0.2))+'%'
-      +(caps.router_pronoun?' · pronouns '+Math.round(100*caps.router_pronoun)+'%':''):'off',
-    'Quote judge':caps.quote_judge||'off',
-    'Extra ears':earsEnabled()?(selectedEars().map(n=>earLabels[n]||n).join(', ')||'none'):'off (CT_EARS=0)',
-    'Wait for ears':(earWaitMs()/1000).toFixed(1)+' s',
-    'Translator':modelSel.value==='none-fast'?'none, fast (Soniox)':modelSel.value,
-    'Translator hears the audio':hearOn(),
-    'Wall typing':optText(wallWps), 'Wall hold':optText(wallDwell), 'Wall bright':optText(wallHighlight),
-    'Wall lines':optText(wallLines), 'Wall size':wallFont()+'%',
-    'Web stream':!!(caps.publish&&webStream.checked),
-    'ProPresenter':!!(caps.propresenter&&ppStream.checked),
-    'Speak':tts,
-  };
-  if(tts){
-    c['Voice output']=optText(ttsOutSel)||'This window';
-    c['Speech service']=optText(ttsProv)||ttsProv.value;
-    c['Voice']=optText(sx?sxVoice:elVoice)||'Default';
-    c['Voice model']=sx?sxModelId():elModelId();
-    if(sx){ c['Speed']=(speedEl.value/100).toFixed(2)+'×'; c['Tighten pauses']=!!caps.sx_tighten;
-            if(caps.sx_voice_mode){ c['Voice mode']=caps.sx_voice_mode; }
-            if(caps.sx_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
-              c['When behind']=FIT_NAMES[voiceFitMode()];
-              c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
-    else { c['Stability']=Math.round((caps.el_stability??0.5)*100)+'%';
-           c['Expression tags']=!!caps.el_expression; c['Stream voice']=!!caps.el_stream;
-           if(caps.el_voice_mode){ c['Voice mode']=caps.el_voice_mode; }
-           if(caps.el_voice_mode==='clauses'){ c['Voice delay']=voiceDelayS()+' s'; c['Steady delay']=steadyBox.checked;
-             c['When behind']=FIT_NAMES[voiceFitMode()];
-              c['Voice tags']=exprTags.checked&&caps.voice_director&&caps.voice_director!=='off'?caps.voice_director:'off'; } }
-  }
-  if(tts && caps.voiceprint) c['Voiceprint match']=matchOn();
-  if(caps.record && caps.tts){ c['Record speech']=recBox.checked; c['Auto-save on exit']=recAutoBox.checked; }
-  return c;
-}
-// Before the first Start the panel is still settling (voices and saved picks
-// arrive with /caps and /voices), so changes are only tracked from then on.
-function jNoteConfig(){
-  if(!caps.target_languages.length) return;
-  let c; try{ c=jConfig(); }catch{ return; }
-  if(J.cfg && J.started){
-    let changed=false;
-    for(const k of new Set([...Object.keys(J.cfg),...Object.keys(c)]))
-      if(J.cfg[k]!==c[k]){ J.events.push({at:Date.now(),kind:'set',key:k,from:J.cfg[k],to:c[k]}); changed=true; }
-    if(changed) J.dirty=true;
-  }
-  J.cfg=c;
-}
-export function jListen(on){
-  jNoteConfig();
-  if(on && !J.started){ J.started=Date.now(); J.id='session-'+jStamp(J.started); J.cfg0=J.cfg; }
-  if(J.started) jEvent('listen',{on});
-  if(!on) jPush();
-}
-// A change event anywhere in the panel is noted at once; the timer catches what
-// moves without one (language menu, Auto, the Router turning itself off).
-document.addEventListener('change',()=>setTimeout(jNoteConfig,0),true);
-export function jPayload(){
-  const lat={};
-  for(const [k,st] of Object.entries(LAT)) if(st.win.length){
-    const w=[...st.win].sort((a,b)=>a-b); lat[k]={n:st.n,median_ms:Math.round(w[w.length>>1])};
-  }
-  return {id:J.id, opened:J.opened, started:J.started, saved:Date.now(),
-          page:{ua:navigator.userAgent, url:location.href},
-          config_start:J.cfg0, config_now:J.cfg, events:J.events, rows:J.rows,
-          router:{...RT}, reasons:{...REASONS}, latency_recent:lat, long_tasks:J.long, log:J.log,
-          log_n:J.logN};
-}
-// Now, all of it: before an export, at Stop and as the page is hidden.
-export function jPush(flush){ return J.started ? jSync(flush!==false) : Promise.resolve(false); }
-setInterval(jNoteConfig,5000);
-// ---- the record on the channel (aron/record.py) ----------------------------------
-// The server keeps the record; this sends what changed, about once a second. A row
-// changes for a while after it is made (its translation, its voice, the ears), so the
-// newest JR_NEAR are compared with what was last sent; jTouch names an older one, and
-// every JR_ALL_MS all of them are looked at. Sent by place, so a piece sent twice is
-// once; a server that does not know the session (it restarted) asks for all of it.
-const JR_NEAR=150, JR_ALL_MS=60000, JR_CHUNK=40000;
-export let jr={id:null,rows:[],events:0,log:0,head:'',headAt:0,all:0,fresh:true}, jrTouched=new Set(), jrBusy=null;
-function jrReset(){ jr={id:J.id,rows:[],events:0,log:0,head:'',headAt:0,all:0,fresh:true}; }
-// Every piece that differs from what the server has, in commands small enough to send.
-function jrPieces(all){
-  const out=[], now=Date.now();
-  const p=jPayload(), {events,rows,log,log_n,id,saved,...head}=p;
-  const h=JSON.stringify(head);
-  let cur={id:J.id}, size=0;
-  const flush=()=>{ if(Object.keys(cur).length>1){ out.push(cur); cur={id:J.id}; size=0; } };
-  if(jr.fresh){ cur.new=true; }
-  if(h!==jr.head && (all||now-jr.headAt>5000||jr.fresh)){ cur.head={...head,saved}; size+=h.length; cur._head=h; }
-  else if(all) cur.head={saved};
-  const idx=new Set(jrTouched); const from=(all||jr.fresh||now-jr.all>JR_ALL_MS)?0:Math.max(0,J.rows.length-JR_NEAR);
-  for(let i=from;i<J.rows.length;i++) idx.add(i);
-  for(const i of [...idx].sort((a,b)=>a-b)){
-    if(i>=J.rows.length) continue;
-    const t=JSON.stringify(J.rows[i]); if(t===jr.rows[i]) continue;
-    if(size+t.length>JR_CHUNK) flush();
-    (cur.rows||(cur.rows=[])).push([i,JSON.parse(t)]); (cur._rows||(cur._rows=[])).push([i,t]); size+=t.length;
-  }
-  for(let i=jr.events;i<J.events.length;i++){
-    const t=JSON.stringify(J.events[i]);
-    if(size+t.length>JR_CHUNK) flush();
-    if(!cur.events){ cur.events=[]; cur.events_from=i; }
-    cur.events.push(J.events[i]); size+=t.length;
-  }
-  for(let n=Math.max(jr.log,J.logN-J.log.length);n<J.logN;n++){
-    const e=J.log[n-(J.logN-J.log.length)], len=(e.msg||'').length+60;
-    if(size+len>JR_CHUNK) flush();
-    if(!cur.log){ cur.log=[]; cur.log_from=n; }
-    cur.log.push(e); size+=len;
-  }
-  flush();
-  return {out,from};
-}
-async function jSync(flush,again){
-  if(jrBusy){ await jrBusy; if(!flush) return true; }
-  let done; jrBusy=new Promise(r=>done=r);
-  try{
-    if(jr.id!==J.id) jrReset();
-    J.dirty=false;
-    const {out,from}=jrPieces(flush), id=J.id;
-    const touched=[...jrTouched]; jrTouched=new Set();
-    for(let k=0;k<out.length;k++){
-      const {_rows,_head,...args}=out[k];
-      if(flush && k===out.length-1) args.flush=true;
-      try{ await chan.cmd('record.put',args); }
-      catch(e){
-        if(J.id!==id) return false;
-        for(const i of touched) jrTouched.add(i);
-        J.dirty=true;
-        if(/^(unknown|gap)$/.test(e.message) && !again){ jrReset(); done(); jrBusy=null; return jSync(flush,true); }
-        if(e.message!=='no answer') log('warn','session record: '+e.message);
-        return false;
-      }
-      if(J.id!==id) return false;
-      jr.fresh=false;
-      for(const [i,t] of _rows||[]) jr.rows[i]=t;
-      if(args.events) jr.events=Math.max(jr.events,args.events_from+args.events.length);
-      if(args.log) jr.log=Math.max(jr.log,args.log_from+args.log.length);
-      if(_head){ jr.head=_head; jr.headAt=Date.now(); }
+let owner=false, sending=null, lastDevices='', epoch=null;
+export function needsRecovery(){ return owner && J.id && epoch && (!chan.live || epoch!==chan.epoch); }
+// Reconnect after a server restart. A saved service normally lacks at most a few seconds.
+// With disk saving off the page can still return the rows it saw, in bounded messages.
+export async function recoverSession(){
+  if(!chan.live || engSnapEpoch!==chan.epoch) throw new Error('waiting for the server snapshot');
+  const previous=engSnap?.recovery, id=J.id;
+  if(previous?.id && previous.id!==id){ epoch=chan.epoch; return; }
+  // Include the tail so a late translation or an edit of an existing row also survives.
+  const run=chan.epoch;
+  let offset=Math.max(0,(previous?.rows||0)-100);
+  do{
+    const rows=[];
+    let size=0;
+    for(const row of J.rows.slice(offset,offset+100)){
+      size+=JSON.stringify(row).length;
+      if(rows.length && size>40000) break;
+      rows.push(row);
     }
-    if(from===0) jr.all=Date.now();
-    return true;
-  }finally{ if(jrBusy){ done(); jrBusy=null; } }
+    try{
+      if(size>60000 && rows.length===1 && JSON.stringify(rows[0]).length>60000) throw new Error('oversized row');
+      await chan.cmd('record.recover',{id,offset,started:J.started,rows});
+    }catch(e){
+      if(e.message==='no answer') throw e;
+      log('warn','Could not restore the last rows. Continuing with the server copy. '+e.message);
+      break;
+    }
+    if(run!==chan.epoch) throw new Error('server restarted during recovery');
+    offset+=rows.length;
+  }while(offset<J.rows.length && J.id===id);
+  epoch=run;
 }
-setInterval(()=>{ if(J.started && J.dirty && chan.live && !jrBusy) jSync(false); },1000);
-// Hidden (minimised, another tab, a phone's lock screen) is often the last
-// moment a page gets: push the whole record while a normal request still runs.
+export function adoptSession(s){
+  if(J.id!==s.session){
+    if(J.id){ J.rows=[]; J.log=[]; J.events=[]; transcript.textContent=''; srcRows.clear(); }
+    J.id=s.session; J.started=s.started||Date.now(); lastDevices='';
+  }
+  owner=s.client===chan.client; epoch=chan.epoch;
+}
+async function sendObservations(flush){
+  if(!J.id || !owner) return true;
+  if(needsRecovery()) return false;
+  if(!chan.live) return false;
+  const devices={'Input device':optText(deviceSel)||'Default device','Gain':gainEl.value+' dB',
+                 'Voice output':optText(ttsOutSel)||'This window'};
+  const key=JSON.stringify(devices);
+  if(!flush && !J.dirty && key===lastDevices) return true;
+  const id=J.id;
+  do{
+    const events=J.events.splice(0,25), lines=J.log.splice(0,25);
+    try{
+      await chan.cmd('record.browser',{id,events,log:lines,devices,flush,
+        page:{ua:navigator.userAgent,url:location.href},long_tasks:J.long});
+      lastDevices=key;
+    }catch{
+      if(J.id===id){ J.events.unshift(...events); J.log.unshift(...lines); }
+      return false;
+    }
+  }while(flush && J.id===id && (J.events.length||J.log.length));
+  J.dirty=!!(J.events.length||J.log.length);
+  return true;
+}
+export async function jPush(flush=true){
+  if(sending){ await sending; if(!flush) return true; }
+  try{ sending=sendObservations(flush); return await sending; }finally{ sending=null; }
+}
+setInterval(()=>{ if(owner && !sending && chan.live) jPush(false); },1000);
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='hidden' && J.dirty) jPush(false);
 });
@@ -228,26 +96,22 @@ export async function resumeService(){
   if(J.started) return;
   let rec; try{ rec=await (await fetch('/session/resume',{cache:'no-store'})).json(); }catch(e){ return; }
   if(J.started || !rec || !rec.id || !Array.isArray(rec.rows) || !rec.rows.length) return;  // Start won the race
-  J.id=rec.id; J.started=rec.started||Date.now(); J.cfg0=rec.config_start||J.cfg0;
-  J.rows=rec.rows; J.events=Array.isArray(rec.events)?rec.events:[];
-  if(rec.log_n!=null) J.logN=rec.log_n+J.log.length;      // this page's lines go after the last one's
-  const shown=J.rows.filter(r=>r && (r.src || r.tgt)).length;
-  for(const r of J.rows.slice(-KEEP_ROWS)) restoreRow(r);     // the panel's share; the record keeps them all
+  J.id=rec.id; J.started=rec.started||Date.now(); J.rows=rec.rows;
+  const visible=J.rows.slice(rec.cleared_rows||0);
+  const shown=visible.filter(r=>r && (r.src || r.tgt)).length;
+  for(const r of visible.slice(-KEEP_ROWS)) restoreRow(r);     // the panel's share; the record keeps them all
   if(engSnap && engSnap.state && engSnap.state.session===J.id) engView(engSnap);   // the server still has it
-  jEvent('resume',{rows:J.rows.length,left:rec.closed||null});
-  jPush();                                         // the record is open again (no longer marked closed)
   const since=new Date(J.started).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
   showResumeNote(since, shown);
   log('ok','resumed the service from '+since+' ('+shown+' caption'+(shown===1?'':'s')+'); press Start to carry on');
 }
 function restoreRow(r){
   if(!r || (!r.src && !r.tgt)) return;
-  const el=document.createElement('div'), tgtEl=document.createElement('div');
+  const el=document.createElement('div'), cells=laneCells(r);
   el.className='line src'; el.textContent=r.src||'';
   const lb=langBadge(r.src_lang); if(lb) el.appendChild(lb);
-  tgtEl.className='line tgt'+(r.tgt?'':' pending'); tgtEl.textContent=r.tgt||'';
-  transcript.insertBefore(tgtEl, transcript.firstChild);    // newest at the top, as live rows are
-  transcript.insertBefore(el, tgtEl);
+  fillCells(cells, r);                                      // its captions, each in its language's cell
+  placeRow(el, cells, true);                                // newest at the top, as live rows are
 }
 function showResumeNote(since, n){
   const note=document.createElement('div'); note.className='resume-note'; note.setAttribute('role','status');
@@ -262,9 +126,10 @@ function showResumeNote(since, n){
 }
 function startFresh(){
   const id=J.id;
+  owner=false; epoch=null;
   if(id) chan.cmd('session.new',{id}).catch(e=>log('warn','start fresh: '+e.message));   // not offered again
   transcript.textContent=''; srcRows.clear();
-  Object.assign(J,{started:null,id:undefined,rows:[],events:[],cfg0:null,dirty:false});
+  Object.assign(J,{started:null,id:undefined,rows:[],events:[],dirty:false});
   log('info','started fresh: a new session record begins on Start');
 }
 export async function downloadTranscriptHtml(){
