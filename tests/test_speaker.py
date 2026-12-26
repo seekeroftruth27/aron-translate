@@ -367,8 +367,8 @@ class Routes(unittest.TestCase):
         self.assertRegex(got["name"], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
         self.assertEqual(got["voices"], {"elevenlabs": None, "soniox": "Adrian"})
 
-    def test_the_page_is_told_the_model(self):
-        self.assertEqual(self.c.get("/caps").get_json()["voiceprint"], speaker.MODEL_FILE)
+    def test_the_page_is_told_the_model_is_here(self):
+        self.assertIs(self.c.get("/caps").get_json()["voiceprint"], True)
 
 
 if __name__ == "__main__":

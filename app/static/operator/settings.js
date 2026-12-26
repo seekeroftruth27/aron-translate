@@ -1,27 +1,28 @@
 // The operator's settings. The server keeps them (aron/settings.py), and its copy counts; this
 // browser keeps device choices local. The drawer, the knobs and the extra ears.
 import {$, autoModeBox, autoPrayerBox, cloneAccent, cloneCapture, cloneDel, cloneStrength, cloneTest,
-        delayEl, deviceSel, earsBox, elVoice, exprTags, gainEl, gainV, langBtn, modelSel, musicGateSel, paceEl, paceV,
-        ppStream, routerBox, speedEl, speedV, steadyBox, sxModelSel, sxVoice, ttsBox, ttsOutSel, ttsProv,
+        debugBtn, delayEl, deviceSel, earsBox, elVoice, exprTags, gainEl, gainV, keyHint, keysBox, langBtn, modelSel, musicGateSel, paceEl, paceV,
+        routerBox, speedEl, speedV, steadyBox, sxModelSel, sxVoice, ttsBox, ttsProv,
         voiceFit, voiceprintMatch} from './dom.js';
 import {chan} from './chan.js';
-import {log} from './diag.js';
+import {log, showDiag} from './diag.js';
 import {renderLatency, renderStageLat} from './latency.js';
-import {nativeMode, renderStageModels, routerOn, sonioxWritesAll, voiceLabel} from './lights.js';
+import {nativeMode, renderServices, routerOn, sonioxWritesAll, voiceLabel} from './lights.js';
 import {attendant, renderAttendant, savedAttendant} from './attendant.js';
-import {caps, LANG_NAMES} from './caps.js';
-import {buildLangMenu, langs, renderLangUI, setLangs, several} from './languages.js';
-import {autoMode, autoPrayer, renderModeUI, savedGates} from './mic.js';
-import {paceName, syncSxModelHelp} from './listen.js';
+import {caps, LANG_NAMES, listed} from './caps.js';
+import {mics, outputs} from './devices.js';
+import {buildLangMenu, langs, renderLangUI, setLangs, takeUsed} from './languages.js';
+import {autoMode, autoPrayer, renderInput, renderModeUI, savedGates} from './mic.js';
+import {listening, listenTitle, paceName, renderRecognizer} from './listen.js';
+import {layVoices} from './player.js';
 import {optText} from './record.js';
-import {recAutoBox, recBox} from './recording.js';
-import {renderLinesSeg, takeWallpaper, wallBands, wallBandsN, wallDwell, wallHighlight, wallLines, wallpaperId,
-        wallStrip, wallWps} from './outputs.js';
+import {recAutoBox, recBox, renderRec} from './recording.js';
+import {renderLinesSeg, wallDwell, wallHighlight, wallLines, wallWps} from './outputs.js';
 import {cloneMsg, deleteCapturedVoice, reflectCloneButtons, reflectTtsProvider, startVoiceCapture,
         reflectFit, testCapturedVoice, ttsProvider} from './voice.js';
-import {rerouteAudioOut, voiceDelayS, voiceStyled} from './player.js';
-import {reflectMatch} from './speaker.js';
-import {renderAsks, takeLanes, webSpeech, webText} from './lanes.js';
+import {hearing, ownVoice, reflectMatch} from './speaker.js';
+import {renderAsks} from './lanes.js';
+import {projectors, renderPlaces, speakers, takePlaces, webSpeech, webText} from './places.js';
 
 export let earLabels={};         // ear name -> label, from /caps
 let earsWanted=[];        // the ticked ears (saved; applied when available)
@@ -52,28 +53,46 @@ function onEarsChanged(){
 }
 // The Settings drawer. Settings are chosen before a service and left alone
 // during one, so they slide over the page from the left instead of taking room
-// on it. The Settings button at the end of the ribbon opens it, and so does
-// each readout under the ribbon, at its section;
+// on it. Its tabs show one part of them at a time. The Settings button at the
+// end of the ribbon opens the tab that was open last; each readout under the
+// ribbon opens its own, and so does the Diagnostics button.
 // Esc, the close button or a click outside closes it.
-const setDrawer=$('settings'), setScrim=$('scrim');
-const setBtns=[$('setBtn')];
-function setSettingsOpen(open,sec){
-  setDrawer.hidden=!open; setScrim.hidden=!open;
-  for(const b of setBtns) b.setAttribute('aria-expanded',open?'true':'false');
-  if(open){
-    const at=sec && $('sec-'+sec);
-    if(at) at.scrollIntoView({block:'start'}); else setDrawer.scrollTop=0;
-    $('setClose').focus({preventScroll:true});
+const TAB_KEY='ct_settab';
+const setDrawer=$('settings'), setScrim=$('scrim'), setTabs=[...$('setTabs').querySelectorAll('.dtab')];
+let setTab=(()=>{ try{ return localStorage.getItem(TAB_KEY); }catch{ return null; } })();
+function showTab(name){
+  setTab=setTabs.some(t=>t.dataset.tab===name)?name:setTabs[0].dataset.tab;
+  for(const t of setTabs){
+    const on=t.dataset.tab===setTab;
+    t.setAttribute('aria-selected',on?'true':'false'); t.tabIndex=on?0:-1;
+    $('sec-'+t.dataset.tab).hidden=!on;
+    if(on && !setDrawer.hidden){ t.focus({preventScroll:true}); t.scrollIntoView({block:'nearest',inline:'nearest'}); }
   }
-  // Hand focus back to the page: the shortcuts ignore a focused control.
-  else if(setDrawer.contains(document.activeElement)) document.activeElement.blur();
+  $('setPane').scrollTop=0;
+  try{ localStorage.setItem(TAB_KEY,setTab); }catch{}
+  showDiag(!setDrawer.hidden && setTab==='diag');
 }
-for(const b of setBtns) b.addEventListener('click',()=>setSettingsOpen(setDrawer.hidden));
+function setSettingsOpen(open,name){
+  // Hand focus back to the page: the shortcuts ignore a focused control.
+  if(!open && setDrawer.contains(document.activeElement)) document.activeElement.blur();
+  setDrawer.hidden=!open; setScrim.hidden=!open;
+  $('setBtn').setAttribute('aria-expanded',open?'true':'false');
+  showTab(name||setTab);
+}
+$('setBtn').addEventListener('click',()=>setSettingsOpen(setDrawer.hidden));
+debugBtn.addEventListener('click',()=>setSettingsOpen(true,'diag'));
 $('setClose').addEventListener('click',()=>setSettingsOpen(false));
 setScrim.addEventListener('click',()=>setSettingsOpen(false));
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !setDrawer.hidden) setSettingsOpen(false); });
 for(const b of document.querySelectorAll('.info[data-sec]'))
   b.addEventListener('click',()=>setSettingsOpen(true,b.dataset.sec));
+for(const t of setTabs) t.addEventListener('click',()=>showTab(t.dataset.tab));
+$('setTabs').addEventListener('keydown',e=>{
+  const n=setTabs.length, at=setTabs.findIndex(t=>t.dataset.tab===setTab);
+  const to={ArrowDown:at+1,ArrowRight:at+1,ArrowUp:at-1,ArrowLeft:at-1,Home:0,End:n-1}[e.key];
+  if(to===undefined) return;
+  e.preventDefault(); showTab(setTabs[(to+n)%n].dataset.tab);
+});
 // Under the Router (and none, fast) the captions follow Soniox's own translation
 // segments, so the Pace bar is greyed out: not while the Model writes one of them, a
 // language Soniox does not.
@@ -88,19 +107,19 @@ export function syncCutLock(){
 // ---- persisted settings ---------------------------------------------------
 export function saveSettings(){
   if(setApplying) return;
-  try{ localStorage.setItem('ct_audio',JSON.stringify({gain:gainEl.value,device:deviceSel.value,ttsOut:ttsOutSel.value})); }catch{}
+  const mic=mics.pick;
+  try{ localStorage.setItem('ct_audio',JSON.stringify({gain:gainEl.value,device:mic.id,deviceName:mic.name,deviceAlike:mic.alike,...oldOut})); }catch{}
   pushSettings();
 }
 function readSettings(){
   return {pace:paceEl.value,
            wallWps:wallWps.value,wallDwell:wallDwell.value,wallHighlight:wallHighlight.value,
-           wallLines:wallLines.value,wallBands:wallBands.value,wallpaper:wallpaperId(),
-           wallStrip:wallStrip.checked,
+           wallLines:wallLines.value,projectors,speakers,
            sxModel:sxModelSel.value||sxModelSel.dataset.want||"",tts:ttsBox.checked,
            langs:langs.join(','),
            // autoMode (may a detector move the badge?) persists; serviceMode
            // itself deliberately does not -- see setServiceMode.
-           autoMode,musicGate:musicGateSel.value,autoPrayer,attendant,
+           autoMode,musicGate:musicGateSel.value,autoPrayer,attendant,keys:keysBox.checked,
            model:modelSel.value,
            speed:speedEl.value,voiceDelay:delayEl.dataset.saved?delayEl.value:null,
            elVoice:elVoice.value,
@@ -123,14 +142,31 @@ export function showPending(waiting=waitingForGap){
   note.hidden=!unsent && !waiting;
   note.title=unsent ? 'Waiting for the engine to accept these settings' : 'The engine will switch at the next pause';
 }
-const setSame=(a,b)=>a===b || (a!=null && b!=null && (Array.isArray(a)||Array.isArray(b) ? JSON.stringify(a)===JSON.stringify(b) : String(a)===String(b))) || (a==null && b==null);
+// A table is the same one whatever order its rows are in.
+const flat=v=>JSON.stringify(Array.isArray(v) ? v : Object.entries(v).sort());
+const setSame=(a,b)=>a===b || (a!=null && b!=null && (typeof a==='object'&&typeof b==='object' ? flat(a)===flat(b) : String(a)===String(b))) || (a==null && b==null);
 function allSettings(){
-  return {...readSettings(), router:routerBox.checked, ppstream:ppStream.checked};
+  return {...readSettings(), router:routerBox.checked};
 }
 // The controls have settled (menus filled): from here a difference is the operator's.
 // A menu filled late (voices, devices): what it shows now is not a change either.
 export function settingsFilled(...keys){ if(!setReady) return; const s=allSettings(); for(const k of keys) setBase[k]=s[k]; }
-export function settingsSettled(){ setBase=allSettings(); setReady=true; sendSettings(); }
+export function settingsSettled(){ setBase=allSettings(); setReady=true; oldOutput(); sendSettings(); }
+// Until 2026-12-25 the voice had one output, and this browser kept it: up to 3.2.0-alpha.3 by the browser's id for
+// it, and no name. Every language that is spoken on this computer's own is spoken there from now on: at once, or as
+// soon as it is plugged in (devices.js), unless the table is given an output before that.
+let oldOut=null;
+export function oldOutput(){
+  if(!oldOut || !setReady) return;
+  const to=Object.keys(speakers), name=oldOut.ttsOutName||outputs.find(o=>o.id===oldOut.ttsOut)?.name;
+  if(!to.some(c=>speakers[c])){
+    if(!name || !to.length) return;
+    takePlaces('speakers',Object.fromEntries(to.map(c=>[c,name])));
+    log('info','the voice stays on '+name);
+  }
+  forgetOldOutput(); saveSettings();
+}
+export function forgetOldOutput(){ oldOut=null; }
 function sendSettings(){
   if(!setReady || setApplying) return;
   const now=allSettings();
@@ -165,27 +201,31 @@ function applySettings(ch){
     pace:v=>put(paceEl,v), speed:v=>put(speedEl,v),
     voiceDelay:v=>{ if(v==null) delete delayEl.dataset.saved; else { delayEl.dataset.saved='1'; put(delayEl,v); } },
     wallWps:v=>put(wallWps,v), wallDwell:v=>put(wallDwell,v), wallHighlight:v=>put(wallHighlight,v),
-    wallLines:v=>put(wallLines,v), wallBands:v=>put(wallBands,v), wallpaper:v=>takeWallpaper(v), wallStrip:v=>tick(wallStrip,v),
-    webAsked:v=>takeLanes('webAsked',v),          // before langs: one that came on request does not take the view
+    wallLines:v=>put(wallLines,v),
+    langsUsed:v=>takeUsed(v),
+    webAsked:v=>takePlaces('webAsked',v),          // before langs: one that came on request does not take the view
     model:v=>put(modelSel,v), langs:v=>setLangs(v.split(',')), router:v=>tick(routerBox,v),
     autoMode:v=>savedGates(v,null), musicGate:v=>put(musicGateSel,v), autoPrayer:v=>savedGates(null,v),
     attendant:v=>{ savedAttendant(v); tick($('attendant'),v); },
-    ppstream:v=>tick(ppStream,v), webstream:v=>{},
-    webText:v=>takeLanes('webText',v), webSpeech:v=>takeLanes('webSpeech',v),
+    webstream:v=>{},
+    projectors:v=>takePlaces('projectors',v), speakers:v=>takePlaces('speakers',v),
+    webText:v=>takePlaces('webText',v), webSpeech:v=>takePlaces('webSpeech',v),
     webAsk:v=>tick($('webAsk'),v), webAskAuto:v=>tick($('webAskAuto'),v),
     tts:v=>tick(ttsBox,v), ttsProv:v=>put(ttsProv,v), sxVoice:v=>voice(sxVoice,v), elVoice:v=>voice(elVoice,v),
     exprTags:v=>tick(exprTags,v), voiceSteady:v=>tick(steadyBox,v),
     voiceFit:v=>put(voiceFit,v), voiceprintMatch:v=>tick(voiceprintMatch,v),
     sxModel:v=>put(sxModelSel,v), cloneAccent:v=>tick(cloneAccent,v), cloneStrength:v=>put(cloneStrength,v),
-    rec:v=>tick(recBox,v), recAuto:v=>tick(recAutoBox,v),
+    rec:v=>tick(recBox,v), recAuto:v=>tick(recAutoBox,v), keys:v=>tick(keysBox,v),
     ears:v=>{ earsWanted=v; renderEars(); },
   };
   setApplying=true;
   try{
     for(const [key,apply] of Object.entries(APPLY))
       if(key in ch && !(key in setTodo) && !(inFlight && key in inFlight)) apply(ch[key]);
-    reflectKnobs(); renderLinesSeg(); syncEarsUI(); syncSxModelHelp(); renderAsks();
+    reflectKnobs(); renderLinesSeg(); syncEarsUI(); renderRecognizer(); renderAsks();
     renderModeUI(); renderAttendant(); reflectSpeak();
+    if('speakers' in ch && listening) layVoices();
+    if('keys' in ch) renderKeys();
     syncRouterUI('model' in ch);
     if(!('model' in ch)) renderLangUI();
     renderStrip();
@@ -201,7 +241,7 @@ function fillOptions(select, choices){
   select.innerHTML='';
   for(const c of choices){
     const o=document.createElement('option');
-    o.value=c.id; o.textContent=c.label; o.title=c.hint||'';
+    o.value=c.id; o.textContent=c.label;
     o.dataset.provider=c.provider;
     select.appendChild(o);
   }
@@ -232,8 +272,8 @@ export function pushSettings(){ sendSettings(); }
 export function loadSettings(){
   let s={}; try{ s=JSON.parse(localStorage.getItem('ct_audio')||localStorage.getItem('ct_settings')||'{}')||{}; }catch{}
   if(s.gain!=null) gainEl.value=s.gain;
-  deviceSel.dataset.want=s.device||'';
-  ttsOutSel.dataset.want=s.ttsOut||'';
+  mics.pick={id:s.device||'',name:s.deviceName||'',...(s.deviceAlike&&{alike:true})};
+  oldOut=s.ttsOut && s.ttsOut!=='default' && s.ttsOut!=='communications' ? {ttsOut:s.ttsOut,ttsOutName:s.ttsOutName} : null;
   reflectKnobs();
 }
 export function reflectKnobs(){
@@ -241,12 +281,10 @@ export function reflectKnobs(){
   renderPaceSeg();
   speedV.textContent=(speedEl.value/100).toFixed(2)+'×';
   if(!delayEl.dataset.saved&&caps&&caps.voice_delay_s!=null) delayEl.value=Math.min(12,Math.max(6,caps.voice_delay_s));
-  const wait=voiceDelayS();
+  const wait=plan.voice?.delay_s ?? caps?.voice_delay_s ?? 12;      // with the extra wait for expression tags
   $('delayV').textContent=wait+' s';
-  $('delayHelp').textContent=voiceStyled()&&+delayEl.value<wait
-    ? 'Expression tags need about 2 s to style each clip, so the voice waits '+wait+' s.'
-    : steadyBox.checked ? 'Each sentence starts '+wait+' s after his first word. 12 s rides out most long ones.'
-    : 'Finished sentences are read at once. Longer: fewer cut at a comma.';
+  $('delayHelp').textContent=plan.voice?.styled&&+delayEl.value<wait ? 'Expression tags need at least '+wait+' s'
+    : 'Better TTS quality, more latency';
 }
 [gainEl,paceEl].forEach(el=>el.addEventListener('input',()=>{reflectKnobs();saveSettings();}));
 [speedEl].forEach(el=>el.addEventListener('input',()=>{reflectKnobs();saveSettings();}));
@@ -257,9 +295,7 @@ voiceFit.addEventListener('change',()=>{ reflectFit(); saveSettings(); });
 // Pace as three stops; the hidden #pace keeps the stop's index into PACE. The
 // Soniox stop (0) left the menu 2026-10-29: the Decision Router follows Soniox's
 // own segments anyway (see syncCutLock).
-const PACE_HELP={Pronto:'About 3–7 words a caption. Reaches the wall soonest.',
-                 Moderato:'About 7–10 words a caption. The default.',
-                 Lento:'About 10–14 words a caption. Most context for the translator.'};
+const PACE_HELP={Pronto:'Short captions, lowest latency', Moderato:'Balanced', Lento:'Long captions, better translation'};
 const paceSeg=$('paceSeg');
 function renderPaceSeg(){
   const locked=paceEl.disabled;
@@ -268,8 +304,8 @@ function renderPaceSeg(){
     b.setAttribute('aria-pressed',b.dataset.v===String(paceEl.value)?'true':'false');
     b.disabled=locked;
   }
-  $('paceHelp').textContent=locked ? 'Not used with '+(nativeMode()?'none, fast':'the Decision Router')+': Soniox’s own segments set the captions.'
-    : (routerOn()?'For '+modelOnly()+' only: Soniox’s own segments set the others. ':'')+(PACE_HELP[paceName()]||'');
+  $('paceHelp').textContent=locked ? 'Not used with '+(nativeMode()?'none, fast':'the Decision Router')
+    : routerOn() ? 'Only for '+listed((plan.model_only||[]).map(c=>LANG_NAMES[c]||c)) : PACE_HELP[paceName()]||'';
   paceV.textContent=paceName();
 }
 for(const b of paceSeg.querySelectorAll('button')) b.addEventListener('click',()=>{
@@ -294,7 +330,7 @@ export function reflectSpeak(){
   speakBtn.title=on?'The translation is spoken aloud. Click to stop speaking.'
                    :'Speak the translation aloud (adds a little latency).';
   $('speakNote').classList.toggle('hide',on||!caps.tts);
-  renderStrip(); renderStageModels();
+  renderStrip(); renderServices();
 }
 speakBtn.addEventListener('click',()=>{
   ttsBox.checked=!ttsBox.checked;
@@ -304,29 +340,45 @@ speakBtn.addEventListener('click',()=>{
 ttsBox.addEventListener('change',reflectSpeak);
 // The read-only strip under the ribbon: the input, then Voice and Wall as set.
 export function renderStrip(){
-  $('devName').textContent=$('devName').title=optText(deviceSel)||'Default device';   // a long name ends in …: whole here
+  $('devName').textContent=optText(deviceSel)||'Default device';                        // a long name ends in …: whole in its tip
+  renderInput();
   const o=(ttsProvider()==='soniox'?sxVoice:elVoice).selectedOptions[0];
   // The voice's own name only: ElevenLabs names its voices "George - Warm,
   // Captivating Storyteller" or "Bogdan, voce radio/tv", a captured voice is
   // "Guest speaker · 18 Oct 20:02", and the strip has room for the name (the whole
   // of it is in the tooltip). "Default" names the voice it speaks with (voice.js nameDefault).
+  // A speaker who is known by voiceprint is spoken in their own voice (speaker.js).
   const full=!o ? '' : o.value ? o.textContent.replace(/^◉\s*/,'').trim() : (o.dataset.name||'');
-  const who=full.split(/\s+[-–—·]\s+|,\s/)[0], on=ttsBox.checked&&caps.tts;
+  const who=ownVoice()||full.split(/\s+[-–—·]\s+|,\s/)[0], on=ttsBox.checked&&caps.tts, box=$('voiceInfo').parentElement;
   $('voiceInfo').textContent=!on ? 'off' : (who?who+', ':'')+voiceLabel();
-  $('voiceInfo').parentElement.title=[[full,on?voiceLabel():''].filter(Boolean).join(', '),'Change in Settings'].filter(Boolean).join('\n');   // whole here, as the device's
-  $('voiceInfo').parentElement.classList.toggle('named',!!on);
-  const bands=wallBandsN();
-  $('wallInfo').textContent=(bands>1?bands+' bands':optText(wallLines))+', '+optText(wallWps);
+  const heard=hearing.who ? 'Hearing '+hearing.who+(hearing.score!=null?' (voiceprint '+hearing.score.toFixed(2)+')':'') : '';
+  box.title=[on&&ownVoice()?'Speaking in their own voice, '+voiceLabel():[full,on?voiceLabel():''].filter(Boolean).join(', '),heard,'Change in Settings'].filter(Boolean).join('\n');
+  box.classList.toggle('named',!!on);
+  $('wallInfo').textContent=optText(wallLines)+', '+optText(wallWps);
 }
-[ttsBox,modelSel,elVoice,ttsOutSel,
+[ttsBox,modelSel,elVoice,
  sxVoice,cloneStrength,exprTags].forEach(el=>el.addEventListener('change',saveSettings));
-// The streaming player routes its output once, at creation, so a device change
-// has to be pushed to the live element -- there is no next clip to pick it up.
-ttsOutSel.addEventListener('change',rerouteAudioOut);
+// Keyboard shortcuts on or off (the keys themselves: main.js). A button's tip names its key only
+// while the key works: one that reads "(2)" with the keys off would send the operator to a key
+// that does nothing.
+const KEYS_HELP={on:'Space start/stop · 1 mic on · 2 mute · 3 auto · W clear wall · H transcript · A spoken audio',
+                 off:'May conflict with other software'};
+export function renderKeys(){
+  for(const el of document.querySelectorAll('[data-key]')){
+    if(el.dataset.tip==null) el.dataset.tip=el.title;
+    el.title=el.dataset.tip.replace(/\.$/,'')+keyHint(el.dataset.key)+'.';
+  }
+  $('keysHelp').textContent=KEYS_HELP[keysBox.checked?'on':'off'];
+  listenTitle(); renderModeUI(); renderRec();
+}
+keysBox.addEventListener('change',()=>{
+  saveSettings(); renderKeys();
+  log('info','keyboard shortcuts '+(keysBox.checked?'ON — Space, 1, 2, 3, W, H and A act on this page':'OFF — no key acts on this page'));
+});
 // Switching backend swaps which controls apply and needs that backend's voice
 // roster, which is fetched lazily the first time it's selected.
 ttsProv.addEventListener('change',()=>{
-  reflectTtsProvider(); saveSettings(); renderStageModels(); renderStrip();
+  reflectTtsProvider(); saveSettings(); renderServices(); renderStrip();
   log('info','TTS backend -> '+voiceLabel());
 });
 sxVoice.addEventListener('change',()=>{ reflectCloneButtons(); cloneMsg(''); renderStrip(); });
@@ -341,29 +393,13 @@ cloneDel.addEventListener('click',deleteCapturedVoice);
 // out too (left ticked: it comes back with a language Soniox knows).
 export function syncRouterUI(rebuild=true){
   routerBox.disabled=!plan.router_available;
-  routerHelp(); modelHelp();
+  $('routerHelp').textContent=nativeMode() ? 'Needs a translation model'
+    : !plan.router_available ? 'Soniox can’t write these languages' : 'Faster and cheaper, only doubtful lines go to the model';
   syncCutLock();
-  renderStageModels();
+  renderServices();
   // What this Model can write comes first -- rebuilt on a Model change, not
   // while the operator is ticking in the open menu (renderLangUI did that).
   if(rebuild) buildLangMenu();
-}
-// The Model's help line, for the one that is not a model: what it costs instead.
-function modelHelp(){
-  $('modelHelp').textContent=!nativeMode() ? ''
-    : 'Soniox’s own translation: no model to pay for.'
-      +(several() ? ' Soniox bills each stream: two targets share one, translating both ways. Three or more use one per target not being spoken. A guest in another language opens one per target until they finish.' : '');
-}
-// The languages ticked that Soniox does not write, by name: the Model writes them.
-function modelOnly(){ return (plan.model_only||[]).map(c=>LANG_NAMES[c]||c).join(', '); }
-// The Router's: what it does, or while it is greyed out, why.
-function routerHelp(){
-  const help=$('routerHelp'); if(!help) return;
-  const model=caps.router_model||'gpt-6-luna', other=modelOnly();
-  help.textContent=nativeMode() ? 'Choose a translation model to use the Router.'
-    : !plan.router_available ? 'These targets all need a translation model.'
-    : (several() ? 'Two targets share one Soniox stream; three or more use one per target not being spoken. ' : '')
-      +model+' sends doubtful lines to the model.'+(other ? ' The model translates every line into '+other+'.' : '');
 }
 routerBox.addEventListener('change',()=>{
   pushSettings();
@@ -375,5 +411,5 @@ modelSel.addEventListener('change',()=>{
   log('info','model → '+modelSel.value);
   syncRouterUI();
   if(nativeMode()) log('info','no LLM: Soniox\'s live translation is cast as the caption');
-  renderStageModels();
+  renderServices();
 });

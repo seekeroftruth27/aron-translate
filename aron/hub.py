@@ -19,6 +19,7 @@ class Client:
     def __init__(self, role):
         self.local = role == "operator"          # on this computer, whatever it asks to be
         self.role, self.name, self.topics = role, "", ()
+        self.shows = ["0"]                       # a projector page's window; or the languages it shows, whatever window
         self._cond = threading.Condition()
         self._q, self._bytes, self._closed = collections.deque(), 0, False
 

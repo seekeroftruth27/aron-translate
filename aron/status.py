@@ -5,6 +5,7 @@ import os
 import time
 
 import ears as extra_ears
+import join_judge
 import languages
 import router_gate
 import voice_director
@@ -12,7 +13,7 @@ import voice_shorten
 from synthesize import AUDIO_MIME, SX_TTS_MODEL
 from translate_claude import ascii_key_problem, LANGUAGES, TARGET_LANGUAGES
 from translate_xai import cached_models as xai_cached_models
-from aron.config import _env_on, CT_LAN, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY
+from aron.config import _env_on, CT_LAN, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY, LITE
 from aron import speaker
 from aron.session import RECORDING
 from aron.outputs.web import PUBLISH_CAPABLE
@@ -22,12 +23,12 @@ from aron.outputs.propresenter import (CT_PROPRESENTER_FOLLOW_MIC, CT_PROPRESENT
 from aron.outputs.wall import (CT_PROJECTOR_BG, CT_PROJECTOR_BOTTOM_PX, CT_PROJECTOR_DWELL_MS,
                                CT_PROJECTOR_FONT_PX, CT_PROJECTOR_H, CT_PROJECTOR_HIGHLIGHT,
                                CT_PROJECTOR_LATEST_ONLY, CT_PROJECTOR_LEFT_PX, CT_PROJECTOR_LINES,
-                               CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W)
+                               CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W, PICTURE, STRIP)
 from aron.tts import (DEFAULT_TTS_PROVIDER, EL_EXPRESSION, EL_STABILITY, EL_STREAM, EL_VOICE_MODE,
                       SX_TIGHTEN, SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, VOICE_DELAY_S,
                       VOICE_STYLE_S)
 from aron.hearing import EAR_WAIT_MS, EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL
-from aron.translate import (_mt_p50, _pin_status, MT_LATENCY, MT_SLOW, QUOTE_JUDGE, ROUTER_PRONOUN,
+from aron.translate import (_mt_p50, _pin_status, JOIN_JUDGE, MT_LATENCY, MT_SLOW, QUOTE_JUDGE, ROUTER_PRONOUN,
                             ROUTER_TH, ROUTER_TIMEOUT_MS, ROUTER_UNSURE)
 from aron.voices import EL_CLONE_CAPABLE, SX_CLONE_MAX_SECONDS
 
@@ -44,6 +45,8 @@ GEMINI_AUDIO = _env_on("CT_GEMINI_AUDIO", "0")
 
 def _caps(saved_model=None):
     return dict(
+        lite=LITE,                                     # Áron Lite's page, and its few settings (CT_LITE)
+        projector_window=LITE,                         # Áron Lite's own window: a double click fills the screen
         projector_socket=True,                         # projectors read the wall from /ws (polling where it cannot open)
         languages=LANGUAGES,                           # {code: display name}, includes "auto"
         target_languages=list(TARGET_LANGUAGES.keys()), # valid targets (excludes "auto")
@@ -57,6 +60,8 @@ def _caps(saved_model=None):
         router_unsure=ROUTER_UNSURE,
         router_pronoun=ROUTER_PRONOUN,                 # named in the session record
         quote_judge=QUOTE_JUDGE if HAS_OPENAI_KEY else "off",   # on | log | off (CT_QUOTE_JUDGE)
+        join_judge=JOIN_JUDGE if HAS_OPENAI_KEY else "off",     # on | log | off (CT_JOIN_JUDGE)
+        join_model=join_judge.MODEL,                   # who has the last word there
         router_model=router_gate.MODEL,                # named in the session record
         soniox_model=SONIOX_RT_MODEL,                  # the Recognizer menu's default
         soniox_models=SONIOX_RT_CHOICES,               # ... and its choices
@@ -80,9 +85,9 @@ def _caps(saved_model=None):
         # Settings › Voice › When behind: who can say a clip shorter (claude | openai | None) and whether
         # Luna can say what matters least (an OpenAI key); off altogether with CT_VOICE_SHORTEN=off
         voice_fit={"shorten": voice_shorten.backend(), "luna": voice_shorten.can_leave_out()},
-        # Settings › Voice › Voiceprint match: the voiceprint model the page runs (under /models/),
-        # or None; the rule's numbers, for the session record (aron/speaker.py)
-        voiceprint=speaker.model_file(),
+        # Settings › Voice › Voiceprint match: is its model here; and the rule's numbers, for the
+        # session record (aron/speaker.py)
+        voiceprint=os.path.isfile(speaker.MODEL_PATH),
         voiceprint_rule={"on": speaker.ON, "off": speaker.OFF, "gate": speaker.GATE, "speech_s": speaker.N * 4},
         # Soundcheck voice capture: which backends can clone, and which of them
         # can additionally remix the speaker's accent towards the target
@@ -102,7 +107,8 @@ def _caps(saved_model=None):
         ears=([{"name": n, "label": l} for n, l in extra_ears.available()]   # extra ears beside Soniox
               if EARS_ENABLED else []),                                      # (off unless CT_EARS=1)
         publish=PUBLISH_CAPABLE,     # the website's relay configured
-        lan=CT_LAN,                  # other computers may open the projector (each language's has an address)
+        lan=CT_LAN,                  # other computers may open the projectors
+        port=int(os.environ.get("CT_PORT") or 5000),   # Áron's own, and the first projector's
         youtube=YOUTUBE_CAPABLE,     # live captions posted to YouTube (CT_YOUTUBE_CAPTION_URL)
         youtube_lang=CT_YOUTUBE_LANG,  # ...in this language, which the replay .srt also keeps
         propresenter=PROJECT_CAPABLE, # ProPresenter's Message configured
@@ -121,7 +127,8 @@ def _caps(saved_model=None):
         projector_lines=CT_PROJECTOR_LINES,       # lines a single long message may fill
         projector_dwell=CT_PROJECTOR_DWELL_MS,    # hold each line this long before it scrolls up (ms)
         projector_highlight=CT_PROJECTOR_HIGHLIGHT,  # how many recent sentences stay bright
-
+        projector_wallpaper=PICTURE,              # .env's picture: its id, or ""
+        projector_strip=STRIP,                    # .env's dark strip
         # Session recording: the spoken clips are piling up server-side and can
         # be saved off (/record, /record/download). `record_autosave` is the
         # startup default -- the browser may flip it live for the run.
@@ -163,25 +170,28 @@ def _key_health(name):
 def _pipeline_env():
     """The .env's part of the pipeline's settings (aron/pipeline/model.py), as /caps tells the page."""
     return {"tongue_gate": TONGUE_GATE, "quote_judge": QUOTE_JUDGE if HAS_OPENAI_KEY else "off",
+            "join_judge": JOIN_JUDGE if HAS_OPENAI_KEY else "off",
             "router_timeout_ms": ROUTER_TIMEOUT_MS, "router_unsure": ROUTER_UNSURE, "ear_wait_ms": EAR_WAIT_MS,
             "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES,
             "heard": sorted(languages.HEARD)}
 
 
 def _netdiag():
-    """For /netdiag: each realtime host's DNS, TCP connect and TLS handshake times."""
+    """For /netdiag: each realtime host's DNS, TCP connect and TLS handshake times. Áron Lite's are those it
+    uses: OpenAI's model translates, and Anthropic's only makes the voice's long lines shorter."""
     import socket, ssl, concurrent.futures as _cf
     SAMPLES = 3
     hosts = []
     if HAS_SONIOX_KEY:
         hosts.append(("Soniox STT", "stt-rt.soniox.com"))
         hosts.append(("Soniox TTS", "tts-rt.soniox.com"))
-    hosts.append(("Anthropic", "api.anthropic.com"))
+    if not LITE or os.environ.get("ANTHROPIC_API_KEY"):
+        hosts.append(("Anthropic", "api.anthropic.com"))
     if HAS_OPENAI_KEY:
         hosts.append(("OpenAI", "api.openai.com"))
-    if HAS_XAI_KEY:
+    if HAS_XAI_KEY and not LITE:
         hosts.append(("xAI", "api.x.ai"))
-    if HAS_GEMINI_KEY:
+    if HAS_GEMINI_KEY and not LITE:
         hosts.append(("Google Gemini", "generativelanguage.googleapis.com"))
     if HAS_EL_KEY:
         hosts.append(("ElevenLabs", "api.elevenlabs.io"))

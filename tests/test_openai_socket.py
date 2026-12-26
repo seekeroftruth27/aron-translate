@@ -35,6 +35,10 @@ class Https:
         yield "data: " + json.dumps({"choices": [{"delta": {"content": self.text}}]})
         yield "data: [DONE]"
 
+    def json(self):
+        return {"choices": [{"message": {"content": self.text}}],
+                "usage": {"prompt_tokens": 700, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}}}
+
     def close(self):
         pass
 
@@ -49,7 +53,7 @@ class OpenAISocket(unittest.TestCase):
         self.patch(sock, "_free", [])
         self.patch(sock, "_opening", 0)
         self.patch(sock, "_not_before", 0.0)
-        self.patch(to, "_post", lambda payload, stream: self.https.append(payload["messages"][-1]["content"]) or Https("over HTTPS"))
+        self.patch(to, "_post", lambda payload, *_, **__: self.https.append(payload["messages"][-1]["content"]) or Https("over HTTPS"))
         p = mock.patch.dict(os.environ, {"OPENAI_API_KEY": "k"})
         p.start()
         self.addCleanup(p.stop)
@@ -103,6 +107,13 @@ class OpenAISocket(unittest.TestCase):
         self.say("doi", model="gpt-6-luna")
         self.assertNotIn("service_tier", self.asked[1][1])
 
+    def test_a_model_that_refuses_none_is_asked_at_its_lowest(self):
+        self.open()
+        for model in ("gpt-6.2-sol-fast", "gpt-6.2-sol"):
+            self.say("one", model=model)
+        self.assertEqual([(r["model"], r["reasoning"], r.get("service_tier")) for _, r in self.asked],
+                         [("gpt-6.2-sol", {"effort": "low"}, "fast"), ("gpt-6.2-sol", {"effort": "low"}, None)])
+
     def test_none_open_goes_over_https_and_one_is_opened_for_the_next(self):
         self.assertEqual(self.say("one"), "over HTTPS")
         self.until(lambda: sock._free)
@@ -146,6 +157,17 @@ class OpenAISocket(unittest.TestCase):
             for w in gen:
                 got.append(w)
         self.assertEqual((got, self.https, sock._free), (["to ", "the "], [], []))
+
+    def test_a_question_no_caption_waits_for_leaves_one_free(self):
+        self.open()
+        ask = lambda: to.short_answer("gpt-6.2-sol", "Answer with a digit.", "is it?", 4)      # noqa: E731
+        self.assertEqual(ask(), ("over HTTPS", {"prompt": 700, "cached": 0, "output": 5}))
+        self.until(lambda: len(sock._free) == 2)
+        self.assertEqual(ask(), ("to it?", {"prompt": 5500, "cached": 5200, "output": 9}))
+        self.assertEqual((len(sock._free), self.https), (2, ["is it?"]))
+        r = self.asked[0][1]
+        self.assertEqual((r["model"], r["reasoning"], r["max_output_tokens"], [m["role"] for m in r["input"]]),
+                         ("gpt-6.2-sol", {"effort": "low"}, to.SHORT_TOKENS, ["developer", "user"]))
 
     def test_an_old_one_or_one_that_was_closed_is_not_used(self):
         self.open()

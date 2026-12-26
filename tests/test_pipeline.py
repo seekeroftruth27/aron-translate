@@ -113,7 +113,7 @@ class Pure(unittest.TestCase):
     def test_the_pipeline_reaches_nothing(self):
         """No network, threads or clock, and nothing of the server's (V3-DESIGN.md §5)."""
         may = {"collections", "re", "", "gate", "words", "router", "quotes", "seams", "fillers", "model", "direction", "core",
-               "cut", "wet", "pump", "stream", "sxlane"}
+               "cut", "wet", "pump", "stream", "sxlane", "joins", "packets"}
         here = os.path.join(ROOT, "aron", "pipeline")
         for name in sorted(os.listdir(here)):
             if name.endswith(".py"):

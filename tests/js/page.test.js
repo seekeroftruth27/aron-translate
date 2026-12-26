@@ -22,7 +22,7 @@ before(async()=>{
 });
 
 test('every module is in window.aron', ()=>{
-  const files=fs.readdirSync(OPERATOR).filter(f=>f.endsWith('.js') && !['main.js','pcm-tap.js','speaker-worker.js'].includes(f)).map(f=>path.basename(f,'.js'));
+  const files=fs.readdirSync(OPERATOR).filter(f=>f.endsWith('.js') && f!=='main.js').map(f=>path.basename(f,'.js'));
   assert.deepEqual(Object.keys(window.aron).sort(), files.sort());
 });
 
@@ -46,10 +46,35 @@ test('Project and Help open their pages', ()=>{
   assert.deepEqual(B.opened.map(a=>a[0]), ['/projector', '/help']);
 });
 
-test('keys: 2 mutes the Mic, 1 unmutes it', ()=>{
-  const key=k=>document.dispatchEvent(new KeyboardEvent('keydown', {key:k, bubbles:true, target:document.body}));
-  key('2'); assert.equal(window.aron.mic.serviceMode, 'singing');
-  key('1'); assert.equal(window.aron.mic.serviceMode, 'speaking');
+const key=(k,code)=>document.dispatchEvent(new KeyboardEvent('keydown', {key:k, code:code||k, bubbles:true, target:document.body}));
+// as a settings snapshot sets it: the switch's own change would also send the setting to the server
+const keysOn=on=>{ window.aron.dom.keysBox.checked=on; window.aron.settings.renderKeys(); };
+const tips=()=>[document.getElementById('listen').title, window.aron.dom.modeInd.title, document.getElementById('clearWall').title,
+                document.getElementById('dlHtml').title].join(' | ');
+
+test('keys: off until Settings turns them on, and no tip names a key that does nothing', ()=>{
+  const {mic, listen, dom}=window.aron;
+  assert.equal(dom.keysBox.checked, false);
+  for(const k of ['2','1','3','h','a','w']) key(k);
+  key(' ','Space');
+  assert.equal(mic.serviceMode, 'speaking');
+  assert.equal(listen.listening, false);
+  assert.equal(B.fetches.some(f=>/clear|record|transcript/.test(f.url) && f.method==='POST'), false);
+  assert.doesNotMatch(tips(), /\((Space|[123WHA])\)/);
+  assert.equal(document.getElementById('keysHelp').textContent, 'May conflict with other software');
+});
+
+test('keys: on, 2 mutes the Mic and 1 unmutes it, and the tips name them', ()=>{
+  keysOn(true);
+  try{
+    key('2'); assert.equal(window.aron.mic.serviceMode, 'singing');
+    key('1'); assert.equal(window.aron.mic.serviceMode, 'speaking');
+    const t=tips();
+    for(const k of ['(Space)','(2)','(W).','(H).']) assert.ok(t.includes(k), k+' in '+t);
+    assert.match(document.getElementById('keysHelp').textContent, /^Space start/);
+  }finally{ keysOn(false); }
+  key('2'); assert.equal(window.aron.mic.serviceMode, 'speaking');
+  assert.doesNotMatch(tips(), /\((Space|[123WHA])\)/);
 });
 
 const socket=()=>B.sockets.filter(w=>w.url.endsWith('/ws')).at(-1);
@@ -150,4 +175,25 @@ test('a background model list updates available choices without changing the sel
   assert.equal(modelSel.value,selected);
   assert.equal([...modelSel.options].find(o=>o.value==='grok-new').disabled,false);
   assert.equal(commands().length,before);
+});
+
+test('keys: on, a number just after a lone Scroll Lock or Ctrl is a KVM switch\'s', ()=>{
+  keysOn(true);
+  try{
+    for(const lead of ['ScrollLock','Control']){
+      key(lead); key(lead); key('2');
+      assert.equal(window.aron.mic.serviceMode, 'speaking', lead);
+    }
+    tick(2100);
+    key('2'); assert.equal(window.aron.mic.serviceMode, 'singing');
+    key('1'); assert.equal(window.aron.mic.serviceMode, 'speaking');
+  }finally{ keysOn(false); }
+});
+
+test('keys: the switch is a setting like the others', async()=>{
+  const {keysBox}=window.aron.dom, n=commands().length;
+  keysBox.checked=true; keysBox.dispatchEvent(new Event('change'));
+  await settle();
+  try{ assert.deepEqual(commands().slice(n).map(m=>[m.name,m.args.changes]), [['settings.set',{keys:true}]]); }
+  finally{ keysBox.checked=false; window.aron.settings.renderKeys(); }
 });

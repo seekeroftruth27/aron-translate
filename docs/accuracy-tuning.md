@@ -7,8 +7,7 @@ options work together to catch those, and `gpt-6-sol` is the model with the best
 sermon and repairs it to the similar-sounding word that does. This guide shows
 how to turn them on and how they trade cost and latency.
 
-All of these controls live in the operator UI and need the right API key before
-they appear. Your picks persist in the browser (and on the server, for a new browser); the `CT_*` values below are the
+All of these controls are in **Settings** and need the right API key. Your picks persist in the browser (and on the server, for a new browser); the `CT_*` values below are the
 server-side defaults and caps, set in `.env` and read at startup (restart after
 editing).
 
@@ -16,11 +15,9 @@ editing).
 
 ## The recommended setup, at a glance
 
-![The three stage panels with the recommended accuracy setup](img/accuracy-overview.png)
-
-- **Model** = `gpt-6-sol (fast tier)` — panel **2 · Translation**
-- **Router** ticked — panel **1 · Speech-to-text**
-- One **ear** ticked (Gemini Live is the strongest) — panel **1**, *Extra ears*
+- **Model** = `gpt-6-sol (fast tier)`, in Settings › **Translator**
+- **Decision Router** on, under it
+- One **ear** on (Gemini Live is the strongest), in Settings › **Speech-to-text**, *Extra ears*
 - Confidence hint on: `CT_UNSURE_BELOW=0.5` in `.env`
 
 ```ini
@@ -42,10 +39,10 @@ instant text everywhere else. The normal pipeline never waits on any of this.
 
 ## 1. Pick Sol as the translator
 
-Panel **2 · Translation → Model → `gpt-6-sol (fast tier)`**. Needs `OPENAI_API_KEY`
+**Settings › Translator › Model → `gpt-6-sol (fast tier)`**. Needs `OPENAI_API_KEY`
 (without it the option is greyed out).
 
-![The Model picker set to gpt-6-sol (fast tier)](img/accuracy-model-sol.png)
+![The Translator tab: the Model menu, and the Decision Router under it](quickstart/translate.png)
 
 Two things are already baked in — you don't configure them:
 
@@ -69,9 +66,7 @@ unaided, **21/22 with the confidence hint** (§3). That repair strength is the
 
 ## 2. Turn on the Router
 
-**Settings › 2 Translate → turn on `Decision Router`** (under the Model). Needs `OPENAI_API_KEY`.
-
-![The Router checkbox and Extra ears block in panel 1](img/accuracy-router-ears.png)
+**Settings › Translator → turn on `Decision Router`** (under the Model). Needs `OPENAI_API_KEY`.
 
 With the Router on, Soniox's own translation captions the service, and a fast
 check (OpenAI's `gpt-6-luna` decision model, ~0.15–0.3 s) reads each finished
@@ -79,23 +74,29 @@ segment and only **sends on** the doubtful ones — a likely mis-hearing, a shak
 translation, or a cuss word — to the translator you picked in Model (Sol). Every
 other segment keeps Soniox's instant text.
 
-- Each caption carries a faint **who-translated** note, and the chip under the
-  panel shows the router's decision model (`gpt-6-luna · router` in the shot
-  above).
+- Each caption carries a faint **who-translated** note.
 - The offensive-words check is narrowed to actual swearing — Bible and preaching
   language passes. On a sermon it sends on **~16 %** of segments (was ~24 % when
   it flagged anything sensitive).
 - Order is preserved: a sent-on segment briefly holds the ones behind it for the
   translator's ~0.7 s.
+- It also takes out stray full stops: where a caption ends in the middle of a
+  sentence, or a quotation is closed before the quoted words are over, the marks are
+  put right a second or two later (`gpt-6-luna` points, `gpt-6.2-sol` decides). Words
+  never change. In every language Soniox writes but Thai, which has no full stops;
+  about $0.25–0.40 an hour in English and Romanian, $0.50–0.80 in the others, whichever
+  Model you picked.
 
 Knobs (`.env`):
 
 | Setting | Default | What it does |
 |---|---|---|
-| `CT_ROUTER_TIMEOUT_MS` | `1200` | The check's deadline. Past it, Soniox's unchecked text is shown (and the router light's tooltip counts it as "expired"). 1200 ms leaves room for a cold connection from farther away. |
+| `CT_ROUTER_TIMEOUT_MS` | `1200` | The check's deadline. Past it, Soniox's unchecked text is shown (and the tooltip of **OpenAI**'s chip counts it as "late"). 1200 ms leaves room for a cold connection from farther away. |
 | `CT_ROUTER_MODEL` | `gpt-6-luna` | The decision model. Its prompts were measured with Luna; another model needs re-measuring. |
+| `CT_JOIN_JUDGE` | `on` | Stray full stops between captions: `on`; `log` asks and notes the answers in the session record, and changes nothing; `off`. |
+| `CT_JOIN_JUDGE_MODEL` | `gpt-6.2-sol` | Who decides about a doubted full stop. `gpt-6.1-terra` costs half as much and mended 72 stray stops where Sol mended 103 (of 140). |
 
-> Picking `none, fast` as the Model unticks the Router — there's nothing to send
+> With `none, fast` as the Model the Router is not used: there's nothing to send
 > a doubtful segment *to*.
 
 ---
@@ -120,7 +121,9 @@ to **21/22**.
 
 ## 4. Add the extra ears
 
-Same panel **1 · Speech-to-text → *Extra ears*** — tick one or more of
+![The Speech-to-text tab, with the extra ears](quickstart/listen.png)
+
+**Settings › Speech-to-text › *Extra ears*** — turn on one or more of
 **ElevenLabs**, **Gemini Live**, **OpenAI live**. Each ear needs its own key
 (`ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`); an ear with no key
 simply doesn't appear.
@@ -203,10 +206,10 @@ Open **Diagnostics** (the pulse button at the top right) and watch a live servic
 
 - **On the captions** — a faint who-translated note, and a router chip on
   sent-on lines.
-- **The router light** (gpt-6-luna, at the top) — its tooltip shows the
-  *check* (the round trip), *hold*, *sent on* (count since Clear), and *expired*
-  (checks that ran past `CT_ROUTER_TIMEOUT_MS`); the light turns orange past 1
-  in 10 expired — raise the timeout or check the network if so.
+- **OpenAI's chip** at the top — its tooltip shows the
+  *check* (the round trip), *hold*, *sent on* (count since Clear), and *late*
+  (checks that ran past `CT_ROUTER_TIMEOUT_MS`); its light turns amber past 1
+  in 10 late — raise the timeout or check the network if so.
 - **Debug panel** — the server-side check time and why each segment was sent on,
   plus how often an ear's reading was there in time.
 - **Network check** button — probes DNS/TCP/TLS to every provider, so you can
@@ -226,6 +229,8 @@ If *expired* is high or the router check is slow, that's a transport problem
 | `ELEVENLABS_API_KEY` | — | Enables the ElevenLabs ear (and ElevenLabs TTS) |
 | `CT_ROUTER_TIMEOUT_MS` | `1200` | Router check deadline (ms) |
 | `CT_ROUTER_MODEL` | `gpt-6-luna` | Router decision model |
+| `CT_JOIN_JUDGE` | `on` | Stray full stops between captions: `on`, `log` or `off` |
+| `CT_JOIN_JUDGE_MODEL` | `gpt-6.2-sol` | Who decides about a doubted one |
 | `CT_UNSURE_BELOW` | `0` (off) | Soniox confidence below which a word is marked unsure |
 | `CT_EARS` | on | `0` hides/disables all extra ears |
 | `CT_EAR_WAIT_MS` | `700` | Max wait for the ears on a sent-on segment (ms) |

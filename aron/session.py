@@ -13,7 +13,7 @@ from collections import deque
 from aron.journal import Journal
 from aron.recorder import Recording
 from synthesize import AUDIO_MIME
-from aron.config import _env_on, _pp_int_env, APP_VERSION, GUARD, HERE
+from aron.config import _env_on, _pp_int_env, APP_VERSION, GUARD, HERE, LITE
 
 
 # The session's spoken audio, kept clip by clip so a service can be saved off
@@ -93,12 +93,13 @@ def _write_files(folder, files):
 # ---- the operator's settings ------------------------------------------------
 # The server's copy counts (aron/settings.py), so a different browser, a private
 # window or a cleared cache opens on them rather than on defaults. Kept in
-# operator-settings.json beside the recordings, so they survive a restart.
+# operator-settings.json beside the recordings, so they survive a restart. Áron Lite has a file of
+# its own, or the full version, opened again, would find its settings gone.
 _OP_SETTINGS_KEYS = ("ct_router", "ct_webstream", "ct_ppstream")   # flags kept outside ct_settings
 
 
-def _op_settings_path():
-    return os.path.join(RECORDING.save_dir(), "operator-settings.json")
+def _op_settings_path(lite=LITE):
+    return os.path.join(RECORDING.save_dir(), "lite-settings.json" if lite else "operator-settings.json")
 
 
 def _op_settings_clean(data):
@@ -114,18 +115,21 @@ def _op_settings_clean(data):
             "keys": {k: str(keys[k])[:8] for k in _OP_SETTINGS_KEYS if keys.get(k) is not None}}
 
 
-def _op_settings_load():
+def _op_settings_load(path):
     try:
-        with open(_op_settings_path(), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return _op_settings_clean(json.load(f)) or {}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        print(f"[settings] could not read {_op_settings_path()}: {exc}", flush=True)
+        print(f"[settings] could not read {path}: {exc}", flush=True)
         return {}
 
 
-OP_SETTINGS = _op_settings_load()
+OP_SETTINGS = _op_settings_load(_op_settings_path())
+if LITE and not OP_SETTINGS:                 # its first run: the languages the full version was left on
+    _langs = _op_settings_load(_op_settings_path(False)).get("settings", {}).get("langs")
+    OP_SETTINGS = {"settings": {"langs": _langs}} if isinstance(_langs, str) else {}
 
 
 def _op_settings_write(new):

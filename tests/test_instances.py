@@ -124,6 +124,19 @@ class TheRegistry(unittest.TestCase):
         a.others()
         self.assertFalse(os.path.exists(b.path))
 
+    def test_the_one_this_replaces_is_not_another(self):
+        """Its window was closed, which ends a program on Windows without a word, and Áron started again:
+        on the same port, seconds later. Until 2026-12-24 its file was another Áron for 20 s."""
+        old = self.reg(5000)
+        old.write()
+        self.now += 4
+        new = self.reg(5000)
+        new.me["started"] = int(self.now * 1000)
+        self.assertEqual(new.others(), [])
+        self.now += instances.LOOK_S
+        old.write()                                      # it runs after all
+        self.assertEqual([d["port"] for d in new.others()], [5000])
+
     def test_anything_else_in_the_folder_is_left_alone(self):
         a = self.reg(5000)
         open(os.path.join(self.dir.name, "x.json"), "w").write("{not json")

@@ -14,8 +14,8 @@ import time
 from urllib.parse import urlsplit
 
 # What another computer may GET with CT_LAN=1. A new endpoint is closed to it until
-# it is added here.
-LAN_PATHS = {"/projector", "/caption-feed", "/caps", "/static/shared/channel.js", "/static/projector/main.js",
+# it is added here. "/" is the projector's page for it (app/server.py index).
+LAN_PATHS = {"/", "/projector", "/caption-feed", "/caps", "/static/shared/channel.js", "/static/projector/main.js",
              "/wallpaper"}
 LAN_SOCKET = "/ws"           # as a view: the wall, and no commands (aron/hub.py)
 # What a link on another site may open.
@@ -24,8 +24,8 @@ SAFE = {"GET", "HEAD", "OPTIONS"}
 
 BODY_MAX = 256 * 1024
 BODY_LIMITS = {"/voice-clone": 64 * 1024 * 1024,     # up to 2 minutes of WAV
-               "/caption": 64 * 1024,
-               "/wallpaper": 25 * 1024 * 1024}          # the projector's picture (aron/wallpaper.py)
+               "/voiceprints/measure": 16 * 1024 * 1024,     # up to 30 s of it
+               "/caption": 64 * 1024}
 WS_MESSAGE_MAX = 256 * 1024                          # audio frames are 4 KB
 LAN_RATE, LAN_BURST, LAN_CLIENTS = 30.0, 60.0, 64    # requests a second, at once, computers
 
@@ -147,13 +147,13 @@ class Guard:
 
 def headers(path):
     """Response headers for `path` (R12). The pages' script is files from this server alone:
-    no inline script, no script from a blob, and WebAssembly only for the music detector."""
+    no inline script, and none from a blob."""
     out = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
     if path in PAGES:
         frame = "'self'" if path == "/projector" else "'none'"
         out["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
-            "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "media-src 'self' blob: data:; connect-src 'self' blob: data:; "
             "object-src 'none'; base-uri 'none'; form-action 'self'; "
             f"frame-ancestors {frame}")

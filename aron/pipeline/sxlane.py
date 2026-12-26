@@ -9,11 +9,12 @@ caption. With the Router each is checked first, and a doubtful one goes to the M
 translator. Words already in its language come marked "none" and are never translated: they are
 not kept, so a stream idles while its own language is spoken.
 
-The first supported target also supplies the original words that core.py cuts into rows. A caption
-sits beside the row its last word was said in (Pipeline.row_at), and the record keeps it there:
-two in one row are joined. Its band is the one its language has while the language its words were
-in is spoken (Pipeline.band_for). A language with no band then goes to its own projector and the
-website, and to no band, nor the voice.
+The first supported target also supplies the original words that core.py cuts into rows. The
+record keeps a caption with the row its last word was said in (Pipeline.row_at): two in one row
+are joined. Its first words may have been said in the row before, so it notes where its own are,
+and the page shows it beside them (packets.py). Its band is the one its language has while the
+language its words were in is spoken (Pipeline.band_for). A language with no band then goes to
+its own projector and the website, and to no band, nor the voice.
 
 A language Soniox does not write has no stream: its translator writes every caption (pump.Lane),
 and under "none, fast" it cannot be ticked.
@@ -21,6 +22,7 @@ and under "none, fast" it cannot be ticked.
 from .. import js
 from . import fillers, quotes
 from .gate import Gate
+from .joins import Joins
 from .model import Cap
 from .router import Router
 from .seams import Commits
@@ -37,7 +39,7 @@ class SxLane:
         self.base, self.taken, self._dry_to, self._from, self._caught = 0.0, taken, 0.0, taken, 0      # as the main stream's (core.py)
         self.router = Router(pipe, self)
         self.gate = Gate()                               # its own recognition confidence gate
-        self.quotes, self.commits = quotes.Quotes(pipe._edit, pipe.log), Commits()
+        self.quotes, self.commits, self.joins = quotes.Quotes(pipe._edit, pipe.log), Commits(), Joins(pipe, self.router, f"[{lang}] ")
         self.last, self.stream, self.tap = None, False, None
         self.forget()
 
@@ -192,7 +194,7 @@ class SxLane:
         n, text = w.cut(self._xl_src), fillers.drop(js.trim(self._xl))
         self._xl, self._xl_src = "", None
         said, span, conf, langs, letters = w.said(n), w.span(n, self.tap), w.conf(n), w.word_langs(n), w.lang_letters(n)
-        end = w.place(n)
+        end, begun = w.place(n), p.told(w.starts(n))
         if text and p.cfg.shared_target and self.lang != p.cfg.shared_target:
             p.offer_reply(w, n, end)
         self.taken = max(self.taken, end or 0.0)
@@ -214,9 +216,9 @@ class SxLane:
             return
         row = p.row_at(max((t for t in said if t is not None), default=None), end)
         if p.cfg.router:
-            self.router.commit(src, text, row, said, span, self.lang, conf, src_lang)
+            self.router.commit(src, text, row, said, span, self.lang, conf, src_lang, begun)
         else:
-            self.show(text, row, said, self.lang, "soniox", src_lang=src_lang)
+            self.show(text, row, said, self.lang, "soniox", src_lang=src_lang, src=src, begun=begun)
 
     # ---- the Router's host -------------------------------------------------------------------------
     def ear_clues(self, *seqs):
@@ -228,7 +230,7 @@ class SxLane:
     def entry(self, row, lang, src_lang=None):
         return self._p.kept(row, lang, self._p.band_for(lang, src_lang))
 
-    def show(self, text, row, said, lang, why, by="", src_lang=None):
+    def show(self, text, row, said, lang, why, by="", src_lang=None, src="", begun=()):
         """To the wall, the website and (the first band) the voice."""
         p = self._p
         if p.sx.get(self.lang) is not self:
@@ -238,7 +240,7 @@ class SxLane:
         j, into = row.j, self.entry(row, lang, src_lang)
         times = sorted(t for t in said or () if t is not None)
         shown = js.js_round(p.wall)
-        p.keep(into, row, lang, text)
+        p.keep(into, row, lang, text, f"s{p.caps + 1}", begun, src, by if p.cfg.router else "")
         into.update(by=by, why=why, shown=shown, **({"lang": lang} if into is j else {"band": band}))
         if times:
             j["spoke"] = js.js_round(min(times[0], j.get("spoke") or times[0]))
@@ -246,6 +248,7 @@ class SxLane:
         p.touch(row)
         p.caps += 1
         cap = Cap(p.caps, row, lang, text, band)
+        p.note_spoken(cap.id, src_lang)
         t = js.js_round(times[0]) if times else j.get("spoke")
         p.emit("caption", "final", cap.id, text, lang, j.get("src"), t, j["n"], band, by)
         self.commits.note(text)
@@ -258,3 +261,4 @@ class SxLane:
         p.log("info", f"[{lang}] " + ("Soniox" if why == "soniox" else "Router → " + why) + f" caption [{js.length(text)}c] {js.clip(text, 60)}")
         if band == 0:
             p.emit("say", cap.id, text, lang, t)
+        self.joins.up(cap, src, src_lang, said)

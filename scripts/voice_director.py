@@ -386,10 +386,11 @@ class VoiceDirector:
         return got
 
     def _result(self, key, wait):
+        """(the answer, was it back in time?): None, None where nothing was asked."""
         with self._lock:
             fut = self._calls.pop(key, None)
         if fut is None:
-            return None, False
+            return None, None
         try:
             return fut.result(timeout=max(0.0, wait)), True
         except cf.TimeoutError:
@@ -399,7 +400,7 @@ class VoiceDirector:
         """The sentence's tag, waiting at most `wait` seconds for it; None if
         there is none, it was never asked for, or it is not back in time."""
         got, back = self._result(key, wait)
-        if not back and key is not None and wait > 0.5:
+        if back is False and wait > 0.5:
             print(f"[director] no tag in {wait:.1f} s: speaking without one", flush=True)
         return got
 
@@ -407,7 +408,7 @@ class VoiceDirector:
         """(tag or None, words) for a cut clip, waiting at most `wait` seconds;
         None if it was not asked for, is not back in time, or was turned away."""
         got, back = self._result(key, wait)
-        if not back:
+        if back is False:
             print(f"[director] no styling in {wait:.1f} s: the clip goes plain", flush=True)
         return got
 

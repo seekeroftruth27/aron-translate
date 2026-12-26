@@ -70,13 +70,13 @@ def _open(key):
         print(f"[openai] no WebSocket ({why}): captions go over HTTPS, tried again in {AGAIN_S} s", file=sys.stderr)
 
 
-def _borrow():
-    """One that is open and that no other caption is using, or None."""
+def _borrow(spare=False):
+    """One that is open and that no other caption is using, or None. spare: only where another stays free."""
     with _lock:
         now = time.monotonic()
         old = [x for x in _free if x[0].protocol.state is not State.OPEN or now - x[1] > AGE_S]
         _free[:] = [x for x in _free if x not in old]
-        one = _free.pop() if _free else None
+        one = _free.pop() if len(_free) > (1 if spare else 0) else None
     for x in old:
         _drop(x)
     if one is None:
@@ -97,10 +97,11 @@ def _drop(one):
     threading.Thread(target=one[0].close, daemon=True).start()       # closing waits for the other side
 
 
-def stream(request, ended):
+def stream(request, ended, spare=False):
     """Ask, and yield the answer's words as they come. request: a Responses API request; ended(response)
-    is called with what OpenAI says of the whole answer (its usage). Unanswered: see there."""
-    one = _borrow()
+    is called with what OpenAI says of the whole answer (its usage). spare: no caption waits for this
+    answer, so it never takes the only one free. Unanswered: see there."""
+    one = _borrow(spare)
     if one is None:
         raise Unanswered("")
     ws, began, whole, wait = one[0], False, False, FIRST_S

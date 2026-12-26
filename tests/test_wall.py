@@ -1,5 +1,6 @@
 """Captions on the server: the wall and its outputs (aron/outputs/)."""
 import json
+import tempfile
 import os
 import sys
 import threading
@@ -59,7 +60,7 @@ class WallRules(unittest.TestCase):
         self.assertEqual(self.out.got, [("s1", "Peace to you.", "final")])     # a partial is the projector's alone
 
     def test_a_language_learned_later_is_kept(self):
-        """With two languages a partial does not say its language, its final does: the projector of
+        """With one language a partial does not say its language, its final does: the page of
         one language alone (/projector?lang=ro) never showed it (2026-12-15)."""
         self.put(1, "Peace ", "partial")
         self.put(1, "Peace to you.", lang="en")
@@ -109,36 +110,52 @@ class WallRules(unittest.TestCase):
             self.put(i + 1000, "x", lang="en")
         self.assertLessEqual(len(self.w._meta), wall.REMEMBER)
 
-    def test_each_band_keeps_its_own_and_says_which_it_is(self):
-        """Three languages or more: a caption's band and language go to the projectors with it."""
+    def test_a_caption_says_which_projectors_it_is_on_and_each_language_keeps_its_own(self):
         got = []
         for i in range(wall.SEGS + 5):
-            self.put(2 * i + 1, f"en {i}", lang="en", band=0)
-            self.put(2 * i + 2, f"hu {i}", lang="hu", band=1)
+            self.put(2 * i + 1, f"en {i}", lang="en", on=["0"], band=0)
+            self.put(2 * i + 2, f"hu {i}", lang="hu", on=["1", "2"], band=1)
         segs = self.w.feed(-1)["segs"]
-        self.assertEqual([len([x for x in segs if x["band"] == b]) for b in (0, 1)], [wall.SEGS, wall.SEGS])
-        self.assertEqual(segs[-1], {"id": f"s{2 * wall.SEGS + 10}", "text": f"hu {wall.SEGS + 4}", "done": True, "band": 1, "lang": "hu"})
+        self.assertEqual([len([x for x in segs if k in x["on"]]) for k in "012"], [wall.SEGS] * 3)
+        self.assertEqual(segs[-1], {"id": f"s{2 * wall.SEGS + 10}", "text": f"hu {wall.SEGS + 4}", "done": True, "on": ["1", "2"], "lang": "hu"})
         self.out.caption = lambda c, a: got.append(c)
-        self.put(500, "egy", lang="hu", band=1)
+        self.put(500, "egy", lang="hu", on=["1"], band=1)
         self.put(500, "Egy.", "fix")
-        self.assertEqual((got[1]["band"], got[1]["lang"]), (1, "hu"))
-        self.put(501, "one", lang="en")                    # two languages: its language, for /projector?lang=en
-        self.assertEqual(self.w.feed(-1)["segs"][-1], {"id": "s501", "text": "one", "done": True, "lang": "en"})
+        self.assertEqual((got[1]["band"], got[1]["on"], got[1]["lang"]), (1, ["1"], "hu"))       # the website's band stays with a fix
+        self.put(501, "one", lang="en")                    # one that does not say: the first projector's
+        self.assertEqual(self.w.feed(-1)["segs"][-1], {"id": "s501", "text": "one", "done": True, "on": ["0"], "lang": "en"})
 
-    def test_a_captions_band_is_the_one_last_said(self):
-        """A language unticked while a line is coming: its bands move up. The wall kept the band it
-        first heard of, which no projector showed any more (2026-12-15)."""
-        self.put(1, "Jó ", kind="partial", lang="hu", band=3)
-        self.put(1, "Jó reggelt", lang="hu", band=2)
-        self.put(2, "Jó ", kind="partial", lang="hu", band=1)
-        self.put(2, "Jó estét", lang="hu")                 # two languages now, and the one band
-        self.assertEqual([(s["text"], s.get("band")) for s in self.w.segs], [("Jó reggelt", 2), ("Jó estét", None)])
+    def test_a_language_that_leaves_a_projector_takes_its_lines_along_at_once(self):
+        """2026-12-25: they stood there until a line in the other language came, a minute and more where that
+        one was being spoken."""
+        c = hub.Client("view")
+        self.e.post("hello", client=c, hello={"protocol": 1, "client": "v", "topics": ["wall"], "since": None, "view": True})
+        self.w.lay({"0": ["en", "ro"], "1": ["ro"], "pp": ["en"]})
+        self.put(1, "One.", lang="en", on=["0", "pp"])
+        self.put(2, "Doi.", lang="ro", on=["0", "1"])
+        self.put(3, "a tool's")
+        while self.e.step():
+            pass
+        self.w.lay({"0": ["en"], "1": ["ro"], "pp": []})
+        self.assertEqual([(s["id"], s["on"]) for s in self.w.segs], [("s1", ["0"]), ("s2", ["1"]), ("s3", ["0"])])
+        told = []
+        while (t := c.take(0)) is not None:
+            told.append(json.loads(t))
+        self.assertEqual([(m["data"]["cap"], m["data"]["on"]) for m in told if m["type"] == "wall.caption"][-2:], [("s1", ["0"]), ("s2", ["1"])])
+        self.out.caption = lambda c, a: self.out.got.append((c["text"], c["on"]))
+        self.put(2, "Doi", "fix", on=["0", "1"])                         # set right later: not back where it no longer belongs
+        self.assertEqual((self.w.segs[1]["on"], self.out.got[-1]), (["1"], ("Doi", ["1"])))
+        rev = self.w.rev
+        self.w.lay({"0": ["en"], "1": ["ro"], "pp": []})
+        self.assertEqual(self.w.rev, rev)
 
-    def test_bands_are_a_pace_only_when_set(self):
-        self.w.set_pace({"wps": 8})
-        self.assertNotIn("bands", self.w.pace)
-        self.w.set_pace({"wps": 8, "bands": 9})
-        self.assertEqual(self.w.pace["bands"], wall.BANDS)
+    def test_a_caption_is_where_it_was_last_said_to_be(self):
+        """The table changed while a line was coming: the wall kept the place it first heard of (2026-12-15)."""
+        self.put(1, "Jó ", kind="partial", lang="hu", on=["1"])
+        self.put(1, "Jó reggelt", lang="hu", on=["0"])
+        self.put(2, "Jó ", kind="partial", lang="hu", on=["0"])
+        self.put(2, "Jó estét", lang="hu", on=[])
+        self.assertEqual([(s["text"], s["on"]) for s in self.w.segs], [("Jó reggelt", ["0"]), ("Jó estét", [])])
 
     def test_language_source_and_time_stay_with_a_fix(self):
         got = []
@@ -367,25 +384,17 @@ class Each(unittest.TestCase):
     def test_propresenter_takes_lines_and_edits_not_fixes(self):
         got = []
         p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (got.append("hide"), (True, None))[1], log=quiet)
-        for kind, text, a in (("final", "one", {"project": True}), ("fix", "one!", {"project": True}), ("final", "no", {}),
-                              ("final", "one", {"project": True}), ("edit", "ONE", {"project": True})):
-            p.caption({"cap": "s1", "text": text, "kind": kind}, a)
+        for kind, text, on in (("final", "one", ["0", "pp"]), ("fix", "one!", ["pp"]), ("final", "no", ["0"]), ("final", "no", None),
+                               ("final", "one", ["pp"]), ("edit", "ONE", ["pp"])):
+            p.caption({"cap": "s1", "text": text, "kind": kind, **({"on": on} if on is not None else {})}, {})
             until(lambda: p.out.state()["waiting"] == 0)
         p.clear()
         self.assertTrue(until(lambda: got == ["one", "ONE", "hide"]), got)
 
-    def test_propresenter_takes_the_first_band_alone(self):
-        got = []
-        p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), log=quiet)
-        for cap, text, band in (("s1", "one", 0), ("s2", "egy", 1), ("s3", "two", None)):
-            p.caption({"cap": cap, "text": text, "kind": "final", **({"band": band} if band is not None else {})}, {"project": True})
-            until(lambda: p.out.state()["waiting"] == 0)
-        self.assertTrue(until(lambda: got == ["one", "two"]), got)
-
     def test_following_the_mic_it_takes_no_text(self):
         got = []
         p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), follow_mic=True, log=quiet)
-        p.caption({"cap": "s1", "text": "x", "kind": "final"}, {"project": True})
+        p.caption({"cap": "s1", "text": "x", "kind": "final", "on": ["pp"]}, {})
         time.sleep(0.05)
         self.assertEqual(got, [])
 
@@ -407,8 +416,8 @@ class Each(unittest.TestCase):
             def clear(self):
                 self.got.append("clear")
         p = propresenter.ProPresenter(lambda t: (True, None), lambda: (True, None), T(), log=quiet)
-        p.caption({"cap": "s1", "text": "a", "kind": "final"}, {"project": True})
-        p.caption({"cap": "s2", "text": "b", "kind": "final"}, {"project": True})
+        p.caption({"cap": "s1", "text": "a", "kind": "final", "on": ["pp"]}, {})
+        p.caption({"cap": "s2", "text": "b", "kind": "final", "on": ["pp"]}, {})
         p.clear()
         self.assertEqual(T.got, ["a", "b", "clear"])
 
@@ -417,19 +426,15 @@ class Each(unittest.TestCase):
         youtube.YouTube(lambda *a: got.append(a)).caption({"cap": "s1", "text": "a", "kind": "fix", "lang": "en", "t": 5}, {})
         self.assertEqual(got, [("s1", "a", "en", 5)])
 
-    def test_of_several_bands_propresenter_takes_the_first_and_youtube_its_language(self):
+    def test_youtube_takes_its_language_whatever_band_that_is_in(self):
         """YouTube's one track is CT_YOUTUBE_LANG's. Which band a language is in turns with who
         speaks: by the first band alone its captions came and went (2026-12-15)."""
-        got, said = [], []
+        got = []
         y = youtube.YouTube(lambda *a: got.append(a))
-        p = propresenter.ProPresenter(lambda t: (said.append(t), (True, None))[1], lambda: (True, None), None, log=quiet)
         for c in ({"cap": "s1", "text": "Good morning", "lang": "en", "band": 0}, {"cap": "s2", "text": "Bună dimineața", "lang": "ro", "band": 1},
                   {"cap": "s3", "text": "Welcome", "lang": "en", "band": 1}, {"cap": "s4", "text": "no language said", "band": 1}):
             y.caption({**c, "kind": "final"}, {})
-            p.caption({**c, "kind": "final"}, {"project": True})
-        until(lambda: said)
         self.assertEqual([(cap, lang) for cap, _, lang, _ in got], [("s1", "en"), ("s2", "ro"), ("s3", "en")])
-        self.assertEqual(said, ["Good morning"])
         with mock.patch.object(youtube, "CT_YOUTUBE_LANG", "en"):
             self.assertEqual([youtube._yt_lang_ok(x) for x in ("en", "ro", "en-GB", None)], [True, False, True, True])
 
@@ -651,10 +656,11 @@ class Served(unittest.TestCase):
 
     def test_one_command_reaches_every_output(self):
         host = Host()
-        with FakeProPresenter() as pp:
+        with FakeProPresenter() as pp, tempfile.TemporaryDirectory() as folder:
             srv = self.server(CT_PUBLISH_URL=host.url + "/publish.php", CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url,
-                              CT_PROPRESENTER_MESSAGE="M")
-            self.put(srv, 1, "Peace.", lang="en", src="Pace.", t=int(time.time() * 1000) - 2000, web=True, project=True)
+                              CT_PROPRESENTER_MESSAGE="M", CT_RECORD_DIR=folder)
+            srv.ENGINE.post("cmd", client=self.client, cid="t", name="settings.set", args={"changes": {"projectors": {"0": ["en"], "pp": ["en"]}}})
+            self.put(srv, 1, "Peace.", lang="en", src="Pace.", t=int(time.time() * 1000) - 2000, web=True, on=["0", "pp"])
             self.assertTrue(until(lambda: host.got and pp.requests and srv._YT_LOG))
             self.assertEqual({k: host.got[0][k] for k in ("id", "text", "done", "lang", "src")},
                              {"id": "s1", "text": "Peace.", "done": True, "lang": "en", "src": "Pace."})
@@ -669,7 +675,7 @@ class Served(unittest.TestCase):
             srv = self.server(CT_PUBLISH_URL=host.url, CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url, CT_PROPRESENTER_MESSAGE="M")
             t = time.time()
             for i in range(1, 9):
-                self.put(srv, i, f"line {i}", web=True, project=True)
+                self.put(srv, i, f"line {i}", web=True, on=["0", "pp"])
             self.assertTrue(until(lambda: srv.WALL.rev >= 8 and pp.requests and pp.requests[-1][2][0]["text"]["text"] == "line 8"))
             self.assertLess(time.time() - t, 2)
             self.assertEqual(host.got, [])

@@ -12,6 +12,7 @@ and are skipped without it; no key is read and no provider is called):
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 import unittest
@@ -52,6 +53,20 @@ SUNDAY = {"text": "What is spiritual maturity?", "flagged": {"en": _RO, "why": "
                    "este neclară, ea poate arăta ce a vrut să spună vorbitorul; dar poate conține chiar "
                    "eroarea semnalată. Traduceți singuri segmentul și nu păstrați niciodată o formulare "
                    "pe care nu ați fi ales-o."}
+
+# The Router off: the Model writes every line, and the only note in the turn is the one about unsure
+# words. No model has copied it; these are what a copy would look like. The first is what a test's
+# stand-in translator does: it gives back the whole turn.
+_UNSURE = tc.drop_unsure_marks(tc.UNSURE_RULE)
+UNCLUED = [
+    {"text": "Eu trăiesc, sunt în Deva, mulțumesc lui Dumnezeu, încă.", "caption": "I'm alive, I'm in Deva, thank God, still.",
+     "reply": "I'm alive, I'm in Deva, thank God, still.\n\n" + _UNSURE},
+    {"text": "Amin.", "caption": "Amen.", "reply": "Amen. " + _UNSURE},
+    {"text": "What is spiritual maturity?", "caption": _RO, "target": "ro", "pair": ["ro", "en"], "translated": True,
+     "reply": _RO + " Cuvintele dintre ⟦ ⟧ sunt cele de care programul de recunoaștere vocală nu a fost sigur. Fiecare "
+              "poate fi exact ce s-a spus sau un cuvânt asemănător auzit greșit. Păstrați-l când se potrivește cu "
+              "propoziția și cu rândurile dinainte; când nu, traduceți cuvântul asemănător care se potrivește."},
+]
 
 # Captions that must come through exactly as they are.
 ORDINARY = [
@@ -178,6 +193,28 @@ class ClueAt(unittest.TestCase):
         for text in ORDINARY:
             self.assertFalse(tc.clue_tail(text, text, text), text)
 
+    def test_without_a_clue_a_copied_note_is_cut_too(self):
+        self.assertTrue(" ".join(_UNSURE.split()).startswith(tc.UNSURE_HEAD))
+        for case in UNCLUED:
+            reply = tc.drop_unsure_marks(case["reply"])
+            self.assertEqual(reply[:tc.reply_cut_at(reply, case["text"])].strip(), case["caption"])
+        translated = UNCLUED[2]                          # no English words to know it by: its length alone
+        self.assertEqual(tc.clue_at(translated["reply"]), len(translated["reply"]))
+
+    def test_without_a_clue_honest_replies_are_whole(self):
+        for text in ORDINARY:
+            self.assertEqual(tc.reply_cut_at(text, text), len(text), text)
+        for src, reply in [
+                ("Nu.", "No, he said; no, not that, not ever."),
+                ("Așa că eu.", "So, as for me, I would say this."),
+                # a letter of these scripts is a word or half of one
+                ("神爱世人，甚至将他的独生子赐给他们，叫一切信他的，不至灭亡，反得永生。",
+                 "For God so loved the world, that he gave his only begotten Son, that whosoever believes in him should not perish, "
+                 "but have everlasting life. This is the promise he makes to every one of us who comes to him in faith."),
+                ("하나님이 세상을 이처럼 사랑하사 독생자를 주셨으니",
+                 "For God so loved the world, that he gave his only begotten Son, and gave him for every one of us here.")]:
+            self.assertEqual(tc.reply_cut_at(reply, src), len(reply), reply)
+
     def test_a_tail_like_the_clue_waits_a_word_at_most(self):
         self.assertEqual("No. A"[:tc.clue_at("No. A", final=False)], "No. ")
         self.assertEqual("No. A fast "[:tc.clue_at("No. A fast ", final=False)], "No. ")
@@ -250,6 +287,39 @@ class TranslateEndpoint(unittest.TestCase):
             (_, src, tgt, lang), = s.parts.translate.HISTORY["en-ro"]
             self.assertEqual((src, tgt, lang), (SUNDAY["text"], SUNDAY["caption"], "ro"))
             self.assertEqual(len(s.parts.session.SERVER_WARNINGS), n0 + 1)
+
+    def test_without_the_router_a_copied_note_never_reaches_the_final(self):
+        s = self.server
+        for case in UNCLUED:
+            for chunk in (1, 5, 11):
+                n0 = len(s.parts.session.SERVER_WARNINGS)
+                lines, sent = self.post(case, case["reply"], chunk, flagged=False)
+                self.assertFalse(sent["draft"])                       # no clue in the turn
+                final = [m for m in lines if m["type"] == "final"][-1]
+                self.assertEqual(final["text"], case["caption"])
+                self.assertGreater(final["clue_cut"], 20)
+                deltas = "".join(m["text"] for m in lines if m["type"] == "delta")
+                if case.get("translated"):               # what was up before its length told on it, and goes at the final
+                    self.assertLessEqual(len(deltas.rstrip()), 2 * len(case["text"]) + 40)
+                else:
+                    self.assertEqual(deltas.rstrip(), case["caption"])
+                (_, src, tgt, _), = list(s.parts.translate.HISTORY.values())[0]
+                self.assertEqual((src, tgt), (case["text"], case["caption"]))
+                self.assertEqual(len(s.parts.session.SERVER_WARNINGS), n0 + 1)
+                self.assertIn("ran past the caption", s.parts.session.SERVER_WARNINGS[-1]["msg"])
+
+    def test_the_voice_does_not_say_what_was_cut(self):
+        """A sentence that was not finished when the reply was cut waits for the voice. Whole ones
+        have gone to it as they came."""
+        t, said = self.server.parts.translate, []
+        half = "Amen. The words between the brackets are those the recogniser was not sure of and each may be what was"
+        with mock.patch.multiple(t, TTS_CAPABLE=True, _voice_can=lambda *a: True, _stream_wanted=lambda *a: None,
+                                 _clauses_wanted=lambda *a: None, _provider_for=lambda m: lambda text, **_: iter(re.findall(r"\S+\s*", half)),
+                                 _safe_tts_chunk=lambda text, *a: (said.append(text.strip()), iter(()))[1]):
+            lines = [json.loads(x) for x in t.translate_lines({"text": "Amin.", "target_lang": "en", "model": "gpt-6.1-terra", "tts": True},
+                                                              time.monotonic()) if x.strip()]
+        self.assertEqual([m["text"] for m in lines if m["type"] == "final"], ["Amen."])
+        self.assertEqual(said, ["Amen."])
 
     def test_a_short_fragment_drops_the_final(self):
         s = self.server

@@ -5,7 +5,7 @@
 Áron works with three separate language lists:
 
 - **Heard**: what the preacher may speak. This is Soniox's realtime speech
-  recognition (stt-rt-v5). The same 60 languages are what Soniox's own
+  recognition (stt-rt-v6). The same 60 languages are what Soniox's own
   translation (**none, fast** and the Router) can write. The speaker may
   use any supported source language, including one outside the selected targets.
 - **Captioned**: what a translator Model can write on the screen. Each Model was

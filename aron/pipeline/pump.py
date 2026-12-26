@@ -33,13 +33,14 @@ BATCH_MAX_CHARS = 400              # about two units
 
 
 class Unit:
-    __slots__ = ("seq", "text", "row", "target", "spoke_at", "said", "conf", "span", "band", "after", "src")
+    __slots__ = ("seq", "text", "row", "target", "spoke_at", "said", "conf", "span", "band", "after", "src", "begun")
 
-    def __init__(self, seq, text, row, target, spoke_at, said, conf, span, band=None, after=None, src=None):
+    def __init__(self, seq, text, row, target, spoke_at, said, conf, span, band=None, after=None, src=None, begun=()):
         self.seq, self.text, self.row, self.target = seq, text, row, target          # row: the source row's seq
         self.spoke_at, self.said, self.conf, self.span = spoke_at, said, conf, span
         self.band = band                                 # a lane's: the band its caption goes in
         self.after, self.src = after, src                # where the words before it ended in the page's audio; the language spoken
+        self.begun = begun                               # where each of its own began
 
 
 class Call:
@@ -94,7 +95,7 @@ class Pump:
             self._p.log("info", f"repeat captioned — same words as a recent unit, spoken again {js.to_fixed(gap, 1)}s later")
         return True
 
-    def queue(self, text, row, said, conf, span, band=None, after=None, src=None, target=None, again=False):
+    def queue(self, text, row, said, conf, span, band=None, after=None, src=None, target=None, again=False, begun=()):
         """A unit cut. Its target is stamped now: a turn while it waits does not move it. A lane's
         was found fresh once, before it went to every lane (Pipeline._queue). again: it was cut
         while another made this language's captions."""
@@ -104,7 +105,7 @@ class Pump:
         self.model = p.cfg.model
         p.units += 1                                     # one count for every pump: they hand units on
         target = self.lane.lang if self.lane is not None else target or p.target()
-        self.pending.append(Unit(p.units, text, row, target, p.spoke_at, list(said or ()), list(conf or ()), span, band, after, src))
+        self.pending.append(Unit(p.units, text, row, target, p.spoke_at, list(said or ()), list(conf or ()), span, band, after, src, begun))
         if len(self.pending) >= BACKLOG_WARN and not self.backlog_warned:
             self.backlog_warned = True
             now, first = p.now, self.pending[0].spoke_at
@@ -151,6 +152,7 @@ class Pump:
         model = self.model if p.placed and p.cfg.none() else p.cfg.model     # "none" was picked since: these are still the Model's
         c = Call(p.new_call(), batch, row, n, text, batch[0].target or p.target(), model, p.now, batch[0].band)
         c.shown = shown
+        p.note_spoken(c.seg, batch[0].src)
         p.owns(c.call, self)
         p.emit("shown", c.seg, c.said)
         spans = [u.span for u in batch]
@@ -262,7 +264,8 @@ class Pump:
             p.log("warn", f"caption de-duplicated — dropped {dropped} leading sentence(s) already on screen")
         txt = home.quotes.fix(txt, c.target)
         alone = not p.kept(row, c.target, c.band).get("tgt")
-        p.done(row, c.said, c.target, c.band, tgt=txt, by=c.model, why="translator",
+        p.done(row, c.said, c.target, c.band, tgt=txt, cap=c.seg, begun=[at for u in c.batch for at in u.begun], src=c.text,
+               by=c.model, why="translator",
                mt_s=seconds, batch=len(c.batch) if len(c.batch) > 1 else None, tag=m.get("tag"), cache=m.get("cache"),
                replayed=m.get("replayed"), e2e_ms=js.js_round(p.now - c.spoke_at) if c.spoke_at else None)
         for u in c.batch[1:]:

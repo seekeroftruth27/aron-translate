@@ -1,6 +1,6 @@
 """Which languages Áron can hear, caption and speak -- three different lists.
 
-  HEARD     Soniox's realtime model (stt-rt-v5): what the preacher may speak. The
+  HEARD     Soniox's realtime model (stt-rt-v6): what the preacher may speak. The
             same 60 are what Soniox's own translation ("none, fast" and the
             Router) can write, and the only languages a bilingual PAIR can use,
             since both sides of a pair are spoken in the room.
@@ -17,7 +17,8 @@ lacks models_read). Codes are ISO 639-1 where one exists, else 639-3.
 
 import os
 
-# Soniox stt-rt-v5, in the API's order (alphabetical by English name).
+# Soniox's realtime model, in the API's order (alphabetical by English name): read from
+# stt-rt-v5 on 2026-10-25; stt-rt-v6 hears the same (/v1/models, 2026-12-12).
 HEARD = {
     "af": "Afrikaans", "sq": "Albanian", "ar": "Arabic", "az": "Azerbaijani", "eu": "Basque",
     "be": "Belarusian", "bn": "Bengali", "bs": "Bosnian", "bg": "Bulgarian", "ca": "Catalan",
@@ -32,6 +33,11 @@ HEARD = {
     "sv": "Swedish", "tl": "Tagalog", "ta": "Tamil", "te": "Telugu", "th": "Thai",
     "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu", "vi": "Vietnamese", "cy": "Welsh",
 }
+
+# What ends a sentence, and what a clause, in all of these languages together: Hindi's and Bengali's
+# full stop, Urdu's, Arabic's question mark, Chinese and Japanese marks. (Greek asks with a semicolon.)
+SENTENCE_ENDS = ".!?…。！？।॥۔؟"
+CLAUSE_ENDS = ",;:—–،؛，、；："
 
 # Caption-only languages: a translator model writes them, Soniox neither hears
 # nor translates them. Only those some Model reached "rough" or better on are listed.

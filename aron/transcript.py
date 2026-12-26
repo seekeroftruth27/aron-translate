@@ -20,22 +20,26 @@ Inputs, besides the commands:
     heard {src, conn, ev}  what its Soniox stream said (aron/soniox.py); a source with a `lane` is a
                            language's own stream, which follows the page's (aron/pipeline/sxlane.py)
     said {gen, call, data} a provider's answer
+    voice_clip {parts}     the voice cut a clip from these parts of captions (aron/tts.py on_clip)
 
 Events, on the topic `transcript`:
     transcript.row      {row, here}          a row as the record has it; here: in the transcript as it stands
-    transcript.live     {seq, text, tail}    the row being heard: its final words and the tentative tail
+    transcript.live     {seq, text, tail, at?, upto?}   the row being heard: its final words and the tentative tail;
+                                             where each began, as a row has it (aron/pipeline/packets.py)
     transcript.held     {seq, note}          a row nothing is made of, and why; "": its words are heard again
-    transcript.caption  {cap, kind, text, lang, n, band?, by?, said?, voice?, voiced?, editable?}
-                                             n: its row; voice: the voice's id for it, if it is spoken;
-                                             voiced: told already, with transcript.voice; band: with
-                                             three languages or more, which (0 is the row's own caption)
-    transcript.voice    {voice, cap, n, lang, t}   a translator's batch will be spoken: t, its first word
+    transcript.caption  {cap, kind, text, lang, n, band?, first?, by?, said?, voice?, out?, voiced?, editable?}
+                                             n: its row; voice: the voice's id for it, if it is spoken, and out:
+                                             on which output; voiced: told already, with transcript.voice; band:
+                                             with several languages, which (0 is the row's own caption); first: is
+                                             it on the first projector, where that is not band 0
+    transcript.voice    {voice, out, cap, n, lang}   a translator's batch will be spoken
     transcript.draft    {n, text, lang?, band?}   a translation as it comes; transcript.failed {n, text, lang?,
                                              band?}: what went wrong; lang and band with three or more
     transcript.revised  {seq, text}          a row's words as Soniox finalised them
     transcript.note     {lat: [key, ms]} | {reason} | {light: [state, text]} | {cache: [cache, model]}
-    transcript.state    {listening, session, client, audio, caps, direction, auto_flip, home, router, stream,
+    transcript.state    {listening, session, client, audio, caps, from, direction, auto_flip, home, router, stream,
                          bands?, stopped?}
+                                             from: the first row since the last Clear;
                                              audio: a page's audio socket is on it; caps: the newest caption's number;
                                              bands: with three languages or more, the language each band is in now;
                                              stopped: why it stopped ("idle" and "flat": by itself, _idle_check)
@@ -43,16 +47,21 @@ Events, on the topic `transcript`:
                                              Clear, from row `from`; editable: {n: cap} of the translator's
                                              captions; editable_more: {n: {lang: cap}}, of a row's other languages
 Commands include transcript.clear {wall?}, transcript.edit {cap, text} and session.new.
-The source is always detected in a live service. Sensor: voice.player {queued_s, held_s}, the room's
-voice still to play, which its pacing reads.
+The source is always detected in a live service. Sensors: voice.player {out, queued_s, held_s}, what an
+output of the voice has still to play, which its cutting reads; voice.next {cap, queued_s, rate, quiet_s},
+an output's player has come to a caption, and is told when to say it: voice.turn {cap, ...} on the topic
+`voice` (aron/pace.py). Each output of this computer has a voice of its own, with its own queue and pace.
 """
 import collections
 import copy
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from .pace import Pace
 from .pipeline.core import Pipeline
 from .pipeline.model import MAX_LANGS, Config
+from .service import turn
 
 GONE_S = 30.0                      # a listening page's audio away this long: it has stopped
 IDLE_MIN = 180                     # no caption this long: listening stops (a session left running)
@@ -64,7 +73,9 @@ NARROW_WAIT_S = 30.0               # fewer streams is never urgent: they wait th
 LINGER_S = 60.0                    # one language spoken this long: the streams narrow to what it needs (_spoken)
 CHANGE_S = 4.0                     # a change that opens a stream waits this long at most for the gap after a sentence (_page_said)
 CAPS_MAX = 2 ** 53 - 1              # the page counts its captions from the time it loaded
+LEADING = re.compile(r"^[\s.,;:!?…。，、！？؟،।]+")            # the end of the words before, at the front of these
 INK_KEEP = 50                      # a translator's batches, their words' times, until their captions
+ACCOUNT = re.compile("api key|exhausted", re.I)          # Soniox's words for a key, or an account, it refuses
 CAPS_KEEP = 500                              # captions whose language, and website, are remembered: a fix comes soon, an edit may not
 
 
@@ -114,13 +125,21 @@ def _int(x, lo=0, hi=10 ** 9):
     return x if isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi else lo
 
 
+def _advice(why):
+    """What to do about a stream that is lost."""
+    if ACCOUNT.search(why):
+        return ("This is the key, or the Soniox account: see console.soniox.com. For another key, put it in the .env file "
+                "(SONIOX_API_KEY) and start Áron again.")
+    return "Usually the network or Soniox itself. Áron keeps reconnecting by itself."
+
+
 class Transcript:
     def __init__(self, engine, wall, record=None, voice=None, mic=None, providers=None, env=lambda: {},
                  can_say=lambda params, lang: True, journal=None, log=print, run=None, models=None, health=None,
                  phones=None, settings=None, metrics=None):
-        """providers: {route, quote, translate}(body, dropped) -> the answer, or None for nothing;
+        """providers: {route, quote, join, translate}(body, dropped) -> the answer, or None for nothing;
         dropped is an Event set when it is no longer waited for. translate_stream(body, dropped):
-        a translator's answer, its lines one by one. history(body). env(): the .env's
+        a translator's answer, its lines one by one. history(body), history_fix(body). env(): the .env's
         part of the pipeline's Config. can_say(params, lang): the voice can say it. run(fn): where
         a provider's call is made (a few threads of its own). models: the cut classifier's weights.
         health: what this says is wrong goes there (aron/health.py). phones: the website's speech for
@@ -142,12 +161,17 @@ class Transcript:
         self.listening, self.stopped = False, None
         self._gen, self._calls, self._said = 0, {}, {}           # gen: which pipeline; its calls; caption -> (voice id, row)
         self._shown, self._ink = {}, {}                          # a final caption, told once its words' times are known; those times
-        self._spoke, self._lag, self._voice_n = {}, 0.0, 0     # voice id -> (row n, sent, due); the player's queue
+        self._spoke, self._voice_n = {}, 0                       # voice id -> (row n, sent, due)
+        self._lag = {}                                           # output -> what its player has still to say (s)
+        self.paces = {}                                          # output -> when its voice says each caption, and how fast
+        self._out_of = collections.OrderedDict()                 # voice id -> its output
         self._announced = set()                                  # a translator's captions whose voice the page was told
         self._went = collections.OrderedDict()                   # caption -> {lang, web}: its language; did it go to the website
         self._view, self._live, self._held, self._cells = collections.OrderedDict(), None, {}, {}
         self._mode = mic.state()["mode"] if mic is not None else "speaking"
-        self._page = {"voice": {}, "out": {}}
+        self._page = {"voice": {}, "out": {}, "room": {}}
+        self._say_next, self._own = {}, {}                       # a caption the voice says though it is not the pipeline's first;
+        #                                                          a row shown as it was said -> (its id, language, text)
         self._stream, self._told, self._waiting = {"state": "", "text": ""}, None, 0
         self._change = None                                      # a change that waits (_page_said): (the pipeline's settings, the streams', since when, reach)
         self._rest, self._wide, self._spoken_lang = None, False, ""   # the streams' layout (_spoken)
@@ -156,6 +180,7 @@ class Transcript:
         engine.on("audio", self._audio)
         engine.on("heard", self._heard)
         engine.on("said", self._answer)
+        engine.on("voice_clip", self._clip)
         engine.command("transcript.clear", self._clear)
         if settings is None:  # archived pair sessions
             engine.command("direction.swap", self._swap)
@@ -163,6 +188,7 @@ class Transcript:
         engine.command("transcript.edit", self._edit)
         engine.also("session.new", self._fresh)
         engine.sensor("voice.player", self._player)
+        engine.sensor("voice.next", self._next)
         engine.snapshot("transcript", self.snapshot)
         if mic is not None:
             mic.watchers.append(self._mic_moved)
@@ -180,8 +206,9 @@ class Transcript:
 
     def configure(self, values):
         plan = self._plan()
+        self._wall.lay(plan["room"]["screens"])
         if self.pipe:
-            self._page = {"voice": plan["voice"], "out": plan["out"]}
+            self._page = {"voice": plan["voice"], "out": plan["out"], "room": plan["room"]}
             if self.src and (self._change or any(getattr(self.pipe.cfg, k) != x for k, x in _page(plan).items())
                              or plan["sx_model"] != self._recognizer):
                 self._recognizer = plan["sx_model"]
@@ -204,8 +231,7 @@ class Transcript:
         else:
             e = hello["engine"]
         cfg = {**_page(e), **self._env()}
-        self._page = {"voice": e.get("voice") if isinstance(e.get("voice"), dict) else {},
-                      "out": e.get("out") if isinstance(e.get("out"), dict) else {}}
+        self._page = {k: e.get(k) if isinstance(e.get(k), dict) else {} for k in ("voice", "out", "room")}
         session = e.get("session") if isinstance(e.get("session"), str) else None
         last, self._last_src = self.src or self._last_src, None
         self._unchange()                                 # the hello says it all
@@ -227,6 +253,7 @@ class Transcript:
             self._do("set", **cfg)
         if not self.listening:
             self.listening, self.stopped = True, None
+            self.paces, self._lag = {}, {}
             if self.settings:
                 self._record.event(self.sid, "listen", on=True)
             self._do("mic", mode=self._mode)
@@ -258,6 +285,7 @@ class Transcript:
         self._gen += 1
         self.sid, self.client, self._calls, self._said, self._spoke, self._shown = session, client, {}, {}, {}, {}
         self._ink, self._announced, self._went = {}, set(), collections.OrderedDict()
+        self._say_next, self._own, self._own_id = {}, {}, f"r{self._e.clock.wall_ms() // 1000}"
         self._view, self._live, self._held, self._cells = collections.OrderedDict(), None, {}, {}
         self.pipe = Pipeline(Config(**cfg), str(e.get("home") or ""), caps, models=self._models)
         self.pipe.lines = [copy.deepcopy(r) for r in rows[:n]] + [{} for _ in range(n - len(rows))]
@@ -308,8 +336,7 @@ class Transcript:
             cfg = _page(engine)
         except ValueError:
             return
-        self._page = {"voice": engine.get("voice") if isinstance(engine.get("voice"), dict) else self._page["voice"],
-                      "out": engine.get("out") if isinstance(engine.get("out"), dict) else self._page["out"]}
+        self._page = {k: engine.get(k) if isinstance(engine.get(k), dict) else self._page[k] for k in ("voice", "out", "room")}
         if self._change is None:
             self._e.timer("transcript change", wait_s, lambda: (self._make_change(), self._tell()))
         self._change = cfg, streams, self._now() if self._change is None else self._change[2], reach
@@ -505,8 +532,7 @@ class Transcript:
             if n <= 3 or n % 12 == 0:
                 self._fx_log("warn", f"{name}: its Soniox stream lost ({why}) — reconnecting in {data['wait_ms'] / 1000:g} s (try {n})")
             self._lane_ill.add(lang)
-            self._say_health(f"stream {lang}", "warn", f"No {name} captions: its Soniox stream is lost ({why}), try {n}",
-                             "Usually the network or Soniox itself. Aron keeps reconnecting by itself.")
+            self._say_health(f"stream {lang}", "warn", f"No {name} captions: its Soniox stream is lost ({why}), try {n}", _advice(why))
         self._tell()
 
     def _sync_lanes(self):
@@ -542,7 +568,7 @@ class Transcript:
         self._stream = {"state": state, "text": text}
         if state == "reconnecting":
             self._say_health("stream", "error", text.replace("Captions have stopped: ", "No captions: Soniox stream lost: "),
-                             "Usually the network or Soniox itself. Aron keeps reconnecting by itself.")
+                             _advice(text))
         else:
             self._say_health("stream")
 
@@ -560,6 +586,7 @@ class Transcript:
             self._journal("pipe", {"gen": self._gen, "now": now, "wall": wall, "what": what, "data": data})
         for e in self.pipe.handle(now, wall, what, **data):
             getattr(self, "_fx_" + e[0])(*e[1:])
+        self._as_said()
         self._sync_lanes()
         if self.pipe is not None and self.pipe.segments != self._segs:
             self._segs, self._said_at = self.pipe.segments, now         # a caption: not idle
@@ -577,8 +604,8 @@ class Transcript:
             self._record.row(self.sid, row["n"] - 1, row, self.client)
         self._e.hub.publish("transcript", "transcript.row", {"row": row, "here": here})
 
-    def _fx_live(self, seq, text, tail):
-        self._live = {"seq": seq, "text": text, "tail": tail}
+    def _fx_live(self, seq, text, tail, at=None):
+        self._live = {"seq": seq, "text": text, "tail": tail, **(at or {})}
         self._e.hub.publish("transcript", "transcript.live", self._live, keep=False)
 
     def _fx_held(self, seq, note):
@@ -588,6 +615,48 @@ class Transcript:
             self._held[seq] = note
         self._e.hub.publish("transcript", "transcript.held", {"seq": seq, "note": note})
 
+    # ---- the room, and the readers of each language ------------------------------------------------
+    def _place(self, cap, lang, band):
+        """Where a caption goes in the room, as the operator has it in the tables: (the projectors it is shown on,
+        the output it is said on, None for no voice). Each projector, and each output, has the first of its
+        languages that is not being spoken (aron/service.py turn)."""
+        room, c = self._page["room"], self.pipe.cfg
+        screens, outs = room.get("screens"), room.get("speakers")
+        if screens is None:                              # a session from before the tables: one screen, one voice
+            return ["0"] if not band else [], "" if not band else None
+        lang = lang or c.langs[0]                        # a partial does not say, with one language
+        spoken = self.pipe.spoken_in.get(cap) or self.pipe.direction.src
+        out = outs.get(lang)
+        says = out is not None and turn([x for x in c.langs if outs.get(x) == out], spoken) == lang
+        return [k for k, langs in screens.items() if turn(langs, spoken) == lang], out if says else None
+
+    def _first(self, on, band):
+        """Is this the row's caption for the first projector? There the delay is measured. With no language on
+        any, it is the pipeline's first."""
+        lead = next((k for k, langs in (self._page["room"].get("screens") or {}).items() if langs and k != "pp"), None)
+        return lead in on if lead is not None else not band
+
+    def _as_said(self):
+        """The rows just finished in a language of the service, for those who read that one: on their phones, and on a
+        projector page of that language alone (/projector?lang=xx), it is shown as it was said, where the others
+        get a translation. Not on the room's projectors."""
+        rows, self.pipe.own = self.pipe.own, []
+        for j, t in rows:
+            lang = j["src_lang"]
+            if self._page["room"].get("screens") is None or lang not in self.pipe.cfg.langs:
+                continue
+            text, before = LEADING.sub("", j["src"]), self._own.get(j["n"] - 1)
+            if before and before[1] == lang and text != j["src"] and before[2][-1:].isalnum():
+                self._show_own(*before[:2], before[2] + j["src"][0], None)       # its full stop came with these words
+            if text:
+                self._own[j["n"]] = own = (f"{self._own_id}-{j['n']}", lang, text)
+                self._show_own(*own, t)
+        while len(self._own) > CAPS_KEEP:
+            del self._own[next(iter(self._own))]
+
+    def _show_own(self, cap, lang, text, t):
+        self._wall.as_said(cap, lang, text, t and round(t), web=_web(self._page["out"], lang, "text"), several=self.pipe.cfg.several())
+
     def _fx_caption(self, kind, cap, text, lang, src, t, n, band=None, by=None):
         j = self.pipe.lines[n - 1] if 0 < n <= len(self.pipe.lines) else {}
         lane = by is not None                            # a language's own stream's (sxlane.py): voiced in the first band
@@ -596,6 +665,10 @@ class Transcript:
             return
         page, out = self._page["voice"], self._page["out"]
         c = {"cap": cap, "kind": kind, "text": text, "lang": lang, "n": n, **({"band": band} if band is not None else {})}
+        went = self._gone_out(cap, lang)                 # with one language a partial and a fix do not say theirs
+        aloud = None
+        if kind in ("partial", "final") or "on" not in went:         # a fix goes where its caption went
+            went["on"], aloud = self._place(cap, went["lang"], band)
         if kind == "final":
             if lane and self.pipe.cfg.router:
                 c["by"] = by                             # the Router chose who: the page names it
@@ -603,20 +676,18 @@ class Transcript:
                 c["by"] = j.get("by")
             if mine:
                 c["editable"], c["voiced"] = cap in self.pipe.editable, cap in self._announced
-            elif (page.get("on") is True and self._voice is not None and (not lane or band == 0)
-                  and self._can_say(page.get("params") or {}, lang)):
-                self._voice_n += 1
-                c["voice"] = f"v{self._e.clock.wall_ms() // 1000 % 100000}.{self._voice_n}"
+            elif page.get("on") is True and self._voice is not None and aloud is not None and self._can_say(page.get("params") or {}, lang):
+                c["voice"], c["out"] = self._new_voice(aloud), aloud
                 self._said[cap] = (c["voice"], n)
-        went = self._gone_out(cap, lang)                 # with one or two languages a partial and a fix do not say theirs
+                if band:                                 # the pipeline says `say` of its first band's alone
+                    self._say_next[cap] = text, lang, t
         if kind == "final" or "web" not in went:
             went["web"] = _web(out, went["lang"], "text")
         if text:
             self._wall.put({"cap": cap, "kind": kind, "text": text, **({"lang": went["lang"]} if went["lang"] else {}),
-                            **({"src": src} if src else {}), **({"t": t} if t else {}),
-                            **({"band": band} if band is not None else {}),
-                            **({"web": True} if kind != "partial" and went["web"] else {}),      # a fix goes where its caption went
-                            **({"project": True} if kind != "partial" and out.get("project") is True else {})})
+                            **({"src": src} if src else {}), **({"t": t} if t else {}), "on": went["on"],
+                            **({"band": band} if band is not None else {}),                      # the website's: a choice of languages
+                            **({"web": True} if kind != "partial" and went["web"] else {})})     # a fix goes where its caption went
         if kind == "partial":
             return                                       # the page shows a translation coming from transcript.draft
         if kind == "final":
@@ -631,8 +702,12 @@ class Transcript:
     def _tell_caption(self, c):
         """To the page. A row can have two captions in a language: what its cell reads then goes too,
         for a page opened since has the row's text and cannot tell them apart."""
+        band, on = c.get("band"), self._gone_out(c["cap"]).get("on")
+        first = self._first(on, band) if on is not None else not band
         if self.metrics:
-            self.metrics.caption(c)
+            self.metrics.caption({**c, "band": 0 if first else 1})
+        if first == bool(band):
+            c = {**c, "first": first}
         cell = self._cells.setdefault((c["n"], self._gone_out(c["cap"])["lang"]), {})
         cell[c["cap"]] = c["text"]
         self._e.hub.publish("transcript", "transcript.caption",
@@ -659,19 +734,32 @@ class Transcript:
         vcap, n = self._said.pop(cap, (None, None))
         if vcap is None:
             return
-        page = self._page["voice"]
+        page, out = self._page["voice"], self._out_of[vcap]
         due = None
         if page.get("clauses") is True and t and isinstance(page.get("delay_s"), (int, float)):
             due = round((t + page["delay_s"] * 1000 - self._e.clock.wall_ms()) / 1000, 2)
         try:
             self._voice.say({**(page.get("params") or {}), "cap": vcap, "seg": cap, "text": text, "target_lang": lang,
-                             **({"web": True} if _web(self._page["out"], lang, "speech") else {}),
-                             "voice_lag": round(self._lag, 2), **({"voice_due_s": due} if due is not None else {})})
+                             **({"web": True} if _web(self._page["out"], lang, "speech") else {}), "voice_out": out,
+                             "voice_lag": round(self._lag.get(out, 0.0), 2), **({"voice_due_s": due} if due is not None else {})})
         except ValueError as exc:
             self._fx_log("warn", f"voice: {exc}")
             self._e.hub.publish("voice", "voice.done", {"cap": vcap, "spoke": False, "err": str(exc)[:80]})
             return
         self._spoke[vcap] = [n, self._e.clock.wall_ms(), self._now(), due, False]
+        self._pace(out).caption(vcap, t)
+
+    def _new_voice(self, out):
+        """The id of a caption's voice, on an output."""
+        self._voice_n += 1
+        vid = f"v{self._e.clock.wall_ms() // 1000 % 100000}.{self._voice_n}"
+        self._out_of[vid] = out
+        while len(self._out_of) > CAPS_KEEP:
+            self._out_of.popitem(last=False)
+        return vid
+
+    def _pace(self, out):
+        return self.paces.setdefault(out, Pace())
 
     def _into(self, n):
         """The language of a row's translation, where it does not say: with one or two languages."""
@@ -687,15 +775,26 @@ class Transcript:
         recent = sum(1 for t in self._failed_at if now - t < 300_000)
         if recent >= 3:
             self._say_health("translator", "warn", f"The translator failed {recent} times in 5 minutes",
-                             "Those lines kept Soniox's translation. Another model in Settings may do better.", ttl_s=300)
+                             "Those lines kept Soniox's translation." + self._other_model(), ttl_s=300)
+
+    def _other_model(self):
+        """Advice, where the page has a menu of translators (Áron Lite has none)."""
+        return " Another model in Settings may do better." if self.settings and self.settings.service.menu["models"] else ""
 
     def _fx_revised(self, seq, text):
         self._e.hub.publish("transcript", "transcript.revised", {"seq": seq, "text": text})
+        row = self.pipe.rows.get(seq)
+        if row is not None and (own := self._own.get(row.j["n"])) and text:
+            self._own[row.j["n"]] = own = (*own[:2], LEADING.sub("", text) or own[2])
+            self._show_own(*own, None)
 
     def _fx_shown(self, cap, said):
         c = self._shown.pop(cap, None)
         if c is not None:
             self._tell_caption({**c, "said": [t for t in said or () if t is not None]})
+            if cap in self._say_next:                    # the page knows its voice now
+                text, lang, t = self._say_next.pop(cap)
+                self._fx_say(cap, text, lang, t)
         else:                                            # a translator's batch, as it goes: its caption comes later
             self._ink[cap] = list(said or ())
             while len(self._ink) > INK_KEEP:
@@ -726,21 +825,20 @@ class Transcript:
         c, page, out = self.pipe.pump_of(call).calls[call], self._page["voice"], self._page["out"]
         vid = None
         self._gone_out(c.seg, c.target)["n"] = c.row.j["n"]
-        if (page.get("on") is True and self._voice is not None and not c.band    # of several bands, the first's alone
-                and self._can_say(page.get("params") or {}, c.target)):
-            self._voice_n += 1
-            vid = f"v{self._e.clock.wall_ms() // 1000 % 100000}.{self._voice_n}"
+        aloud = self._place(c.seg, c.target, c.band)[1] if page.get("on") is True and self._voice is not None else None
+        if aloud is not None and self._can_say(page.get("params") or {}, c.target):
+            vid = self._new_voice(aloud)
             first = min((x for x in c.said if x is not None), default=None)
             due = None
             if page.get("clauses") is True and first and isinstance(page.get("delay_s"), (int, float)):
                 due = round((first + page["delay_s"] * 1000 - self._e.clock.wall_ms()) / 1000, 2)
-            body = {**body, **(page.get("params") or {}), "tts": True, "voice_lag": round(self._lag, 2),
-                    **({"voice_due_s": due} if due is not None else {}), "voice_cap": vid,
+            body = {**body, **(page.get("params") or {}), "tts": True, "voice_out": aloud, "voice_lag": round(self._lag.get(aloud, 0.0), 2),
+                    **({"voice_due_s": due} if due is not None else {}), "voice_cap": vid, "voice_of": c.seg,
                     **({"voice_seg": c.seg} if _web(out, c.target, "speech") else {})}
             self._announced.add(c.seg)
             self._spoke[vid] = [c.row.j["n"], self._e.clock.wall_ms(), self._now(), due, False]
-            self._e.hub.publish("transcript", "transcript.voice", {"voice": vid, "cap": c.seg, "n": c.row.j["n"], "lang": c.target,
-                                                                   **({"t": first} if first else {})})
+            self._pace(aloud).caption(vid, first)
+            self._e.hub.publish("transcript", "transcript.voice", {"voice": vid, "out": aloud, "cap": c.seg, "n": c.row.j["n"], "lang": c.target})
         dropped = threading.Event()
         self._calls[call] = dropped
         gen, fn = self._gen, self._providers.get("translate_stream")
@@ -803,10 +901,13 @@ class Transcript:
     def _fx_cancel(self, name):
         self._e.cancel(f"pipe {name}")
 
-    def _fx_history(self, body):
-        fn = self._providers.get("history")
+    def _fx_history(self, body, what="history"):
+        fn = self._providers.get(what)
         if fn is not None:
             fn(body)
+
+    def _fx_history_fix(self, body):
+        self._fx_history(body, "history_fix")
 
     def _fx_packet(self, seq, text, prev):
         if self.src is not None:
@@ -920,6 +1021,11 @@ class Transcript:
     def _voiced(self, vcap, line, spoke=None, err=None, notes=None):
         """A spoken caption's audio, timed on its row as the page timed it (scorecard: voice); with
         what was decided for each of its clips: Luna's score, said shorter, left out (aron/voice.py)."""
+        if line is not None:
+            self._pace(self._out_of.get(vcap, "")).words(vcap, line.get("text"))
+        for x in notes if isinstance(notes, list) else ():
+            if x.get("left"):                            # far behind him, and it mattered little (aron/tts.py _fit)
+                self._left_out("voice_left", "a sentence that mattered little", x.get("behind") or 0, imp=x.get("imp"))
         s = self._spoke.get(vcap)
         if s is None:
             return
@@ -952,13 +1058,37 @@ class Transcript:
                                  "Check Settings › Voice: the voice picked, and the service's key.", ttl_s=120)
         self._fx_row(j, n in self._view)
 
+    def _clip(self, parts):
+        """The voice cut a clip: the operator's rows end where it does."""
+        self._do("clip", parts=[list(p) for p in parts])
+
     def _player(self, d, t=None):
-        """How much the room's voice has queued: the voice paces itself by it."""
-        q, h = d.get("queued_s"), d.get("held_s", 0)
+        """How much an output of the voice has queued: its clips are cut by it."""
+        q, h, out = d.get("queued_s"), d.get("held_s", 0), d.get("out", "")
         if self.settings and self._e.by != self.client:
             return
-        if all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 3600 for x in (q, h)):
-            self._lag = q + h
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 3600 for x in (q, h)) \
+                and isinstance(out, str) and (out in self.paces or len(self._lag) < 2 * MAX_LANGS):
+            self._lag[out] = q + h
+
+    def _next(self, d, t=None):
+        """The player has come to a caption's audio: when it is said, how fast, or not at all."""
+        cap, queued, rate, quiet = (d.get(k) for k in ("cap", "queued_s", "rate", "quiet_s"))
+        if not isinstance(cap, str) or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 3600
+                                               for x in (queued, rate, quiet)):
+            return
+        voice, when = self._page["voice"], {"lead": 0}
+        if (not self.settings or self._e.by == self.client) and isinstance(voice.get("delay_s"), (int, float)):
+            when = self._pace(self._out_of.get(cap, "")).turn(cap, self._e.clock.wall_ms(), queued, rate, quiet, voice["delay_s"],
+                                                              voice.get("steady") is True)
+        if when.get("behind") is not None:
+            self._left_out("voice_drop", "a sentence", when["behind"], "warn")
+        self._e.hub.publish("voice", "voice.turn", {"cap": cap, **when}, keep=False)
+
+    def _left_out(self, kind, what, behind, level="info", **more):
+        self._fx_log(level, f"voice: left out {what}, {behind:.0f} s behind him")
+        if self.settings:
+            self._record.event(self.sid, kind, behind=behind, **more)
 
     # ---- the operator ----------------------------------------------------------------------------
     def _clear(self, a):
@@ -975,6 +1105,7 @@ class Transcript:
                 self._record.mark(self.sid, cleared_rows=count)
         if self.pipe is not None:
             self._do("clear_wall" if wall else "clear")
+        self._own = {}                                   # wiped: no word of theirs is set right on a screen any more
         if not wall:
             self._view, self._live, self._held, self._cells = collections.OrderedDict(), None, {}, {}
         if self._phones is not None:
@@ -1032,14 +1163,15 @@ class Transcript:
         if self.settings:
             plan = self.settings.plan
             applied = list(p.cfg.langs) if p and self.listening else plan["langs"]
-            targets = bands if self.listening and bands is not None else applied
-            voice = plan["voice"]
-            speaks = targets and voice["on"] and self._can_say(voice["params"], targets[0])
+            spoken = p.direction.src if p and self.listening else ""
+            voice, outs = plan["voice"], plan["room"]["speakers"]
+            says = {turn([x for x in applied if outs.get(x) == out], spoken) for out in outs.values()}       # as _place has it
             display = dict(pending=bool(self._change), applied=applied, started=self._record.started(self.sid),
-                           voice_lang=targets[0] if speaks else "", wall=self.settings.service.wall(self.settings.values, len(targets)))
+                           voices=[x for x in applied if x in says and voice["on"] and self._can_say(voice["params"], x)],
+                           wall=self.settings.service.wall(self.settings.values))
         return {"listening": self.listening, "session": self.sid, "client": self.client, "audio": self.src is not None,
                 **display,
-                "caps": p.caps if p else 0,
+                "caps": p.caps if p else 0, "from": self._first_row(),
                 "direction": p.direction.src if p else "", "auto_flip": p.cfg.auto_flip if p else None,
                 "home": p.gate.home if p else "", "router": p.router_tally() if p else {},
                 "stream": dict(self._stream), "waiting": p.waiting() if p else 0,
@@ -1056,9 +1188,11 @@ class Transcript:
             self._told = s
             self._e.hub.publish("transcript", "transcript.state", s)
 
+    def _first_row(self):
+        """The first row of the transcript as it stands: since the last Clear."""
+        return next(iter(self._view), len(self.pipe.lines) + 1 if self.pipe else 1)
+
     def snapshot(self):
-        """from: the first row of the transcript as it stands (rows since the last Clear)."""
-        first = next(iter(self._view), len(self.pipe.lines) + 1 if self.pipe else 1)
         editable, more = {}, {}
         for cap, c in (self.pipe.editable.items() if self.pipe else ()):
             if self.pipe.kept(c.row, c.lang, c.band) is c.row.j:
@@ -1066,5 +1200,5 @@ class Transcript:
             else:
                 more.setdefault(c.row.j["n"], {})[c.lang] = cap
         return {"state": self.state(), **({"recovery": self._record.recovery()} if self.settings else {}),
-                "from": first, "rows": list(self._view.values()), "live": self._live, "held": dict(self._held),
+                "from": self._first_row(), "rows": list(self._view.values()), "live": self._live, "held": dict(self._held),
                 "editable": editable, **({"editable_more": more} if more else {})}

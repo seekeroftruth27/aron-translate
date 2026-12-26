@@ -123,6 +123,8 @@ export class Elem{
   get firstChild(){ return this.childNodes[0]||null; }
   get lastChild(){ return this.childNodes[this.childNodes.length-1]||null; }
   get firstElementChild(){ return this.children[0]||null; }
+  get lastElementChild(){ return this.children.at(-1)||null; }
+  get previousElementSibling(){ const s=this.parentNode&&this.parentNode.children; return s?s[s.indexOf(this)-1]||null:null; }
   get nextSibling(){ const s=this.parentNode&&this.parentNode.childNodes; return s?s[s.indexOf(this)+1]||null:null; }
   get previousSibling(){ const s=this.parentNode&&this.parentNode.childNodes; return s?s[s.indexOf(this)-1]||null:null; }
   get parentElement(){ return this.parentNode&&this.parentNode.nodeType===1?this.parentNode:null; }
@@ -149,7 +151,7 @@ export class Elem{
   get innerHTML(){ return this._html??this.textContent; }
   set innerHTML(h){ this.textContent=''; this._html=String(h); for(const n of parse(String(h))) this.appendChild(n); }
   // finding
-  matches(sel){ return sel.split(',').some(s=>matchOne(this,s.trim())); }
+  matches(sel){ return sel.split(',').some(s=>matchPath(this,s.trim().split(/\s+(?![^[]*\])/))); }
   closest(sel){ for(let n=this;n&&n.nodeType===1;n=n.parentNode) if(n.matches(sel)) return n; return null; }
   querySelectorAll(sel){ const out=[]; walk(this,n=>{ if(n!==this&&n.matches(sel)) out.push(n); }); return out; }
   querySelector(sel){ return this.querySelectorAll(sel)[0]||null; }
@@ -166,6 +168,7 @@ export class Elem{
   }
   focus(){ document.activeElement=this; } blur(){ if(document.activeElement===this) document.activeElement=document.body; }
   scrollIntoView(){} setSelectionRange(){} select(){}
+  showModal(){ this.open=true; } close(){ this.open=false; }                      // a <dialog>
   getBoundingClientRect(){ return {x:0,y:0,left:0,top:0,right:0,bottom:0,width:0,height:0}; }
   getClientRects(){ return []; }
   get offsetWidth(){ return 0; } get offsetHeight(){ return 0; } get clientWidth(){ return 0; } get clientHeight(){ return 0; }
@@ -192,6 +195,17 @@ export class Elem{
   get text(){ return this.textContent; }
 }
 function walk(n,f){ for(const c of n.childNodes) if(c.nodeType===1){ f(c); walk(c,f); } }
+// "#a .b": .b somewhere inside #a
+function matchPath(el,path){
+  if(!matchOne(el,path.at(-1))) return false;
+  let n=el.parentNode;
+  for(const s of path.slice(0,-1).reverse()){
+    while(n && n.nodeType===1 && !matchOne(n,s)) n=n.parentNode;
+    if(!n || n.nodeType!==1) return false;
+    n=n.parentNode;
+  }
+  return true;
+}
 // one compound selector: tag, .class, #id, [attr] or [attr="v"], :checked
 function matchOne(el,s){
   const m=/^([a-z0-9]*)((?:[.#][\w-]+|\[[^\]]+\]|:checked)*)$/i.exec(s);
@@ -261,7 +275,7 @@ Object.assign(globalThis,{
   history:{replaceState(){}, pushState(){}},
   matchMedia:q=>({matches:false, media:q, addEventListener(){}, removeEventListener(){}, addListener(){}, removeListener(){}}),
   getComputedStyle:()=>new Proxy({},{get:(o,k)=>k==='getPropertyValue'?()=>'':''}),
-  open:(...a)=>{ B.opened.push(a); return null; },
+  open:(...a)=>{ B.opened.push(a); return B.window||null; },
   confirm:()=>true, alert:()=>{}, prompt:()=>null,
   MutationObserver:class{ constructor(f){ this.f=f; } observe(){} disconnect(){} takeRecords(){ return []; } },
   PerformanceObserver:class{ observe(){ throw new TypeError('no long tasks here'); } disconnect(){} },
@@ -271,9 +285,28 @@ function store(o){ return {getItem:k=>k in o?o[k]:null, setItem:(k,v)=>{ o[k]=St
                            clear:()=>{ for(const k of Object.keys(o)) delete o[k]; }, key:i=>Object.keys(o)[i]??null, get length(){ return Object.keys(o).length; }}; }
 Object.defineProperty(globalThis,'localStorage',{configurable:true,value:store(B.storage)});
 Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:store(B.session)});
+// The microphones and outputs: B.devices, null where a test does not care. One that is asked for by
+// its id and is not there is refused as Chromium refuses it, with no message.
+const devicesOn={}, inputs=()=>B.devices.filter(d=>d.kind==='audioinput');
+export const device=(kind,deviceId,label=deviceId)=>({kind:'audio'+kind,deviceId,label});
+function takeMic(id){
+  if(!B.devices) return new MediaStream();
+  const d=id?inputs().find(d=>d.deviceId===id):inputs()[0];
+  if(!d) throw Object.assign(new Error(id?'':'Requested device not found'),{name:id?'OverconstrainedError':'NotFoundError'});
+  const s=new MediaStream(d.deviceId,d.label); B.mics=(B.mics||[]).concat(s); return s;
+}
+/** The computer has these devices from now on: a microphone that is gone ends, and the browser says
+ *  that they changed. */
+export async function plugged(devices){
+  B.devices=devices;
+  for(const s of B.mics||[]) if(devices && !s.stopped && !inputs().some(d=>d.deviceId===s.id)) s.unplug();
+  for(const l of devicesOn.devicechange||[]) l.fn({type:'devicechange'});
+  await settle();
+}
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{
   userAgent:'node', language:'en',
-  mediaDevices:{enumerateDevices:async()=>B.devices||[], getUserMedia:async c=>B.openMic?B.openMic(c):new MediaStream(), addEventListener(){}},
+  mediaDevices:{enumerateDevices:async()=>B.devices||[], getUserMedia:async c=>B.openMic?B.openMic(c):takeMic(c.audio.deviceId?.exact),
+                addEventListener(t,f){ listen(devicesOn,t,f); }},
   clipboard:{writeText:async t=>{ B.clipboard=t; }},
 }});
 
@@ -299,15 +332,21 @@ FakeSocket.CONNECTING=0; FakeSocket.OPEN=1; FakeSocket.CLOSING=2; FakeSocket.CLO
 globalThis.WebSocket=FakeSocket;
 
 // ---- audio
-class MediaStream{ constructor(id=''){ this.id=id; this.stopped=false; } getTracks(){ return [{stop:()=>{ this.stopped=true; }}]; } }
+class MediaStream{                                // one microphone, by its id and name
+  constructor(id='',label=''){ this.id=id; this.track={label, readyState:'live', onended:null, stop(){ this.readyState='ended'; }}; }
+  get stopped(){ return this.track.readyState==='ended'; }
+  getTracks(){ return [this.track]; } getAudioTracks(){ return [this.track]; }
+  unplug(){ this.track.stop(); this.track.onended?.({}); }
+}
 globalThis.MediaStream=MediaStream;
 globalThis.HTMLMediaElement=class{ setSinkId(){ return Promise.resolve(); } };
 export class FakeAudio extends Elem{
-  constructor(src){ super('audio'); this.src=src||''; this.currentTime=0; this.paused=true; this.playbackRate=1; this.played=[]; this.ranges=[];
+  constructor(src){ super('audio'); this.src=src||''; this.currentTime=0; this.paused=true; this.muted=false; this.sinkId=''; this.playbackRate=1; this.played=[]; this.ranges=[];
     this.buffered={get length(){ return 0; }, start:()=>0, end:()=>0}; B.audio=(B.audio||[]).concat(this); }
   play(){ this.paused=false; this.played.push(this.src); return Promise.resolve(); }
-  pause(){ this.paused=true; }
-  load(){} setSinkId(){ return Promise.resolve(); }
+  pause(){ if(this.paused) return; this.paused=true; this.dispatchEvent(new Ev('pause')); }
+  async setSinkId(id){ if(id && B.devices && !B.devices.some(d=>d.deviceId===id)) throw new Error('Requested device not found'); this.sinkId=id; }
+  load(){}
 }
 globalThis.Audio=FakeAudio;
 const createElement=Doc.prototype.createElement;

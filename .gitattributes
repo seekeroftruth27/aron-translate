@@ -1,3 +1,2 @@
 # Vendored files stay byte for byte as published, on every checkout (vendored.sha256)
-app/vad/** -text
 app/models/** -text

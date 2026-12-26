@@ -10,7 +10,8 @@ import {Channel} from '../shared/channel.js';
 //
 // The wall shows ONE PARAGRAPH, not a stack of packets. Words are appended to
 // the running text and fill each line before a new one starts, so a short
-// sentence never costs a whole row. The paragraph is bottom-anchored: the
+// sentence never costs a whole row; only a change of language begins a new line
+// (place()). The paragraph is bottom-anchored: the
 // reading line is a fixed spot, new lines push the older ones up (one glide),
 // and the line that falls past MAX_LINES fades away in place.
 //
@@ -37,12 +38,9 @@ import {Channel} from '../shared/channel.js';
 //   - after 15s of silence the whole strip fades out (3s), and the wall is
 //     wiped, so the next words start on a clean strip.
 //
-// With three languages or more each caption comes in a BAND (aron/pipeline/direction.py),
-// and the wall can show several bands, one above the other: each is a strip of its own,
-// with its own paragraph, typewriter and reading line, the first band at the bottom. Which
-// bands, the Wall's Bands setting says, or this page's address: ?band=2 (or 1,2) for those
-// bands whatever the setting, ?lang=hu for one language wherever it is. One band is the
-// strip as it always was.
+// There may be several projectors, each at a port of its own (aron/ports.py), and the server says of
+// each caption which of them it is `on`: a page shows its own window's, one language at a time. Opened
+// at ?lang=hu it shows Hungarian alone instead, wherever that is, also as it was said.
 const cap  = document.getElementById('cap');
 
 // Reading pace. WPS_MIN is the design number and the pace the room actually
@@ -59,7 +57,6 @@ const SLIDE_MS=220;       // a settled word easing to its new spot (0 = jump)
 const FADE_WORDS=5;       // the fade-in gradient spans about this many words (min .55s, max 2s)
 const MORPH_MS=420;       // a replaced word dissolving into its replacement
 let MAX_LINES=3;          // lines a single message may fill before its top scrolls off
-const STACKED_LINES=2;    // …at most, in each of several bands one above the other
 let BOXED=false;          // a fixed-height box (CT_PROJECTOR_H / CT_PROJECTOR_MAX_H_PX): it may hold fewer
                           // than MAX_LINES, so a line its top edge would cut retires too (clippedLines)
 const TOP_SLACK=.25;      // …once more than this much of the font size is cut off its top: the
@@ -67,7 +64,6 @@ const TOP_SLACK=.25;      // …once more than this much of the font size is cut
 let LATEST_ONLY=false;    // true = show only the message being read, retiring earlier sentences
 let DWELL_MS=1000;        // hold each line this long before it scrolls up (0 = off)
 let HIGHLIGHT=12;         // how many recent sentences stay bright; older dim (12 = all, the default)
-const BANDS_MAX=5;        // bands one above the other (aron/outputs/wall.py BANDS)
 // The operator's Wall knobs, live: words per second (0 = the sentence at
 // once) and the per-line hold. They arrive on the channel and in the feed,
 // and once one has, the .env defaults from /caps no longer apply.
@@ -77,7 +73,7 @@ function setPace(p){
   if(p.wps!=null){ const w=+p.wps||0; WPS_MIN = w>0 ? w : 1e6; WPS_MAX=Math.max(48, WPS_MIN*4);
     cap.style.setProperty('--fade', Math.min(2, Math.max(.55, FADE_WORDS/WPS_MIN)).toFixed(2)+'s'); }
   if(p.dwell!=null) DWELL_MS=Math.max(0, +p.dwell||0);
-  if(p.highlight!=null){ HIGHLIGHT=Math.max(1, +p.highlight||1); for(const s of strips) s.relight(); }
+  if(p.highlight!=null){ HIGHLIGHT=Math.max(1, +p.highlight||1); strip.relight(); }
   // The Text knobs: a line count or size change re-wraps the wall, so lines
   // past the new MAX_LINES retire at once rather than at the next word.
   let relaid=false;
@@ -86,15 +82,14 @@ function setPace(p){
     const s=(+p.font/100).toFixed(2);
     if(cap.style.getPropertyValue('--scale')!==s){ cap.style.setProperty('--scale', s); relaid=true; }
   }
-  if(p.bands!=null && setBands(+p.bands||1)) relaid=true;
-  else if(relaid) layBands();
-  for(const s of strips){ if(relaid && s.shown()) s.retireLines(); s.hold(0); s.pump(); }
+  if(relaid && strip.shown()) strip.retireLines();
+  strip.hold(0); strip.pump();
   if(p.wallpaper!=null) showPaper(p.wallpaper);
   if(p.strip!=null) document.body.classList.toggle('striped', !!p.strip);
   layStrip();
   paced=true;
 }
-// ---- the wallpaper (Settings › Wall; aron/wallpaper.py) -------------------------
+// ---- the wallpaper (CT_PROJECTOR_WALLPAPER; aron/wallpaper.py) -----------------------
 // The picture's id arrives with the pace; the picture is loaded first and shown once it
 // has, so a projector never flashes an empty frame. A page made transparent to lie over
 // ProPresenter (CT_PROJECTOR_BG=transparent) keeps no wallpaper of its own.
@@ -117,28 +112,20 @@ function showPaper(id){
   };
   img.src=url;
 }
-// The dark strip (opt-in, the pace's `strip`) reaches from the bottom of the screen to a little above the highest
-// line the wall may hold: the reading line of each band, less its lines. It is fixed in
-// size for a given layout, so it never grows and shrinks with the words.
+// The dark strip (CT_PROJECTOR_STRIP, the pace's `strip`) reaches from the bottom of the screen to a little above the highest
+// line the wall may hold. It is fixed in size for a given layout, so it never grows and shrinks with the words.
 function layStrip(){
-  let top=Infinity, em=0;
-  for(const s of strips){
-    if(!s.on) continue;
-    const r=s.win.getBoundingClientRect(), font=parseFloat(getComputedStyle(s.win).fontSize)||0;
-    const boxed=s.win.classList.contains('stacked') || s.win.classList.contains('fill');
-    top=Math.min(top, boxed ? r.top : r.bottom - s.maxLines()*1.3*font);
-    em=Math.max(em, font);
-  }
-  if(top===Infinity) return;
-  const h=cap.getBoundingClientRect().bottom - top + .5*em;
+  const r=strip.win.getBoundingClientRect(), font=parseFloat(getComputedStyle(strip.win).fontSize)||0;
+  const top=strip.win.classList.contains('fill') ? r.top : r.bottom - MAX_LINES*1.3*font;
+  const h=cap.getBoundingClientRect().bottom - top + .5*font;
   cap.style.setProperty('--strip', Math.max(0, Math.round(h))+'px');
 }
 addEventListener('resize', layStrip);
 const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const key = w => { const k=w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,''); return k||w; };
-function toWords(text, seg){
+function toWords(text, seg, lang){
   const out=[], re=/\S+/g; let m;
-  while((m=re.exec(text))) out.push({t:m[0], k:key(m[0]), seg, el:null, si:out.length});
+  while((m=re.exec(text))) out.push({t:m[0], k:key(m[0]), seg, lang, el:null, si:out.length});
   return out;
 }
 
@@ -150,7 +137,7 @@ function poke(){                  // any new text revives the strip
     cap.classList.add('idle');
     // Once it has faded, wipe: text from before a long silence has been
     // read, and the next words should not fade back in on top of it.
-    wipeTimer=setTimeout(()=>{ for(const s of strips) s.wipe(true); }, FADE_MS+100);
+    wipeTimer=setTimeout(()=>strip.wipe(true), FADE_MS+100);
   }, IDLE_MS);
 }
 // A word is one span and must sit on ONE line. The browser may break inside
@@ -171,7 +158,11 @@ const show = t => t.replace(/[-‐‑‒–—]/g, '⁠$&⁠') + ' ';
 // every line on the wall, at every retirement.
 function unmountLater(els){
   if(!els.length) return;
-  setTimeout(()=>{ for(const el of els) if(el.parentNode) el.remove(); }, EXIT_MS+120);
+  setTimeout(()=>{ for(const el of els) takeOut(el); }, EXIT_MS+120);
+}
+function takeOut(el){             // and its paragraph (place(), below) with its last word
+  const p=el.parentNode; el.remove();
+  if(p && !p.firstChild) p.remove();
 }
 
 // ---- word-level diff -----------------------------------------------------
@@ -202,12 +193,11 @@ function align(oldK, newK){
 }
 function slideOff(el){ return parseFloat(getComputedStyle(el).left)||0; }
 
-// ---- one strip -----------------------------------------------------------
-// win: the zero-height anchor (or a band's box), para: the paragraph in it. The strip as it
-// always was is the page's own #capWin; each band above it is one more of these.
+// ---- the strip -----------------------------------------------------------
+// win: the zero-height anchor, para: the paragraph in it.
 function Strip(win, para){
-  // The paragraph, oldest word first. {t: text, k: match key, seg: segment id,
-  // el: its span once revealed, si: the word's index in its segment's text
+  // The paragraph, oldest word first. {t: text, k: match key, seg: segment id, lang: its
+  // language, el: its span once revealed, si: the word's index in its segment's text
   // (stays right when the front of the run has scrolled off), inked: what
   // reportInk last said of it}.
   const words=[];
@@ -215,8 +205,6 @@ function Strip(win, para){
   let reveal=0;             // fractional typewriter position, >= shown
   const retired=new Set();  // segment ids that have left the wall: late edits are ignored
   let holdUntil=0;          // the typewriter pauses until here after a line scrolls
-  let boxed=false;          // one of several bands: a box of its own lines
-  const maxLines=()=>boxed ? Math.min(MAX_LINES, STACKED_LINES) : MAX_LINES;
   function runOf(id){
     let s=-1, e=-1;
     for(let i=0;i<words.length;i++) if(words[i].seg===id){ if(s<0) s=i; e=i+1; }
@@ -236,13 +224,26 @@ function Strip(win, para){
     para.style.transition='transform .32s ease-out';
     para.style.transform='translateY(0)';
   }
+  // Where the language changes a new line begins, in a paragraph of its own: read from the side that
+  // language is read from, its full stops at the end of its own words, and nothing moves that is on
+  // the wall already. next: the span this one comes before, null at the end.
+  function place(span, lang, next){
+    const after=next && next.parentNode;
+    if(after && after.lang===lang) return after.insertBefore(span, next);
+    let p=after ? after.previousElementSibling : para.lastElementChild;
+    if(!p || p.lang!==lang){
+      p=document.createElement('div'); p.lang=lang; p.dir=RTL.has(lang.split('-')[0]) ? 'rtl' : 'ltr';
+      para.insertBefore(p, after);                 // null appends
+    }
+    p.append(span);
+  }
   function mount(rec, i){           // give words[i] its span, in document order
     const s=document.createElement('span'); s.className='w';
     s.textContent=show(rec.t);
     rec.el=s;
     let next=null;
     for(let j=i+1;j<words.length;j++) if(words[j].el){ next=words[j].el; break; }
-    para.insertBefore(s, next);                    // null appends
+    place(s, rec.lang, next);
     // The fade-in: start transparent, flush, then let the stylesheet's opacity
     // transition carry it to --live (or --dim, if relight() gets there first).
     if(!calm){ s.style.opacity='0'; s.getBoundingClientRect(); s.style.opacity=''; }
@@ -295,8 +296,8 @@ function Strip(win, para){
   // and the earliest are always revealed, so this only ever touches words[0..).
   function retireLines(){
     const {lines, out}=lineOf();
-    let extra=lines-maxLines();
-    if(BOXED || boxed) extra=Math.max(extra, clippedLines(lines, out));
+    let extra=lines-MAX_LINES;
+    if(BOXED) extra=Math.max(extra, clippedLines(lines, out));
     if(extra<=0) return 0;
     let n=0; while(n<shown && out[n]<extra) n++;
     const gone=words.splice(0,n);
@@ -383,7 +384,7 @@ function Strip(win, para){
     const before=positions(), frac=Math.max(0, Math.min(1, reveal-shown));
     words.splice(start, end-start, ...out);
     glide(()=>{
-      for(const d of drops) if(d.el){ d.el.remove(); d.el=null; }
+      for(const d of drops) if(d.el){ takeOut(d.el); d.el=null; }
       for(const o of retext) o.el.textContent=show(o.t);
       for(const o of morphs) o.el.textContent=show(o.t);
       let last=-1; for(let i=words.length-1;i>=0;i--) if(words[i].el){ last=i; break; }
@@ -471,14 +472,27 @@ function Strip(win, para){
   }
 
   // ---- feed ----------------------------------------------------------------
-  function onSeg(id, text, done){
+  // How many words of a caption's new text have left the wall already, `first` being the first of it
+  // still there: as many as had of the old text, give or take a few where those were changed too. They
+  // stay off. Put back for a moment, they moved every line on the wall down by one (until 2026-12-24:
+  // a join set right in a caption whose first line had scrolled off).
+  function scrolledOff(first, inc){
+    const n=first.si;
+    return n ? [n, n+1, n-1, n+2, n-2].find(i=>inc[i] && inc[i].k===first.k) ?? n : 0;
+  }
+  function onSeg(id, text, done, lang){
     if(!id || !text || retired.has(id)) return;
-    const inc=toWords(text, id);
-    const run=runOf(id);
-    if(run) reconcile(run[0], run[1], inc, id);
-    else reconcile(words.length, words.length, inc, id);
+    const run=runOf(id), before=words[run ? run[0] : words.length-1];
+    let inc=toWords(text, id, (!run && lang) || (before ? before.lang : ''));      // a tool may not say which
+    if(run){
+      inc=inc.slice(scrolledOff(before, inc));
+      if(!inc.length) retired.add(id);                 // nothing is left of it here
+      reconcile(run[0], run[1], inc, id);
+    }else reconcile(words.length, words.length, inc, id);
     if(LATEST_ONLY) retireToLatest();
   }
+  // Its language has left this projector: its words go from between the others.
+  function drop(id){ const run=runOf(id); if(run) reconcile(run[0], run[1], [], id); }
   function wipe(idle){
     unpump();
     lastTs=0;
@@ -495,80 +509,20 @@ function Strip(win, para){
       if(w.inked!==tag){ w.inked=tag; segs.push([w.seg, w.si]); }
     }
   }
-  return {win, onSeg, wipe, snap, pump, relight, retireLines, ink, retired,
-          shown:()=>shown, hold:t=>{ holdUntil=t; }, box:on=>{ boxed=on; }, maxLines};
+  return {win, onSeg, drop, wipe, snap, pump, relight, retireLines, ink, retired,
+          shown:()=>shown, hold:t=>{ holdUntil=t; }};
 }
 const TICK_MS=100;        // the typewriter's fallback cadence: one word per tick at WPS_MIN
+const RTL=new Set(['ar','he','fa','ur','ps','sd','ug','yi','dv','ckb']);      // read from the right, as web/captions/index.html has them
 
-// ---- the bands -----------------------------------------------------------
-// strips[0] is the page's own strip; a band above it is made the first time it is shown.
-// What this page shows: the address's bands or language, else the Wall's Bands setting.
-const want=new URLSearchParams(location.search);
-const BY_LANG=(want.get('lang')||'').trim().toLowerCase().split(/[,\s]+/)[0]||'';
-const BY_BAND=(want.get('band')||'').split(/[,\s]+/).map(x=>parseInt(x,10)-1).filter(b=>b>=0 && b<BANDS_MAX);
-let wallBands=1;                  // the Wall's setting
-const strips=[Strip(document.getElementById('capWin'), document.getElementById('capRows'))];
-strips[0].tag=document.querySelector('#capWin .tag');
-// Which bands are on this screen, bottom first.
-function shownBands(){
-  if(BY_LANG) return [0];
-  if(BY_BAND.length) return BY_BAND;
-  return Array.from({length:wallBands}, (_,i)=>i);
-}
-// The strip a segment goes in, or none.
-function stripFor(band, lang){
-  if(BY_LANG) return lang===BY_LANG ? strips[0] : null;
-  return strips.find(s=>s.band===(band||0) && s.on) || null;
-}
-function bandStrip(i){
-  if(strips[i]) return strips[i];
-  const win=document.createElement('div'), para=document.createElement('div'), tag=document.createElement('span');
-  win.className='win band'; para.className='rows'; tag.className='tag';
-  win.append(para, tag);
-  cap.insertBefore(win, cap.firstChild);         // above the bands before it
-  const s=Strip(win, para);
-  s.tag=tag;
-  strips[i]=s;
-  return s;
-}
-function setBands(n){
-  n=Math.max(1, Math.min(BANDS_MAX, n||1));
-  if(n===wallBands) return false;
-  wallBands=n;
-  layBands();
-  return true;
-}
-// Each band shown gets a strip, the first at the bottom; one band alone is the strip as
-// it always was. A strip not shown is wiped: it takes nothing while it is away.
-function layBands(){
-  const bands=shownBands(), several=bands.length>1;
-  bands.forEach((b,i)=>{ const s=i ? bandStrip(i) : strips[0]; s.band=b; });
-  strips.forEach((s,i)=>{
-    const on=i<bands.length;
-    if(s.on && !on) s.wipe(false);
-    if(on && !s.on) s.fresh=true;                  // the feed's next pass joins it as a page joins late
-    s.on=on;
-    s.box(several && on);
-    s.win.classList.toggle('stacked', several && on);
-    s.win.classList.toggle('alt', several && on && i>0);
-    s.win.hidden=!on;
-    s.win.style.setProperty('--lines', String(s.maxLines()));
-  });
-  cap.classList.toggle('bands', several);
-  layStrip();
-}
-// A band says which language it is in now, when there are several on the screen.
-function tagStrip(s, lang){
-  if(s.tag && lang) s.tag.textContent=lang.toUpperCase();
-}
-function onSeg(id, text, done, band, lang){
-  const s=stripFor(band, lang);
-  if(!s) return;
-  s.fresh=false;
-  tagStrip(s, lang);
-  s.onSeg(id, text, done);
-}
-function onClear(){ clearTimeout(idleTimer); clearTimeout(wipeTimer); for(const s of strips) s.wipe(false); }
+const strip=Strip(document.getElementById('capWin'), document.getElementById('capRows'));
+
+// ---- which captions are this page's ---------------------------------------
+const ALONE=(new URLSearchParams(location.search).get('lang')||'').toLowerCase().split(/[,\s]+/)[0];
+let window_='0';                  // the projector window at this page's port, as /caps says
+const mine=(on, lang)=>ALONE ? lang===ALONE : (on||['0']).includes(window_);
+function onSeg(id, text, done, on, lang){ if(mine(on, lang)) strip.onSeg(id, text, done, lang); else strip.drop(id); }
+function onClear(){ clearTimeout(idleTimer); clearTimeout(wipeTimer); strip.wipe(false); }
 
 // Same machine, instant: BroadcastChannel from the operator's own window.
 // Only for a server whose projectors do not read the socket (projector_socket off).
@@ -584,14 +538,14 @@ let link=null;                    // the socket (static/shared/channel.js)
 function reportInk(){
   if(!chan && !(link&&link.live)) return;
   const segs=[];
-  for(const s of strips) if(s.on) s.ink(segs);
+  strip.ink(segs);
   const at=performance.timeOrigin+performance.now();
   if(segs.length && link && link.live) link.sensor('reveal',{at,segs});
   else if(segs.length && chan) chan.postMessage({type:'ink', at, segs});
 }
 if(chan) chan.onmessage = e=>{
   const m = e.data || {};
-  if(m.type==='seg') onSeg(m.id, m.text, !!m.done, m.band, m.lang);
+  if(m.type==='seg') onSeg(m.id, m.text, !!m.done, m.on, m.lang);
   else if(m.type==='pace') setPace(m);
   else if(m.type==='clear') onClear();
 };
@@ -607,7 +561,7 @@ if(chan) chan.onmessage = e=>{
   async function poll(){
     try{
       if(Date.now()<waitUntil || (link && link.live)) return setTimeout(poll, 250);
-      const r=await fetch('/caption-feed?since='+feedRev+'&pid='+pid,{cache:'no-store'});
+      const r=await fetch('/caption-feed?since='+feedRev+'&pid='+pid+(ALONE?'&lang='+encodeURIComponent(ALONE):''),{cache:'no-store'});
       take(await r.json());
     }catch(e){}
     setTimeout(poll, 250);                            // ~4x/second
@@ -630,22 +584,20 @@ if(chan) chan.onmessage = e=>{
         // in order, after the live text, at catch-up speed -- five minutes
         // of sermon scrolling past because the projector was switched on
         // late. Retired ids are ignored for good, an operator's later edit
-        // to one of those rows included. Each band its own last few; a band
-        // put on the screen since joins the same way.
-        const joining=strips.filter(s=>s.on && (first || s.fresh));
-        for(const s of joining){
-          const mine=segs.filter(x=>stripFor(x.band, x.lang)===s);
-          for(const x of mine.slice(0,-MAX_LINES)) s.retired.add(x.id);
-          const old=new Set(mine.slice(0,-MAX_LINES).map(x=>x.id));
-          segs=segs.filter(x=>!old.has(x.id));
+        // to one of those rows included.
+        for(const x of segs) if(!mine(x.on, x.lang)){ strip.drop(x.id); delete applied[x.id]; }
+        segs=segs.filter(x=>mine(x.on, x.lang));
+        if(first){
+          for(const x of segs.slice(0,-MAX_LINES)) strip.retired.add(x.id);
+          segs=segs.slice(-MAX_LINES);
         }
         for(const s of segs){
           const v=(s.text||'')+'|'+(s.done?1:0);
           if(applied[s.id]===v) continue;
           applied[s.id]=v;
-          onSeg(s.id, s.text, !!s.done, s.band, s.lang);
+          onSeg(s.id, s.text, !!s.done, s.on, s.lang);
         }
-        for(const s of joining){ s.fresh=false; s.snap(); }   // …and don't type the backlog out
+        if(first) strip.snap();                         // …and don't type the backlog out
         first=false;
       }
   }
@@ -655,13 +607,14 @@ if(chan) chan.onmessage = e=>{
   window.projectorSocket=function(on){
     if(!on || !window.WebSocket){ waitUntil=0; return; }
     if(chan){ chan.close(); chan=null; }
-    link=new Channel({url:(location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws',topics:['wall'],role:'view'});
+    link=new Channel({url:(location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws'+(ALONE?'?lang='+encodeURIComponent(ALONE):''),
+                      topics:['wall'],role:'view'});
     const seen=()=>{ feedRev=-2; };                   // a poll after this asks for everything
     link.on('snapshot:wall',d=>{ take({changed:true,...d}); });
     link.on('wall.caption',d=>{ seen();
-      const v=(d.text||'')+'|'+(d.final?1:0);
+      const v=(mine(d.on,d.lang)?'':'elsewhere ')+(d.text||'')+'|'+(d.final?1:0);
       if(applied[d.cap]===v) return;
-      applied[d.cap]=v; onSeg(d.cap,d.text,!!d.final,d.band,d.lang); });
+      applied[d.cap]=v; onSeg(d.cap,d.text,!!d.final,d.on,d.lang); });
     link.on('wall.clear',d=>{ seen(); onClear(); for(const k in applied) delete applied[k]; feedEpoch=d.epoch; });
     link.on('wall.pace',p=>{ seen(); setPace(p); });
     // An update left this page behind: the same server serves the newer one.
@@ -670,11 +623,30 @@ if(chan) chan.onmessage = e=>{
   };
   poll();
 })();
+// Áron Lite: the page is a window on the projector's screen (app/projector.html, #tip).
+function asWindow(){
+  const body=document.body, tip=document.getElementById('tip'); let rest=0;
+  const filled=()=>!!document.fullscreenElement || innerHeight>=screen.height-1;       // F11 is the second
+  const stir=ms=>{
+    clearTimeout(rest); body.classList.remove('still'); tip.classList.toggle('on',!filled());
+    rest=setTimeout(()=>{ tip.classList.remove('on'); body.classList.add('still'); },ms);
+  };
+  body.classList.add('window');
+  addEventListener('mousemove',()=>stir(2500));
+  document.addEventListener('fullscreenchange',()=>stir(1000));
+  addEventListener('dblclick',()=>{
+    if(document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(()=>{});
+  });
+  if(window.name==='aronProjector') stir(8000); else body.classList.add('still');      // Screen opened it: someone is there
+}
 // Fixed size / placement for a ProPresenter media/browser box (CT_PROJECTOR_*
 // via /caps).
 fetch('/caps').then(r=>r.json()).then(c=>{
+  window_=c.projector_screen||'0';               // before the socket opens, or the poll begins
   window.projectorSocket(!!c.projector_socket);
-  const win=strips[0].win;
+  if(c.projector_window) asWindow();
+  const win=strip.win;
   const w=+c.projector_w||0, h=+c.projector_h||0, bg=(c.projector_bg||'').trim(),
         font=+c.projector_font||0, bottom=+c.projector_bottom||0, maxh=+c.projector_max_h||0,
         left=+c.projector_left||0, right=+c.projector_right||0;
@@ -684,7 +656,7 @@ fetch('/caps').then(r=>r.json()).then(c=>{
   if(!paced && MAX_LINES<=2) cap.style.setProperty('--scale', 1.15);
   LATEST_ONLY = c.projector_latest_only==null ? false : !!+c.projector_latest_only;
   if(!paced) DWELL_MS = c.projector_dwell==null ? DWELL_MS : (+c.projector_dwell||0);
-  if(!paced && c.projector_highlight!=null){ HIGHLIGHT=Math.max(1, +c.projector_highlight||1); for(const s of strips) s.relight(); }
+  if(!paced && c.projector_highlight!=null){ HIGHLIGHT=Math.max(1, +c.projector_highlight||1); strip.relight(); }
   if(bg) document.body.style.background=bg;
   paperOff = bg.toLowerCase()==='transparent';
   paperShown=''; showPaper(paperId);    // the background shorthand above cleared a picture already up
@@ -718,8 +690,8 @@ fetch('/caps').then(r=>r.json()).then(c=>{
     win.classList.add('fill');   // lines anchor to the box's bottom, not its top
     if(h>0) BOXED=true;        // a width alone leaves the height free
   }
-  if(BOXED && strips[0].shown()) strips[0].retireLines();   // text already up when the box size landed
+  if(BOXED && strip.shown()) strip.retireLines();   // text already up when the box size landed
   layStrip();
 }).catch(()=>{ window.projectorSocket(false); });
-layBands();
+layStrip();
 poke();  // start visible, fade if nothing arrives

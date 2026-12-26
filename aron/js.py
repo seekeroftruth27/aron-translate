@@ -62,6 +62,16 @@ def word_spans(s):
     return [m.span() for m in _WORD.finditer(s)]
 
 
+_UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_UNIT = re.compile(f"[{_UNSPACED}]|[^{SPACES}{_UNSPACED}]+")
+
+
+def unit_spans(s):
+    """[(start, end)] of each piece it may be cut at: its words, and where a script has no spaces between them
+    (Thai, Lao, Burmese, Khmer, Japanese, Chinese) its characters."""
+    return [m.span() for m in _UNIT.finditer(s)]
+
+
 def one_space(s):
     """s.replace(/\\s{2,}/g,' ').trim()"""
     return trim(_GAPS.sub(" ", s))

@@ -3,6 +3,8 @@ how its answer is read, and that a slow or failing call never holds the voice.
 
     python -m unittest discover -s tests -v
 """
+import contextlib
+import io
 import os
 import sys
 import threading
@@ -188,6 +190,19 @@ class DirectorTest(unittest.TestCase):
         with mock.patch.object(vd, "backend", return_value="claude"), mock.patch.object(vd, "_ask_claude", slow):
             d.begin("s1", "But then comes Monday")
             self.assertIsNone(d.tag("s1", 0.05))
+            gate.set()
+
+    def test_the_log_says_a_tag_was_late_only_where_one_was_asked_for(self):
+        d, gate = vd.VoiceDirector(), threading.Event()
+        with mock.patch.object(vd, "backend", return_value="claude"), \
+                mock.patch.object(vd, "_ask_claude", lambda said, first: gate.wait(5.0) and None), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            for key in ("never asked", None):                    # Expression tags off: every sentence's first clip
+                self.assertIsNone(d.tag(key, 2.5))
+            self.assertEqual(log.getvalue(), "")
+            d.begin("s1", "But then comes Monday")
+            self.assertIsNone(d.tag("s1", 0.6))
+            self.assertIn("no tag in 0.6 s", log.getvalue())
             gate.set()
 
     def test_a_failing_call_gives_no_tag(self):

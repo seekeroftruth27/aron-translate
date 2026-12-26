@@ -1,103 +1,65 @@
-// Who is speaking, by voiceprint (app/static/operator/speaker.js): the voiceprint model over every
-// 4 s of the room that YAMNet calls speech, sent to the server as a reading (aron/speaker.py); the
-// print of a capture or a Learn; and who the server says is speaking, at the top of the page.
-import {test, before, beforeEach} from 'node:test';
+// Who is speaking, by voiceprint (app/static/operator/speaker.js): who the server says it is
+// (aron/speaker.py), under the buttons; the table of speakers; and Learn, whose take the server
+// makes a print of (/voiceprints/measure, aron/sound.py).
+import {test, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, settle} from './browser.js';
 import {chan} from '../../app/static/operator/chan.js';
 import {plan} from '../../app/static/operator/settings.js';
 import {caps} from '../../app/static/operator/caps.js';
 import {J} from '../../app/static/operator/record.js';
-import * as S from '../../app/static/operator/sensors.js';
 import * as VP from '../../app/static/operator/speaker.js';
 import * as V from '../../app/static/operator/voice.js';
 
 const sock=()=>B.sockets.find(s=>s.url.endsWith('/ws'));
-const readings=()=>sock().sent.map(x=>JSON.parse(x)).filter(m=>m.type==='sensor'&&m.name==='voiceprint').map(m=>m.data);
 const $=id=>document.getElementById(id);
-let yam={music:0.02, speech:0.9}, vpRuns=0, lastLen=0;
-const PRINT=Float32Array.from({length:512},(_,i)=>(i%2?1:-1)/Math.sqrt(512));
+const PRINT=Array.from({length:512},(_,i)=>(i%2?1:-1)/Math.sqrt(512));
 
-before(async()=>{
+before(()=>{
   const o=document.createElement('option'); o.value='eleven_v4'; o.dataset.provider='elevenlabs';
   $('ttsProv').appendChild(o); $('ttsProv').value=o.value;
   chan.open(); sock().up(); sock().say({type:'welcome',protocol:1,epoch:'e1',seq:0,role:'operator'});
-  globalThis.ort={Tensor:class{ constructor(t,d,dims){ this.data=d; this.dims=dims; } },
-    InferenceSession:{create:async url=>url.includes('voiceprint')
-      ? {inputNames:['waveform'], outputNames:['print'], run:async f=>{ vpRuns++; lastLen=f.waveform.dims[1]; return {print:{data:PRINT, dims:[1,512]}}; }}
-      : {inputNames:['waveform'], outputNames:['scores'], run:async()=>{ const d=new Float32Array(521); d[132]=yam.music; d[0]=yam.speech;
-                                                                         return {scores:{data:d, dims:[1,521]}}; }}}};
-  caps.voiceprint='voiceprint-campp.onnx';
-  await S.mdLoad();
-  await VP.vpLoad();
+  caps.voiceprint=true;
 });
-beforeEach(()=>{ sock().sent.length=0; S.mdReset(); VP.vpReset(); yam={music:0.02, speech:0.9}; vpRuns=0; });
 
-/** `seconds` of a voice at `rate`, in 0.1 s frames, to YAMNet and the voiceprint as listen.js feeds them. */
-async function hear(seconds, rate=48000, amp=0.05){
-  for(let s=0;s<seconds*10;s++){
-    const f=new Float32Array(rate/10);
-    for(let i=0;i<f.length;i++) f[i]=amp*Math.sin(2*Math.PI*150*i/rate);
-    B.t+=100;
-    S.mdFeed(f, rate); VP.vpFeed(f, rate);
-    await settle(2);
-  }
+/** What the server is sent to measure, a WAV: its rate and its seconds. */
+async function take(blob){
+  const v=new DataView(await blob.arrayBuffer()), rate=v.getUint32(24,true);
+  assert.equal(await blob.slice(0,4).text(), 'RIFF');
+  return {rate, secs:(blob.size-44)/2/rate};
 }
 
-test('a reading every 4 s of speech, its print as 512 int8 in base64', async()=>{
-  await hear(12.05);
-  const r=readings();
-  assert.equal(r.length, 3);
-  assert.equal(lastLen, 64000);                                   // 4 s at 16 kHz
-  const bytes=Buffer.from(r[0].p,'base64');
-  assert.equal(bytes.length, 512);
-  assert.equal(new Int8Array(bytes.buffer,bytes.byteOffset,512)[0], Math.round(-256/Math.sqrt(512)));
-  assert.ok(r[0].speech>0.5 && r[0].music<0.5 && r[0].db>-50, JSON.stringify(r[0]));
+test('a capture is measured on the server, which says when it could not be', async()=>{
+  const clip={samples:new Float32Array(30*48000).fill(0.05), rate:48000};
+  let sent, reply={print:PRINT, speech_s:30, of_s:30};
+  B.answer=(url,o)=>{ if(url==='/voiceprints/measure'){ sent=o.body; return reply; } };
+  assert.deepEqual(await VP.printOfClip(clip), reply);
+  assert.deepEqual(await take(sent), {rate:48000, secs:30});
+  reply={error:'the voiceprint model did not load'};
+  await assert.rejects(VP.printOfClip(clip), /did not load/);
 });
 
-test('no reading, and no run, over music or a quiet room', async()=>{
-  yam={music:0.9, speech:0.05};
-  await hear(8.05);
-  yam={music:0.02, speech:0.9}; S.mdReset(); VP.vpReset();
-  await hear(8.05, 48000, 0.001);                                   // -60 dB
-  assert.equal(readings().length, 0);
-  assert.equal(vpRuns, 0);
-});
-
-test('a 44.1 kHz input is still 16000 samples a second: the voice not pitched up', async()=>{
-  await hear(8.05, 44100);
-  assert.equal(readings().length, 2);
-});
-
-test('a capture: its print from the speech in it, and refused when the band was under it', async()=>{
-  const clip=new Float32Array(30*48000).map((_,i)=>0.05*Math.sin(2*Math.PI*150*i/48000));
-  let got=await VP.printOfClip(clip, 48000);
-  assert.equal(got.speech_s, 30);                                   // 14 windows of 4 s, every 2 s
-  assert.equal(got.print.length, 512);
-  assert.ok(Math.abs(got.print.reduce((a,v)=>a+v*v,0)-1)<1e-3);
-  yam={music:0.9, speech:0.1};
-  got=await VP.printOfClip(clip, 48000);
-  assert.deepEqual([got.print, got.speech_s], [null, 0]);
-});
-
-test('who is speaking, at the top of the page, whether or not the voice speaks as him', ()=>{
+test('whose voice speaks, under the buttons: the one picked, or the speaker\'s own', ()=>{
+  const o=document.createElement('option'); o.value='g'; o.textContent='George - Warm, Captivating Storyteller'; $('elVoice').appendChild(o); $('elVoice').value='g';
+  $('ttsProv').querySelector('option').textContent='ElevenLabs v4'; $('tts').checked=true; caps.tts=true;
+  const says=()=>$('voiceInfo').textContent, tip=()=>$('voiceInfo').parentElement.title;
   $('voiceprintMatch').checked=false;
   const voices={elevenlabs:'amosVoice00000000001', soniox:null};
   VP.takeHearing({who:'Pastor Amos Hill', id:'a1', voices, score:0.78, prints:3});
-  assert.equal($('lpWho').classList.contains('hide'), false);
-  assert.equal($('whoName').textContent, 'Pastor Amos Hill');
-  assert.equal($('whoDot').className, 'dot');                      // shown, the voice picked speaks
+  assert.equal(says(), 'George, ElevenLabs v4');                   // Voiceprint match is off: the voice picked speaks
+  assert.match(tip(), /\nHearing Pastor Amos Hill \(voiceprint 0\.78\)\n/);
   assert.match($('matchHelp').textContent, /Hearing Pastor Amos Hill/);
   $('voiceprintMatch').checked=true; VP.reflectMatch();
-  assert.equal($('whoDot').className,'dot','the change has not reached the engine yet');
+  assert.equal(says(),'George, ElevenLabs v4','the change has not reached the engine yet');
   plan.voice={match:true}; VP.reflectMatch();
-  assert.equal($('whoDot').className, 'dot live');
-  assert.match($('matchHelp').textContent, /the voice speaks as him/);
+  assert.equal(says(), 'Pastor Amos Hill, ElevenLabs v4');
+  assert.match(tip(), /^Speaking in their own voice, ElevenLabs v4\n/);
+  assert.equal($('matchHelp').textContent, 'Hearing Pastor Amos Hill');
   VP.takeHearing({who:'Guest', id:'b2', voices:{elevenlabs:null, soniox:null}, score:0.7, prints:3});   // named, no voice chosen
-  assert.equal($('whoDot').className, 'dot');
-  assert.match($('matchHelp').textContent, /no ElevenLabs voice chosen for him/);
+  assert.equal(says(), 'George, ElevenLabs v4');
+  assert.equal($('matchHelp').textContent, 'Hearing Guest (no ElevenLabs voice chosen)');
   VP.takeHearing({who:null, id:null, voices:null, score:null, prints:3});
-  assert.equal($('lpWho').classList.contains('hide'), true);
+  assert.equal(tip(), 'George - Warm, Captivating Storyteller, ElevenLabs v4\nChange in Settings');
   assert.equal(J.events.some(e=>e.kind==='hearing'),false,'a watching tab must not duplicate engine events');
 });
 
@@ -107,6 +69,10 @@ const SPEAKERS=[
 function serveTable(){
   let table=JSON.parse(JSON.stringify(SPEAKERS)); const calls=[];
   B.answer=(url,o)=>{
+    if(url==='/voiceprints/measure'){                                  // all of it speech
+      const secs=(o.body.size-44)/2/48000, speech=secs<4?0:4+2*Math.floor((secs-4)/2);
+      return {print:speech<12?null:PRINT, speech_s:speech, of_s:secs};
+    }
     if(url.startsWith('/voices?provider=soniox')) return {voices:[{voice_id:'Adrian', name:'Adrian'}, {voice_id:'Maria', name:'Maria'}]};
     if(url.startsWith('/voices')) return {voices:[{voice_id:'el-amos', name:'Pastor Amos · 01 Nov 11:16', cloned:true}, {voice_id:'el-adam', name:'Adam Stone'}]};
     if(url.startsWith('/voiceprints')){
@@ -125,7 +91,7 @@ const rows=()=>$('printRows').querySelectorAll('tr').filter(r=>r.dataset.id);
 test('the table: each speaker under his own name, with an ElevenLabs and a Soniox voice', async()=>{
   serveTable();
   VP.takeHearing(null);                                            // the server has not said yet
-  await VP.vpStart(); await settle(5);
+  await VP.speakersStart(); await settle(5);
   assert.equal($('printWrap').style.display, '');
   const r=rows();
   assert.deepEqual(r.map(x=>x.querySelector('input').value), ['Pastor Amos', 'Adam Stone']);
@@ -135,7 +101,7 @@ test('the table: each speaker under his own name, with an ElevenLabs and a Sonio
   assert.equal(sx.value, '');
   assert.deepEqual(sx.options.map(o=>o.value), ['', 'Adrian', 'Maria']);
   assert.match(r[1].querySelector('.meta').textContent, /learned · 20 s of speech/);
-  assert.match($('matchHelp').textContent, /Knows 2 speakers/);
+  assert.equal($('matchHelp').textContent, 'Recognizes the speaker and switches to their voice');
   const th=$('printTable').querySelectorAll('th');
   assert.match(th[0].textContent, /CAM\+\+ voiceprint/);
 });
@@ -181,7 +147,7 @@ test('Learn: it says whether sound is coming in, Stop ends it, and the speaker i
     await feed(2, 0);
     assert.match($('printMsg').textContent, /no sound is coming in/);
     await feed(14, 0.05);
-    assert.match($('printMsg').textContent, /sound is coming in · Stop when he has said enough/);
+    assert.match($('printMsg').textContent, /sound is coming in · you can stop now/);
     $('printLearn').click(); await settle(30);                        // Stop at 16 s, of the 30
     assert.equal($('printLearn').textContent, 'Learn a speaker');
     const post=calls.find(c=>c[0]==='POST');
@@ -190,7 +156,7 @@ test('Learn: it says whether sound is coming in, Stop ends it, and the speaker i
     assert.equal(post[2].from, 'learn');
     assert.deepEqual(post[2].voices, {});
     assert.equal(post[2].print.length, 512);
-    assert.match($('printMsg').textContent, /kept as 2026-12-08 18:42\. Type his name over it/);
+    assert.match($('printMsg').textContent, /^Learned from 16 s of speech\. Type the speaker’s name/);
     assert.deepEqual(rows().map(x=>x.querySelector('input').value), ['Pastor Amos', 'Adam Stone', '2026-12-08 18:42']);
     assert.equal(document.activeElement, rows()[2].querySelector('input'));   // ready to be typed over
     document.activeElement.blur();

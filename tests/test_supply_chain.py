@@ -3,7 +3,7 @@
 - Every action a workflow uses is pinned to a commit.
 - CI installs only requirements.lock: every package exact and hashed, and pip checks each hash as it
   installs (--require-hashes). The lock holds what requirements*.txt ask for.
-- Each vendored file (app/vad, app/models) is the one vendored.sha256 names, byte for byte.
+- Each vendored file (app/models) is the one vendored.sha256 names, byte for byte.
 - The exe is signed: build-windows.yml checks the signature, and release.yml requires it."""
 import glob
 import hashlib
@@ -13,7 +13,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")))
-VENDORED = ("app/vad", "app/models")
+VENDORED = ("app/models",)
 
 try:
     from packaging.requirements import Requirement

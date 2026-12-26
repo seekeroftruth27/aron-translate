@@ -6,7 +6,8 @@ wall and ProPresenter get two feeds.
 - Pages: the hub's operator clients that hear the voice, counted as they come and go.
 - This computer: every server keeps a small file in the temp folder (aron-instances/) and
   freshens it every LOOK_S; it reads the others' there. One not freshened for STALE_S is gone
-  (a crash leaves its file; it is deleted once it is an hour old).
+  (a crash leaves its file, and so does a window closed on Windows; it is deleted once it is an
+  hour old). One this server has taken the place of, on the same port, is gone at once.
 - The network (CT_LAN only, where the firewall already lets this program in): every LOOK_S a
   UDP broadcast on CT_BEACON_PORT says the same, and the others' are heard.
 
@@ -63,6 +64,10 @@ class Registry:
         except OSError:
             pass
 
+    def _replaced(self, d):
+        """The one that had this port before: closed, and Áron started again at once."""
+        return d["port"] == self.me["port"] and d["seen"] < self.me["started"]
+
     def others(self):
         out, now = [], self._now()
         try:
@@ -79,7 +84,7 @@ class Registry:
                 age = now - d.get("seen", 0) / 1000
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
-            if _ok(d) and age < STALE_S:
+            if _ok(d) and age < STALE_S and not self._replaced(d):
                 out.append({**d, "here": True})
             elif age > FORGET_S:
                 try:

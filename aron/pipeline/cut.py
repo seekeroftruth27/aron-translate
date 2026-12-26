@@ -164,10 +164,10 @@ class Heard:
                              connect=b_norm(nxt) in CONNECT, next=nxt, after=len(words) - 1 - i, s=s, e=e))
         return out
 
-    def each(self, p, cut, key, better):
+    def each(self, p, cut, key, better, spans=js.word_spans):
         """One value a word of p[:cut], from the tokens under it that bear a letter or a digit."""
         src, out = p[:cut], []
-        for a, b in js.word_spans(src):
+        for a, b in spans(src):
             v = None
             for ga, gb, t in self.segs:
                 x = getattr(t, key)
@@ -189,6 +189,10 @@ class Heard:
     def places(self, p, cut):
         """Where each word ended in the page's audio."""
         return self.each(p, cut, "at", lambda n, o: n > o)
+
+    def starts(self, p, cut, spans=js.unit_spans):
+        """Where each piece of it began that the Original may be cut at (js.unit_spans)."""
+        return self.each(p, cut, "begun", lambda n, o: n < o, spans)
 
     def first(self, place):
         """The first word that ends after a place: where it begins, and its middle, or None."""

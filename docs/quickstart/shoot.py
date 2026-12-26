@@ -1,12 +1,13 @@
 """Screenshots for the quick start guide (QUICKSTART.pdf at the repo root).
 
-Drives a headless Edge over the DevTools protocol against a running server
-(default http://localhost:5001), in light mode with demo caption rows, and
+Drives a headless Edge over the DevTools protocol against a running server of the
+full version (CT_LITE=0; default http://localhost:5001), in light mode with demo caption rows, and
 saves PNGs beside this script. Then build.sh renders quick-start.html to the PDF.
 
     python docs/quickstart/shoot.py [http://localhost:5001 [overview.png ...]]
 
 Pictures named after the address are the only ones taken. QS_BROWSER: another browser than Edge.
+QS_FONT: a font installed here in place of Segoe UI, on a computer that has none.
 """
 import base64, json, os, subprocess, sys, tempfile, time, urllib.request
 
@@ -40,7 +41,7 @@ OPEN = r"""
   return 'open'; })()
 """
 
-# Speak on, so the Voice section and its light read as in use.
+# Speak on, so the Voice tab and its chip read as in use.
 SPEAK = r"""
 (() => { if (!document.getElementById('tts').checked) document.getElementById('speakBtn').click(); return 'speak'; })()
 """
@@ -63,10 +64,33 @@ TICK = r"""
 })()
 """
 
+# The projector's window is open, as far as the page knows: its glyph is lit.
+LIT = r"""
+(() => { aron.lights.takePipe({projectors: 1, screens: {0: 1}, web: null}); return 'lit'; })()
+"""
+
+# Three languages, two projectors and two outputs, for the tables of where each language goes.
+PLACES = r"""
+(async () => { const wait = () => new Promise(r => setTimeout(r, 400)), P = aron.places;
+  aron.caps.caps.port = 5000;
+  aron.devices.takeOutputs([['default', 'Default - Speakers (Realtek Audio)'], ['a', 'Speakers (Realtek Audio)'], ['b', 'Headphones (USB Audio)']]
+    .map(([deviceId, label]) => ({deviceId, label})));
+  aron.languages.setLangs(['en', 'ro', 'es']); await wait();
+  document.querySelector('#wallTable .port.add').click(); await wait();
+  const s = document.querySelector('#outTable select[data-at=es]'); s.value = '=Headphones (USB Audio)'; s.dispatchEvent(new Event('change')); await wait();
+  aron.lights.takePipe({projectors: 2, screens: {0: 1, 1: 1}, web: null}); P.renderPlaces();
+  return JSON.stringify([P.projectors, P.speakers]); })()
+"""
+
 EAR = r"""
 (() => { const ear = [...document.getElementById('earsBox').querySelectorAll('input')].find(i => i.value === 'gemini-live');
   if (ear && !ear.checked) { ear.checked = true; ear.dispatchEvent(new Event('change')); } return 'ear'; })()
 """
+
+
+FONT = os.environ.get("QS_FONT") and ("document.head.append(Object.assign(document.createElement('style'),"
+                                      "{textContent:%s})), 'font'" % json.dumps("body, button, select, input { font-family:'%s', sans-serif !important; }"
+                                                                                % os.environ["QS_FONT"]))
 
 
 def post(path, body):
@@ -121,26 +145,40 @@ def main():
                 x, y, w, h = rect(sel)
                 shot(name, x - pad, y - pad, w + 2 * pad, h + 2 * pad)
 
-            # Tall, so the whole Settings drawer fits on screen.
+            def tab(name, tab_, last=None):
+                """One tab of Settings, down to its row `last`."""
+                js(f"document.getElementById('tab-{tab_}').click()")
+                time.sleep(0.3)
+                x, y, w, h = rect(f"#sec-{tab_}")
+                if last:
+                    _, y1, _, h1 = rect(last)
+                    h = y1 + h1 + 16 - y
+                shot(name, x, y, w, h)
+
+            # Tall, so a whole tab of Settings fits on screen.
             cdp("Emulation.setDeviceMetricsOverride", width=1440, height=1800, deviceScaleFactor=2, mobile=False)
             cdp("Page.enable")
             cdp("Page.navigate", url=URL)
             time.sleep(4)
+            if FONT:
+                print(js(FONT))
             print(js(BASE))
             print(js(SPEAK))
             time.sleep(1)
-            # First look, Settings closed: the lights, the ribbon and the transcript.
+            print(js(LIT))
+            # First look, Settings closed: the chips, the ribbon and the transcript.
             overview = [80, 8, 1280, 470]
             shot("overview.png", *overview)
             print(json.dumps(js("const OVERVIEW=" + json.dumps(overview) + ";" + PINS)))
             crop("cost.png", "#costBox", 4)
             print(js(OPEN)); time.sleep(0.8)
             print(js(EAR)); time.sleep(0.5)
-            crop("listen.png", "#sec-listen", 0)        # before the router greys Pace out
-            crop("wall.png", "#sec-wall", 0)
-            crop("voice.png", "#sec-voice", 0)
+            tab("listen.png", "stt")                    # before the router greys Pace out
+            print(js(PLACES))
+            tab("wall.png", "wall")
+            tab("voice.png", "voice", "#cloneWrap")     # its voiceprints and its recording are not in the guide's words
             print(js(TICK)); time.sleep(0.8)
-            crop("translate.png", "#sec-translate", 0)
+            tab("translate.png", "llm")
 
             # The projector window, fed two finished captions through /caption.
             post("/caption", {"action": "clear"})

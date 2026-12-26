@@ -8,7 +8,7 @@ from aron import engine, hub
 from aron.clock import FakeClock
 from aron.metrics import Metrics
 from aron.record import Record
-from aron.service import Service
+from aron.service import MODELS, Service
 from aron.settings import Settings, check
 import test_transcript as transcript
 
@@ -23,7 +23,7 @@ def service(**override):
                 voice_fit=dict(shorten=None, luna=True), voice_style_s=1, voiceprint=None, ears=[],
                 publish=True, propresenter=False, router=True, record_on=True, record_autosave=False,
                 projector_dwell=1000, projector_lines=3, projector_highlight=12, ear_wait_ms=700,
-                quote_judge="off", router_model="luna")
+                quote_judge="off", join_judge="off", join_model="sol", router_model="luna")
     return Service({**caps, **override}, lambda params, lang: lang != "hy")
 
 
@@ -38,11 +38,16 @@ class Resolve(unittest.TestCase):
         self.assertEqual(self.s.plan["model"], "gpt-6-sol-fast")
         self.assertTrue(self.s.plan["auto_flip"])
         self.assertNotIn("autoFlip", self.s.values)
-        self.assertEqual(self.s.values["wallBands"], 5)
+        self.assertEqual((self.s.values["projectors"], self.s.values["speakers"], self.s.values["langsUsed"]),
+                         ({"0": ["en", "ro"]}, {"en": "", "ro": ""}, ["en", "ro"]))
         self.s.set({"langs": "en,ro"})
         self.assertFalse(self.saved)
         with self.assertRaises(ValueError):
             check({"autoFlip": False})
+
+    def test_every_model_in_the_menu_has_its_price(self):
+        prices = json.loads((Path(__file__).parent.parent / "config/prices.json").read_text(encoding="utf-8"))["llm"]
+        self.assertEqual([m for models in MODELS.values() for m in models if m not in prices], [])
 
     def test_operator_choices_and_applied_routes_come_from_the_same_plan(self):
         menu = self.s.snapshot()["menu"]
@@ -61,12 +66,63 @@ class Resolve(unittest.TestCase):
         self.assertEqual(plan["voice"]["fit"], "luna")
         self.assertNotIn("none-fast", menu["alternatives"]["hy"])
         self.s.set(dict(langs="ro", model="none-fast"))
-        self.assertEqual(self.s.values["webText"], [])
-        self.assertEqual(self.s.values["webSpeech"], [])
         plan = self.s.snapshot()["plan"]
-        self.assertFalse(plan["out"]["web"])
+        self.assertEqual(plan["out"], dict(web=True, text=["ro"], speech=["ro"]))     # the website goes on with it
         self.assertNotIn("hy", plan["targets"])
         self.assertFalse(plan["router_available"])
+
+    def test_whose_key_does_what(self):
+        """The chips at the top of the page."""
+        def keys(caps={}, **v):
+            s = service(**{**dict(anthropic=True, gemini=True, xai_models=[dict(id="grok-4.3", in_price=1.0)],
+                                  tts_providers=[dict(id="soniox"), dict(id="elevenlabs")],
+                                  ears=[dict(name="gemini-live"), dict(name="openai-live"), dict(name="elevenlabs")]), **caps})
+            v = s.resolve({"langs": "en,ro", "model": "none-fast", "speakers": {"en": ""}, **v})
+            return s.operator(s.plan(v))["keys"]
+        self.assertEqual(keys(), {"soniox": ["stt"]})
+        self.assertEqual(keys(tts=True, ttsProv="soniox"), {"soniox": ["stt", "tts"]})
+        self.assertEqual(keys(model="gpt-6.1-terra-fast", router=True, tts=True, ttsProv="eleven_v4_turbo"),
+                         {"soniox": ["stt"], "openai": ["router", "llm"], "elevenlabs": ["tts"]})
+        self.assertEqual(keys(model="claude-haiku-5-5", router=True), {"soniox": ["stt"], "openai": ["router"], "anthropic": ["llm"]})
+        self.assertEqual(keys(model="claude-haiku-5-5"), {"soniox": ["stt"], "anthropic": ["llm"]})
+        self.assertEqual(keys(model="gemini-3.8-flash"), {"soniox": ["stt"], "gemini": ["llm"]})
+        self.assertEqual(keys(dict(gemini_audio=True), model="gemini-3.6-flash"), {"soniox": ["stt"], "gemini": ["llm"]})
+        self.assertEqual(keys(model="grok-4.3"), {"soniox": ["stt"], "xai": ["llm"]})
+        self.assertEqual(keys(ears=["gemini-live", "openai-live", "elevenlabs"]),
+                         {"soniox": ["stt"], "gemini": ["ear"], "openai": ["ear"], "elevenlabs": ["ear"]})
+        # The voice's key is in use where a language is spoken: on an output, or on the phones, with Speak off too.
+        eleven = dict(ttsProv="eleven_v4")
+        self.assertNotIn("elevenlabs", keys(tts=True, speakers={}, **eleven))
+        self.assertNotIn("elevenlabs", keys(webText=["en"], **eleven))
+        self.assertIn("elevenlabs", keys(webText=["en"], webSpeech=["en"], **eleven))
+        self.assertNotIn("elevenlabs", keys(model="claude-haiku-5-5", langs="hy", tts=True, speakers={"hy": ""}, **eleven))     # it cannot say it
+
+    def test_a_language_added_goes_where_the_others_do(self):
+        out = lambda: (self.s.plan["out"]["text"], self.s.plan["out"]["speech"])       # noqa: E731
+        self.s.set(dict(langs="en,ro,es"))
+        self.assertEqual(out(), ([], []))                              # none of them is on the website
+        self.s.set(dict(webText=["en"]))
+        self.s.set(dict(langs="en,ro,es,hu"))
+        self.assertEqual(out(), (["en", "hu"], []))                    # nor has any its speech there
+        self.s.set(dict(webSpeech=["en"]))
+        self.s.set(dict(langs="en,ro,es,hu,fr"))
+        self.assertEqual(out(), (["en", "hu", "fr"], ["en", "fr"]))
+        self.s.set(dict(webText=["ro"], langs="en,ro,es"))             # told both at once: as told
+        self.assertEqual(out()[0], ["ro"])
+
+    def test_a_language_put_back_is_as_it_was(self):
+        self.s.set(dict(langs="en,ro,es", webText=["es"], webSpeech=["es"]))       # the one language on the website
+        self.s.set(dict(langs="en,ro"))
+        self.assertFalse(self.s.plan["out"]["web"])
+        again = Settings(self.e, self.saved[-1], self.saved.append, service())     # also after Áron was closed
+        for s in (self.s, again):
+            s.set(dict(langs="en,ro,es"))
+            self.assertEqual((s.plan["out"]["text"], s.plan["out"]["speech"]), (["es"], ["es"]))
+        self.s.set(dict(langs="en,ro,es,hu,fr"))                       # five on: no room to remember a sixth
+        self.s.set(dict(langs="hu,fr,it,en,ro"))
+        self.assertEqual(self.s.plan["out"]["text"], ["hu", "fr", "it"])
+        self.assertEqual(self.s.values["webText"], ["hu", "fr", "it", "es"])
+        self.assertEqual(check({"webText": self.s.values["webText"]}), {"webText": self.s.values["webText"]})    # a page may send it back
 
     def test_late_catalogue_expands_the_picker_without_reconfiguring_the_service(self):
         svc = service(xai_models=[dict(id="grok-saved", fallback=True), dict(id="grok-old", fallback=True)])
@@ -91,10 +147,16 @@ class Resolve(unittest.TestCase):
                 self.s.set(check({**change, "rec": False}))
             self.assertEqual(self.s.snapshot(), before)
 
+    def test_the_record_names_the_join_judge_where_there_is_one(self):
+        for judge, router, said in (("on", True, "sol (on)"), ("log", True, "sol (log)"), ("off", True, "off"), ("on", False, "off")):
+            self.s.service = service(join_judge=judge)
+            self.s.set(dict(router=router))
+            self.assertEqual(self.s.service.describe(self.s.values, self.s.plan)["Join judge"], said)
+
     def test_router_with_mixed_or_model_only_targets(self):
-        self.s.set(dict(langs="en,hy", router=True, webText=["en","hy"], webSpeech=["en","hy"], ppstream=True))
+        self.s.set(dict(langs="en,hy", router=True, webText=["en","hy"], webSpeech=["en","hy"]))
         self.assertTrue(self.s.plan["router"])
-        self.assertEqual(self.s.plan["out"], dict(web=True, text=["en","hy"], speech=["en"], project=False))
+        self.assertEqual(self.s.plan["out"], dict(web=True, text=["en","hy"], speech=["en"]))
         self.assertEqual(self.s.plan["streams"], 1)
         self.assertEqual(self.s.plan["shared_target"], "en")
         self.s.set(dict(langs="hy,es,en"))
@@ -106,7 +168,7 @@ class Resolve(unittest.TestCase):
         self.assertEqual(self.s.plan["streams"], 1)
         self.assertIsNone(self.s.plan["shared_target"])
         self.assertIsNone(Service.recognition(self.s.plan, 48000)["translate_to"])
-        self.assertEqual(self.s.plan["out"]["text"], ["hy"])
+        self.assertEqual(self.s.plan["out"]["text"], ["hy", "cy"])
         self.assertEqual(self.s.plan["langs"], ["hy", "cy"])
 
     def test_auto_recognition_is_independent_of_targets_and_pace(self):
@@ -224,19 +286,18 @@ class Targets(transcript.Streamed):
         self.assertEqual([b["target_lang"] for b in self.bodies],["en","es","fr","hu","it"])
         self.assertTrue(all("pair" not in b for b in self.bodies))
         self.assertEqual([b["tts"] for b in self.bodies],[True,False,False,False,False])
-        self.assertEqual([a["band"] for a in self.wall.put_],list(range(5)))
+        self.assertEqual([a["on"] for a in self.wall.put_],[["0"],[],[],[],[]])
 
-    def test_effective_voice_and_projector_follow_the_detected_source(self):
+    def test_the_voice_follows_the_detected_source(self):
         self.listen("en", "es")
         self.say(transcript.src("Domnul este păstorul meu."))
         self.t.settings = Settings(self.e, {"settings": {"langs": "en,es", "tts": True}}, lambda data: None, service())
         state = self.t.state()
-        self.assertEqual((state["voice_lang"], state["wall"]["bands"]), ("en", 2))
+        self.assertEqual(state["voices"], ["en"])
         self.t.pipe.direction.src = "en"
-        state = self.t.state()
-        self.assertEqual((state["voice_lang"], state["wall"]["bands"]), ("es", 1))
+        self.assertEqual(self.t.state()["voices"], ["es"])
         self.t._can_say = lambda params, lang: False
-        self.assertEqual(self.t.state()["voice_lang"], "")
+        self.assertEqual(self.t.state()["voices"], [])
 
     def test_a_turn_to_a_target_moves_the_voice_and_omits_the_original(self):
         self.listen("en","es")
@@ -251,7 +312,7 @@ class Targets(transcript.Streamed):
         self.answer({"type":"final","text":"Bienvenidos."})
         self.assertTrue(self.bodies[-1]["tts"])
         self.assertEqual(self.bodies[-1]["target_lang"], "es")
-        self.assertEqual(self.wall.put_[-1]["band"],0)
+        self.assertEqual((self.wall.put_[-1]["band"], self.wall.put_[-1]["on"]), (0, ["0"]))
 
     def test_already_in_the_only_target(self):
         self.listen("ro")
@@ -298,6 +359,15 @@ class Readings(unittest.TestCase):
         self.assertEqual(d["words"]["w_wall"]["recent"]["avg"],465)
         clock.advance(31)
         self.assertIsNone(m.read()["words"]["w_wall"]["recent"])
+
+    def test_a_second_languages_words_drawn_by_a_clock_that_is_ahead(self):
+        # Two projectors: only the first language's captions have times. 2026-12-25: the figures stood still from then on.
+        clock = FakeClock()
+        m, now = Metrics(clock), clock.wall_ms()
+        m.reveal(now, [["es1", 0]])
+        clock.advance(91)
+        m.reveal(clock.wall_ms() + 40, [["es9", 0]])
+        self.assertEqual((m.read()["missing"], list(m.pending)), (0, ["es9"]))
         for delay in [float("nan"),-1,None,*range(31)]:
             m.stage("stt",delay)
         self.assertEqual(m.read()["stages"]["stt"],dict(n=31,last=30,avg=15.5,median_ms=16))

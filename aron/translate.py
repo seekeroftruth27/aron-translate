@@ -1,6 +1,6 @@
 """A translator's answer, line by line (translate_lines); the Router's check and the
-quotation judge (scripts/router_gate.py); the translators' running context; and the models'
-latency and pins.
+quotation judge (scripts/router_gate.py), and the join judge (scripts/join_judge.py); the
+translators' running context; and the models' latency and pins.
 """
 import json
 import os
@@ -11,6 +11,7 @@ from collections import defaultdict, deque
 
 import costs
 import ears as extra_ears
+import join_judge
 import model_pins
 import router_gate
 from aron import voice as aron_voice
@@ -18,7 +19,7 @@ from synthesize import el_takes_tags
 from translate_claude import (_strip_meta as claude_strip_meta, ALLOWED_MODELS, clue_at, clue_cut_at,
                               clue_tail, DEFAULT_MODEL, DEFAULT_TARGET_LANG, drop_unsure_marks,
                               last_cache_stats as claude_cache_stats,
-                              looks_like_meta as claude_looks_like_meta, NO_UNSURE_HINT, ReplayGuard,
+                              looks_like_meta as claude_looks_like_meta, NO_UNSURE_HINT, reply_cut_at, ReplayGuard,
                               TARGET_LANGUAGES, translate_stream as claude_translate_stream, unsure_turn,
                               VoiceTagFilter)
 from translate_gemini import (GEMINI_MODELS, hears_base, HEARS_NOTE, is_gemini_model,
@@ -29,7 +30,7 @@ from translate_openai import (last_cache_stats as openai_cache_stats, OPENAI_MOD
 from translate_xai import (is_reasoning_model, is_xai_model, last_cache_stats as xai_cache_stats,
                            translate_stream as xai_translate_stream)
 from witness_align import WIT_NOTE
-from aron.config import HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_XAI_KEY
+from aron.config import HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_XAI_KEY, LITE
 from aron.session import _server_warn
 from aron.usage import _bump_usage
 from aron.tts import (_clause_push, _clause_tts_lines, _clauses_wanted, _matched, _num, _safe_tts_chunk,
@@ -87,6 +88,12 @@ except ValueError:
 QUOTE_JUDGE = (os.environ.get("CT_QUOTE_JUDGE") or "log").strip().lower()
 if QUOTE_JUDGE not in ("off", "log", "on"):
     QUOTE_JUDGE = "log"
+# Where one caption meets the next (aron/pipeline/joins.py, scripts/join_judge.py): with the
+# Router on, a full stop in the middle of a sentence is taken off again, and a quotation closed
+# too soon is closed where it ends. "log" only asks and writes the answers into the session record.
+JOIN_JUDGE = (os.environ.get("CT_JOIN_JUDGE") or "on").strip().lower()
+if JOIN_JUDGE not in ("off", "log", "on"):
+    JOIN_JUDGE = "on"
 
 # Diagnostic: log the INPUT of each translator call (the source text handed to the
 # model), so a runaway can be correlated with its output. Counts are always logged;
@@ -100,6 +107,10 @@ def _warm_mt(on_xai_models=None):
     caption of the service doesn't pay client construction + TCP/TLS handshake
     on top of the model call."""
     import translate_claude, translate_openai, translate_xai, translate_gemini
+    if LITE:                             # its one translator, if there is a key for it
+        if HAS_OPENAI_KEY:
+            translate_openai.warm()
+        return
     if HAS_XAI_KEY:
         # An unrelated provider warming up slowly must not delay the model list.
         threading.Thread(target=translate_xai.warm, args=(on_xai_models,), daemon=True, name="xai").start()
@@ -376,6 +387,7 @@ def translate_lines(data, t_in, voice=None):
     clause_lag = _clauses_wanted(data, tts_opts) if speak else None
     clause_tags = bool(data.get("voice_tags"))      # Settings › Voice › Expression tags
     clause_due = _num(data.get("voice_due_s"))      # seconds until the page would play it
+    output = str(data.get("voice_out") or "")       # the output of this computer it is said on
     # Expression (CT_EL_EXPRESSION): the translator may lead its reply with a delivery tag
     # for the voice (translate_claude.VOICE_TAG_NOTE). Asked for only when the
     # reply will be spoken by a model that reads tags -- otherwise the prompt is
@@ -387,7 +399,7 @@ def translate_lines(data, t_in, voice=None):
     # from THIS source text, into THIS language. One sentence of the batch is
     # one clip, so the source is the batch's -- the honest attribution, and the
     # one that lets a saved transcript sit source beside translation.
-    rec_meta = {"src": text, "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"),
+    rec_meta = {"src": text, "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"), "out": output,
                 "web": data.get("voice_seg") is not None, "matched": match["name"] if match else None}
 
     # voice_cap: the page takes this batch's audio on its socket (aron/voice.py), so
@@ -464,12 +476,16 @@ def translate_lines(data, t_in, voice=None):
                 parts = queue.Queue()
 
                 def _clause_feeder():
+                    cap, at = data.get("voice_of"), 0      # the caption these are from, and how far into it they are
                     while True:
                         sentence = tts_in.get()
                         if sentence is None or cancel.is_set():
                             parts.put(None)
                             return
-                        parts.put(_clause_push(sentence, tts_opts, clause_lag, clause_tags, clause_due))
+                        begins = at + len(sentence) - len(sentence.lstrip())
+                        at += len(sentence)
+                        parts.put(_clause_push(sentence, tts_opts, clause_lag, clause_tags, clause_due, output,
+                                               (cap, begins) if cap else None))
 
                 def _clause_worker():
                     while True:
@@ -500,7 +516,7 @@ def translate_lines(data, t_in, voice=None):
                             pushed.put(None)
                             return
                         try:
-                            pushed.put((sentence, _stream_push(sentence, tts_opts, stream_lag)))
+                            pushed.put((sentence, _stream_push(sentence, tts_opts, stream_lag, output)))
                         except (RuntimeError, OSError) as exc:
                             pushed.put((sentence, exc))
 
@@ -647,11 +663,11 @@ def translate_lines(data, t_in, voice=None):
             for chunk in stream:
                 chunk = drop_unsure_marks(chunk)
                 full += tags.feed(chunk) if tags else chunk
-                # The Router's clue, copied in, is never caption text: `body` stops
+                # A note of ours, copied in, is never caption text: `body` stops
                 # where it begins, and a tail that may be its first words waits
                 # for the next chunk. The rest of the stream is still read to its
                 # end, for the cache and cost books.
-                body = full[:clue_at(full, final=False)] if clued else full
+                body = full[:clue_at(full, final=False) if clued else reply_cut_at(full, text, final=False)]
                 if tags and tags.tag:
                     # Known before any of the reply's text is, so before its
                     # first sentence can reach the TTS worker that reads it.
@@ -692,11 +708,15 @@ def translate_lines(data, t_in, voice=None):
             full += tags.flush()
         # Finished: the English opening words, or a copy in any language by its
         # length (translate_claude.clue_overrun) -- 2026-11-01's was in Romanian.
-        body = full[:clue_cut_at(full, text, draft["en"])] if clued else full
+        body = full[:clue_cut_at(full, text, draft["en"]) if clued else reply_cut_at(full, text)]
         if skip is None:                  # the reply ended while still being judged
             skip = replay.cut(body, final=True)
         if not suppressed:
             yield from _reveal()
+        # Cut since it was shown (reply_cut_at): what of it still waits for the voice is not said.
+        gone = fed - len(body[skip:])
+        if gone > 0:
+            tts_pending = tts_pending[:max(0, len(tts_pending) - gone)]
 
         dt = time.time() - t0
         _bump_usage(claude_calls=1)
@@ -742,12 +762,14 @@ def translate_lines(data, t_in, voice=None):
             print(f"[mt ] replay: dropped {len(replayed)} leading word(s) restating earlier "
                   f"captions: {' '.join(replayed)!r}", flush=True)
         if clue_cut:
-            print(f"[mt ] WARNING: {used_model} copied the Router's clue into its reply -- "
+            did = "copied the Router's clue into its reply" if clued else "ran past the caption"
+            print(f"[mt ] WARNING: {used_model} {did} -- "
                   f"cut {len(clue_cut)} word(s) before display: {' '.join(clue_cut)[:100]!r}",
                   flush=True)
             src = text if len(text) <= 60 else text[:59].rstrip() + "…"
-            _server_warn(f"Router: {used_model} copied the clue into its reply to «{src}»"
-                         f" — {len(clue_cut)} word(s) cut before display", kind="clue")
+            _server_warn((f"Router: {used_model} copied the clue into its reply to «{src}»" if clued else
+                          f"{used_model} ran past the caption for «{src}»")
+                         + f" — {len(clue_cut)} word(s) cut before display", kind="clue")
         print(f"[mt ] {dt:.1f}s [->{target_lang}] {used_model} (ctx {len(history)})"
               f" -> {out!r}", flush=True)
         if tags and (tags.tag or tags.dropped):
@@ -868,18 +890,50 @@ def quote_check(data):
     return out
 
 
-def history_add(data):
-    """One more turn of the translators' running context: False when the body is not one to keep."""
+def join_check(data):
+    """The answer to what the engine asks about the join of two captions, or None: no opinion."""
+    if not HAS_OPENAI_KEY or JOIN_JUDGE == "off":
+        return None
+    out = join_judge.answer(data, timeout=ROUTER_TIMEOUT_MS / 1000)
+    said = out and out.get("s", out.get("digit", out.get("small")))
+    print(f"[jn ] {out['ms'] if out else '-'}ms {data['ask']} -> {said} ({JOIN_JUDGE}): {data['new'][:60]!r}", flush=True)
+    return out
+
+
+def _turn(data):
+    """(whose context, its source, its translation, the language), or None when it is not one to keep."""
     src, tgt = (data.get("src") or "").strip(), (data.get("tgt") or "").strip()
     target_lang = (data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
     if not src or not tgt or target_lang not in TARGET_LANGUAGES:
-        return False
+        return None
     pair = parse_hints(data.get("pair"))
-    pair = tuple(pair) if len(pair) == 2 and target_lang in pair else None
+    return "-".join(sorted(pair)) if len(pair) == 2 and target_lang in pair else target_lang, src, tgt, target_lang
+
+
+def history_add(data):
+    """One more turn of the translators' running context: False when the body is not one to keep."""
+    turn = _turn(data)
+    if turn is None:
+        return False
     with HISTORY_LOCK:
-        HISTORY["-".join(sorted(pair)) if pair else target_lang].append(
-            (time.monotonic(), src, tgt, target_lang))
+        HISTORY[turn[0]].append((time.monotonic(), *turn[1:]))
     return True
+
+
+def history_fix(data):
+    """A caption set right after it went up (aron/pipeline/joins.py): its turn of the context too, if
+    it is still there."""
+    turn = _turn(data)
+    if turn is None:
+        return False
+    key, src, tgt, lang = turn
+    with HISTORY_LOCK:
+        turns = HISTORY.get(key) or ()
+        for i in reversed(range(len(turns))):
+            if turns[i][1] == src and turns[i][3] == lang:
+                turns[i] = (turns[i][0], src, tgt, lang)
+                return True
+    return False
 
 
 def _pin_status():

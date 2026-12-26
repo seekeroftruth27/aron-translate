@@ -3,12 +3,14 @@
 // waiting its turn dies with Stop. The server is told when the page starts and stops listening.
 import {test, before, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {B, tick, settle} from './browser.js';
-import {deviceSel, modelSel, paceEl, statusEl, streamDot, sxModelSel} from '../../app/static/operator/dom.js';
+import {B, tick, settle, device, plugged} from './browser.js';
+import {deviceSel, gainEl, modelSel, paceEl, statusEl, sxModelSel} from '../../app/static/operator/dom.js';
 import {chan} from '../../app/static/operator/chan.js';
 import {caps} from '../../app/static/operator/caps.js';
 import {J} from '../../app/static/operator/record.js';
 import {issues} from '../../app/static/operator/health.js';
+import {mics} from '../../app/static/operator/devices.js';
+import {plan} from '../../app/static/operator/settings.js';
 import * as L from '../../app/static/operator/languages.js';
 import * as listen from '../../app/static/operator/listen.js';
 
@@ -16,15 +18,21 @@ const streams=()=>B.sockets.filter(s=>s.url.endsWith('/stt-stream'));
 const last=()=>streams().at(-1);
 const ws=()=>B.sockets.find(s=>s.url.endsWith('/ws'));
 const said=t=>J.log.filter(e=>e.msg.includes(t)).length;
+/** Soniox's chip at the top: its light, and what it says. */
+const soniox=()=>{ const c=document.querySelector('.lights .pill'); return [c.querySelector('.dot').className, c.title]; };
 /** What a socket was told after its hello, its audio aside. */
 const told=s=>s.sent.slice(1).filter(x=>typeof x==='string').map(x=>JSON.parse(x));
 /** The wait the stream's retry was given, as it was set. */
 const retryWait=()=>{ const t=B.timers.filter(t=>t.every==null).sort((a,b)=>b.id-a.id)[0]; return t?Math.round(t.at-B.t):null; };
 /** What the microphone hears while the socket is down: a frame of one value. */
 const heard=v=>B.nodes.at(-1).port.onmessage({data:new Float32Array(1600).fill(v)});
+const DEFAULT=device('input','built-in','Built-in'), USB=device('input','usb','USB'), LINE=device('input','line','Line in');
+const pick=v=>{ deviceSel.value=v; deviceSel.dispatchEvent(new Event('change')); };
+/** The computer as it was before a test plugged anything in, with nothing picked. */
+const unplugged=async()=>{ if(listen.listening) listen.stop(); B.openMic=null; mics.pick={id:'',name:''}; await plugged(null); };
 
 before(()=>{
-  caps.stt_stream=true;
+  caps.stt_stream=true; plan.keys={soniox:['stt']};
   for(const id of ['none-fast','other']){
     const o=document.createElement('option'); o.value=id; modelSel.appendChild(o);
   }
@@ -39,9 +47,9 @@ beforeEach(async()=>{
 
 test('the server takes the stream', ()=>{
   const hello=JSON.parse(last().sent[0]);
-  assert.deepEqual(Object.keys(hello).sort(),['client','sample_rate']);
+  assert.deepEqual(Object.keys(hello).sort(),['client','gain','sample_rate']);
   assert.equal(hello.client,chan.client);
-  assert.deepEqual([streamDot.className, statusEl.textContent], ['dot live', '']);
+  assert.deepEqual([soniox()[0], statusEl.textContent], ['dot live', '']);
 });
 
 test('the audio hello carries only device facts and a resume token even after changing targets',async()=>{
@@ -51,8 +59,19 @@ test('the audio hello carries only device facts and a resume token even after ch
     await listen.start(); await settle(); last().up();
     const hello=JSON.parse(last().sent[0]);
     assert.equal(hello.session,J.id);
-    assert.deepEqual(Object.keys(hello).sort(),['client','sample_rate','session']);
+    assert.deepEqual(Object.keys(hello).sort(),['client','gain','sample_rate','session']);
   }finally{ delete J.id; }
+});
+
+test('the Gain is said before the first sound made with it: the detectors hear what came before it', ()=>{
+  const was=gainEl.value;
+  assert.equal(JSON.parse(last().sent[0]).gain, +was);
+  try{
+    heard(0.1); assert.deepEqual(told(last()), []);
+    gainEl.value='6'; heard(0.1); heard(0.1);
+    const sent=last().sent.slice(1).map(x=>typeof x==='string'?JSON.parse(x):Math.round(new Int16Array(x)[0]/3276.7));
+    assert.deepEqual(sent, [1, {type:'gain',db:6}, 2, 2]);
+  }finally{ gainEl.value=was; }
 });
 
 test('it never gives up, and slows to every five seconds', ()=>{
@@ -66,7 +85,7 @@ test('it never gives up, and slows to every five seconds', ()=>{
 
 test('back', ()=>{
   last().drop(); tick(retryWait()); last().up();
-  assert.equal(streamDot.className, 'dot reconnecting');                    // open, but not taken yet
+  assert.equal(soniox()[0], 'dot reconnecting');                            // open, but not taken yet
   last().say({engine:true});
   assert.equal(statusEl.textContent, '');
   last().drop();
@@ -75,13 +94,13 @@ test('back', ()=>{
 
 test('the server says why', ()=>{
   last().drop(); tick(retryWait()); last().up(); last().say({error:'Soniox key not configured'}); last().drop();
-  assert.match(streamDot.title, /Soniox key not configured/);
+  assert.match(soniox()[1], /Soniox key not configured/);
   assert.match(statusEl.textContent, /Soniox key not configured/);
 });
 
 test('only the first message is read', ()=>{
   last().say({error:'later'});
-  assert.deepEqual([statusEl.textContent, streamDot.className], ['', 'dot live']);
+  assert.deepEqual([statusEl.textContent, soniox()[0]], ['', 'dot live']);
 });
 
 test('one stream after Stop and Start during a retry', async()=>{
@@ -162,8 +181,7 @@ test('another recognizer leaves the microphone and session alone', ()=>{
 // Another input, picked while listening, takes the old one's place and the service goes on.
 test('another input takes the place of the old one', async()=>{
   const opened=[], n=streams().length, first=B.sources.at(-1);
-  deviceSel.innerHTML='<option value="">Default</option><option value="usb">USB</option><option value="line">Line in</option>';
-  const pick=v=>{ deviceSel.value=v; deviceSel.dispatchEvent(new Event('change')); };
+  await plugged([DEFAULT,USB,LINE]);
   try{
     B.openMic=async c=>{ const s=new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||''); opened.push(s); return s; };
     pick('usb'); assert.equal(first.on, true);                              // the old one listens until the new one is open
@@ -184,32 +202,29 @@ test('another input takes the place of the old one', async()=>{
     B.openMic=c=>new Promise(r=>wait.push(()=>{ const s=new MediaStream('late'); opened.push(s); r(s); }));
     pick('line'); listen.stop(); wait.at(-1)(); await settle();
     assert.deepEqual([opened.at(-1).id, opened.at(-1).stopped, listen.micStream], ['late', true, null]);
-  }finally{ B.openMic=null; deviceSel.innerHTML='<option value="">Default device</option>'; }
+  }finally{ await unplugged(); }
 });
 
 test('an input the browser will not join to the graph: from the start, with it', async()=>{
   const ctx=B.contexts.at(-1), make=ctx.createMediaStreamSource;
-  deviceSel.innerHTML='<option value="">Default</option><option value="usb">USB</option>';
-  B.devices=[{kind:'audioinput', deviceId:'usb', label:'USB'}];
-  B.openMic=async c=>new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||'');
+  await plugged([DEFAULT,USB]);
   ctx.createMediaStreamSource=()=>{ throw new Error('different sample-rate'); };
   try{
-    deviceSel.value='usb'; deviceSel.dispatchEvent(new Event('change')); await settle();
+    pick('usb'); await settle();
     assert.deepEqual([listen.listening, listen.micStream.id, B.contexts.at(-1)===ctx], [true, 'usb', false]);
-  }finally{ ctx.createMediaStreamSource=make; B.openMic=B.devices=null; deviceSel.innerHTML='<option value="">Default device</option>'; }
+  }finally{ ctx.createMediaStreamSource=make; await unplugged(); }
 });
 
 // The menu's choice is known only once the browser lists the inputs, which a first Start waits for:
 // the service is opened on the default one, and moves to it.
 test('the input chosen, listed only after Start, is the one that listens', async()=>{
-  listen.stop();
-  deviceSel.innerHTML='<option value="">Default device</option>'; deviceSel.dataset.want='usb';
-  B.devices=[{kind:'audioinput', deviceId:'usb', label:'USB'}];
-  B.openMic=async c=>new MediaStream(c.audio.deviceId&&c.audio.deviceId.exact||'');
+  await unplugged();
+  mics.pick={id:'usb',name:'USB'}; B.devices=[DEFAULT,USB];
   try{
+    assert.equal(deviceSel.value,'');
     await listen.start(); await settle();
     assert.deepEqual([deviceSel.value, listen.micStream.id, listen.listening], ['usb', 'usb', true]);
-  }finally{ B.openMic=B.devices=null; delete deviceSel.dataset.want; deviceSel.innerHTML='<option value="">Default device</option>'; }
+  }finally{ await unplugged(); }
 });
 
 test('the server is told when the page starts listening, and stops', async()=>{
@@ -227,6 +242,10 @@ test('another page takes the stream: this one stands down, and does not take it 
   last().say({taken:'another page'});
   assert.equal(listen.listening, false);
   assert.equal(statusEl.textContent, 'Another Áron window took over the service.');
+  const keys=()=>issues().map(i=>i.key).filter(k=>k==='taken'||k==='watching');
+  assert.deepEqual(keys(), ['taken']);
+  ws().say({type:'transcript.state', seq:9000, at:1, data:{listening:true, session:J.id, client:'another page', audio:true}});
+  assert.deepEqual(keys(), ['watching']);                                  // one light for it, which goes with that service
   tick(30000);
   assert.equal(streams().length, n);                                       // no reconnect: it is the other's now
   assert.equal(last().sent.map(x=>typeof x==='string'?JSON.parse(x):null).filter(m=>m&&m.type==='stop').length, 0);

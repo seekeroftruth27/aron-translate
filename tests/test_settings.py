@@ -27,9 +27,9 @@ KEYS = {"ct_router": "1", "ct_webstream": "1", "ct_ppstream": "0"}
 class Schema(unittest.TestCase):
     def test_a_v2_file_migrates_whole(self):
         got = settings.migrate(V2, KEYS)
-        self.assertEqual(set(got), set(V2) - {"paceV", "autoFlip"} | {"router", "webstream", "ppstream", "webText", "webSpeech"})
-        self.assertEqual((got["gain"], got["pace"], got["wallDwell"], got["langs"], got["router"], got["ppstream"]),
-                         (2, 1, 0, "en,ro", True, False))
+        self.assertEqual(set(got), set(V2) - {"paceV", "autoFlip"} | {"router", "webstream", "webText", "webSpeech", "projectors", "speakers"})
+        self.assertEqual((got["gain"], got["pace"], got["wallDwell"], got["langs"], got["router"]), (2, 1, 0, "en,ro", True))
+        self.assertEqual((got["projectors"], got["speakers"]), ({"0": ["en", "ro"]}, {"en": "", "ro": ""}))
         self.assertEqual((got["webText"], got["webSpeech"]), (["en", "ro"], ["en", "ro"]))   # the one Web switch, for each
 
     def test_round_trip(self):
@@ -65,11 +65,17 @@ class Schema(unittest.TestCase):
             with self.assertRaises(ValueError, msg=ch):
                 settings.check(ch)
 
-    def test_up_to_five_targets_and_five_bands(self):
+    def test_the_languages_remembered_may_be_more_than_those_of_the_service(self):
+        many = ["en", "ro", "hu", "de", "zh-Hant", "es", "fr", "it", "pl", "uk", "ru", "bg"]
+        self.assertEqual(settings.check({"langsUsed": many}), {"langsUsed": many})
+        for v in (many + ["sr"], ["EN"], "en", None):
+            with self.assertRaises(ValueError, msg=v):
+                settings.check({"langsUsed": v})
+
+    def test_up_to_five_targets(self):
         for v in ("en", "en,ro", "en,ro,hu", "en,ro,hu,de,zh-Hant"):
             self.assertEqual(settings.check({"langs": v}), {"langs": v})
-        self.assertEqual(settings.check({"wallBands": 2}), {"wallBands": 2})
-        for ch in ({"wallBands": 0}, {"wallBands": 6}, {"wallBands": 2.5}, {"langs": "en,,ro"}, {"langs": "en,ro,"}):
+        for ch in ({"wallBands": 2}, {"langs": "en,,ro"}, {"langs": "en,ro,"}):      # Bands left the settings 2026-12-24
             with self.assertRaises(ValueError, msg=ch):
                 settings.check(ch)
 
@@ -105,8 +111,9 @@ class Schema(unittest.TestCase):
         src = "\n".join(x.split("//")[0] for x in html[a:html.index("};", a)].splitlines())
         import re
         keys = set(re.findall(r"[{,]\s*(\w+)(?=\s*[:,}])", src.split("return", 1)[1])) - {"paceV"}
-        # webAsked: the languages that came on request, the server's to keep (aron/asks.py); the page shows it
-        self.assertEqual(keys, set(settings.SCHEMA) - set(settings.FLAGS) - {"device", "ttsOut", "gain", "webAsked"})
+        # the server's to keep, and the page shows them: webAsked, the languages that came on request (aron/asks.py);
+        # langsUsed, those used here before
+        self.assertEqual(keys, set(settings.SCHEMA) - set(settings.FLAGS) - {"device", "ttsOut", "gain", "webAsked", "langsUsed"})
         a = html.index("const APPLY={")
         self.assertEqual(set(re.findall(r"(?:^|[ ,])(\w+):v=>", html[a:html.index("  };", a)])), set(settings.SCHEMA) - {"device", "ttsOut", "gain"})
 

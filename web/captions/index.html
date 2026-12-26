@@ -1,7 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" translate="no" class="notranslate">
 <head>
 <meta charset="utf-8">
+<!-- What is here is in the reader's language already. A browser that translates pages by itself would
+     translate the captions once more, and into the wrong language as they change. -->
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Live Translation</title>
 <script>
@@ -64,6 +67,9 @@
                           -webkit-tap-highlight-color:transparent; }
   .langs button{ padding:0 .4rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .langs button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  /* The phone's own language, which the service does not have yet: a tap asks for it. */
+  .langs button.ask{ border-style:dashed; color:var(--dim); }
+  .langs button.ask[aria-pressed="true"]{ background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
   /* "Listen": shown when the reader's language has a voice (config.php's SITE_SPEECH, or
      once its audio comes), so a text-only language shows no dead control. Tapping it is
      also the gesture mobile browsers require before any sound may play. */
@@ -81,8 +87,10 @@
   .more:focus-within{ border-color:var(--accent); color:var(--accent); }
   /* Scrolling caption river: newest at the bottom, like subtitles. */
   main{ flex:1 1 auto; overflow-y:auto; padding:1rem 1.1rem 1rem;
-        display:flex; flex-direction:column; justify-content:flex-end;
-        scroll-behavior:smooth; -webkit-overflow-scrolling:touch; }
+        display:flex; flex-direction:column; -webkit-overflow-scrolling:touch; }
+  /* Few captions rest at the bottom by this spacer. Pushed there by justify-content they could not be
+     scrolled back to once they were more than the screen holds. */
+  main::before{ content:""; flex:1 0 0; }
   #river{ display:flex; flex-direction:column; gap:.6rem; }
   .seg{ font-size:clamp(1.15rem, 4.3vw, 1.7rem); line-height:1.45;
         color:var(--dim); transition:color .4s, opacity .4s; opacity:.9;
@@ -100,6 +108,13 @@
   .note button[hidden]{ display:none; }
   #empty{ margin:auto; color:var(--dim); font-size:1.05rem; text-align:center;
           padding:2rem 1rem; }
+  /* Scrolled back to read again: the way to the newest. */
+  .down{ position:fixed; right:max(1rem, env(safe-area-inset-right)); bottom:calc(3.2rem + env(safe-area-inset-bottom));
+         width:3rem; height:3rem; padding:0; display:grid; place-items:center; border-radius:50%; cursor:pointer;
+         border:0; background:var(--accent); color:var(--on-accent); box-shadow:0 4px 14px rgba(0,0,0,.35);
+         -webkit-tap-highlight-color:transparent; }
+  .down[hidden]{ display:none; }
+  .down svg{ width:1.3rem; height:1.3rem; }
   footer{ flex:0 0 auto; padding:.35rem 1rem calc(.6rem + env(safe-area-inset-bottom));
           text-align:center; font-size:.8rem; color:var(--dim); }
   footer a{ color:inherit; }
@@ -150,7 +165,7 @@
   }
   @keyframes fadein{ from{ opacity:0; } to{ opacity:1; } }
   @media (prefers-reduced-motion: reduce){
-    main{ scroll-behavior:auto; } .seg.fresh{ animation:none; }
+    .seg.fresh{ animation:none; }
   }
 </style>
 </head>
@@ -168,7 +183,7 @@
     <div class="langs" id="langs" role="group" aria-label="Language" hidden></div>
     <label class="more" id="more" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      <span>More languages</span>
+      <span id="moreTxt">More languages</span>
       <select id="moreSel" aria-label="Ask for another language"></select>
     </label>
     <button class="listen" id="listen" type="button" aria-pressed="false" hidden
@@ -178,13 +193,16 @@
     </button>
   </nav>
   <main id="scroller">
-    <div id="empty">Waiting for the service to begin…</div>
+    <div id="empty" dir="auto">Waiting for the service to begin…</div>
     <div id="river" hidden></div>
-    <p class="note" id="spoken" hidden></p>
-    <div class="note" id="asked" hidden><span id="askedTxt"></span>
+    <p class="note" id="spoken" dir="auto" hidden></p>
+    <div class="note" id="asked" dir="auto" hidden><span id="askedTxt"></span>
       <button type="button" id="askedNo" hidden>Cancel</button></div>
   </main>
-  <footer>Captions by <a href="https://arontranslate.com" target="_blank" rel="noopener">Áron</a></footer>
+  <button class="down" id="down" type="button" aria-label="↓" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+  </button>
+  <footer><span id="by">Captions by</span> <a href="https://arontranslate.com" target="_blank" rel="noopener">Áron</a></footer>
 <script>
 // ---- viewer -----------------------------------------------------------------
 // Polls feed.php ~1x/second and renders the caption river. State is a Map keyed
@@ -214,13 +232,62 @@ function setTitle(t){
 setTitle('');
 const lc = c => String(c || '').toLowerCase();
 
+// ---- the page's own words -------------------------------------------------------
+// In the language its reader reads: the one picked here, else the phone's, else English. Each
+// language has the same thirteen, in WORD's order. A sentence about a language never names it
+// inside (names change their endings): it stands before it, "Română: …".
+const WORD = ['begin','first','listen','listening','more','spoken','asked','refused','cancel','live','dark','light','by'];
+const WORDS = {
+  en: ["Waiting for the service to begin…", "Waiting for the first captions…", "Listen", "Listening", "More languages", "This language is being spoken now. Captions go on when another language is spoken.", "Asked for. Captions begin here when the service adds this language.", "Not part of this service.", "Cancel", "Live", "Dark mode", "Light mode", "Captions by"],
+  ro: ["Așteptăm să înceapă serviciul…", "Așteptăm primele subtitrări…", "Ascultă", "Se redă vocea", "Alte limbi", "Acum se vorbește în această limbă. Subtitrarea continuă când se vorbește în altă limbă.", "Cerere trimisă. Subtitrarea începe aici când această limbă este adăugată.", "Nu face parte din acest serviciu.", "Renunță", "În direct", "Mod întunecat", "Mod luminos", "Subtitrare:"],
+  es: ["Esperando a que comience el servicio…", "Esperando los primeros subtítulos…", "Escuchar", "Escuchando", "Más idiomas", "Ahora se está hablando en este idioma. Los subtítulos siguen cuando se hable en otro.", "Solicitado. Los subtítulos empezarán aquí cuando el servicio añada este idioma.", "No forma parte de este servicio.", "Cancelar", "En vivo", "Modo oscuro", "Modo claro", "Subtítulos:"],
+  pt: ["Aguardando o início do culto…", "Aguardando as primeiras legendas…", "Ouvir", "Ouvindo", "Mais idiomas", "Este idioma está sendo falado agora. As legendas continuam quando outro idioma for falado.", "Pedido enviado. As legendas começam aqui quando este idioma for adicionado.", "Não faz parte deste culto.", "Cancelar", "Ao vivo", "Modo escuro", "Modo claro", "Legendas:"],
+  fr: ["En attente du début du culte…", "En attente des premiers sous-titres…", "Écouter", "Écoute en cours", "Autres langues", "Cette langue est parlée en ce moment. Les sous-titres reprennent quand une autre langue est parlée.", "Demande envoyée. Les sous-titres commenceront ici dès que cette langue sera ajoutée.", "Ne fait pas partie de ce culte.", "Annuler", "En direct", "Mode sombre", "Mode clair", "Sous-titres :"],
+  it: ["In attesa dell’inizio del culto…", "In attesa dei primi sottotitoli…", "Ascolta", "In ascolto", "Altre lingue", "In questo momento si parla questa lingua. I sottotitoli riprendono quando si parla un’altra lingua.", "Richiesta inviata. I sottotitoli inizieranno qui quando questa lingua sarà aggiunta.", "Non fa parte di questo culto.", "Annulla", "In diretta", "Modalità scura", "Modalità chiara", "Sottotitoli:"],
+  de: ["Warten auf den Beginn des Gottesdienstes…", "Warten auf die ersten Untertitel…", "Anhören", "Ton läuft", "Weitere Sprachen", "Diese Sprache wird gerade gesprochen. Die Untertitel gehen weiter, wenn eine andere Sprache gesprochen wird.", "Angefragt. Die Untertitel beginnen hier, sobald diese Sprache hinzugefügt wird.", "Nicht Teil dieses Gottesdienstes.", "Abbrechen", "Live", "Dunkler Modus", "Heller Modus", "Untertitel:"],
+  nl: ["Wachten tot de dienst begint…", "Wachten op de eerste ondertitels…", "Luisteren", "Geluid staat aan", "Meer talen", "Deze taal wordt nu gesproken. De ondertitels gaan verder zodra er een andere taal wordt gesproken.", "Aangevraagd. De ondertitels beginnen hier zodra deze taal is toegevoegd.", "Geen onderdeel van deze dienst.", "Annuleren", "Live", "Donkere modus", "Lichte modus", "Ondertitels:"],
+  pl: ["Czekamy na rozpoczęcie nabożeństwa…", "Czekamy na pierwsze napisy…", "Słuchaj", "Dźwięk włączony", "Więcej języków", "Teraz mówi się w tym języku. Napisy wrócą, gdy będzie używany inny język.", "Prośba wysłana. Napisy pojawią się tutaj, gdy ten język zostanie dodany.", "Niedostępny podczas tego nabożeństwa.", "Anuluj", "Na żywo", "Tryb ciemny", "Tryb jasny", "Napisy:"],
+  cs: ["Čekáme na začátek bohoslužby…", "Čekáme na první titulky…", "Poslouchat", "Zvuk je zapnutý", "Další jazyky", "Právě se mluví tímto jazykem. Titulky budou pokračovat, až se bude mluvit jiným jazykem.", "Žádost odeslána. Titulky začnou zde, jakmile bude tento jazyk přidán.", "Není součástí této bohoslužby.", "Zrušit", "Živě", "Tmavý režim", "Světlý režim", "Titulky:"],
+  sk: ["Čakáme na začiatok bohoslužby…", "Čakáme na prvé titulky…", "Počúvať", "Zvuk je zapnutý", "Ďalšie jazyky", "Práve sa hovorí týmto jazykom. Titulky budú pokračovať, keď sa bude hovoriť iným jazykom.", "Žiadosť odoslaná. Titulky začnú tu, keď bude tento jazyk pridaný.", "Nie je súčasťou tejto bohoslužby.", "Zrušiť", "Naživo", "Tmavý režim", "Svetlý režim", "Titulky:"],
+  hu: ["Várjuk az istentisztelet kezdetét…", "Várjuk az első feliratokat…", "Hallgatás", "Hang bekapcsolva", "További nyelvek", "Most ezen a nyelven beszélnek. A feliratok folytatódnak, amikor más nyelven szólalnak meg.", "Kérés elküldve. A feliratok itt kezdődnek, amint ezt a nyelvet hozzáadják.", "Nem része ennek az istentiszteletnek.", "Mégse", "Élő", "Sötét mód", "Világos mód", "Feliratok:"],
+  uk: ["Очікуємо початку служіння…", "Очікуємо перші субтитри…", "Слухати", "Звук увімкнено", "Інші мови", "Зараз говорять цією мовою. Субтитри продовжаться, коли заговорять іншою мовою.", "Запит надіслано. Субтитри з’являться тут, щойно цю мову додадуть.", "Ця мова недоступна на цьому служінні.", "Скасувати", "Наживо", "Темний режим", "Світлий режим", "Субтитри:"],
+  ru: ["Ожидаем начала служения…", "Ожидаем первые субтитры…", "Слушать", "Звук включён", "Другие языки", "Сейчас говорят на этом языке. Субтитры продолжатся, когда заговорят на другом языке.", "Запрос отправлен. Субтитры появятся здесь, как только этот язык добавят.", "Этот язык недоступен на этом служении.", "Отмена", "В эфире", "Тёмный режим", "Светлый режим", "Субтитры:"],
+  bg: ["Очакваме началото на службата…", "Очакваме първите субтитри…", "Слушай", "Звукът е включен", "Още езици", "В момента се говори на този език. Субтитрите ще продължат, когато се заговори на друг език.", "Заявката е изпратена. Субтитрите ще започнат тук, когато този език бъде добавен.", "Не е част от тази служба.", "Отказ", "На живо", "Тъмен режим", "Светъл режим", "Субтитри:"],
+  hr: ["Čekamo početak bogoslužja…", "Čekamo prve titlove…", "Slušaj", "Zvuk je uključen", "Više jezika", "Trenutačno se govori ovim jezikom. Titlovi se nastavljaju kada se progovori drugim jezikom.", "Zahtjev je poslan. Titlovi će početi ovdje čim se ovaj jezik doda.", "Nije dio ovog bogoslužja.", "Odustani", "Uživo", "Tamni način", "Svijetli način", "Titlovi:"],
+  sr: ["Чекамо почетак богослужења…", "Чекамо прве титлове…", "Слушај", "Звук је укључен", "Још језика", "Тренутно се говори овим језиком. Титлови се настављају када се проговори другим језиком.", "Захтев је послат. Титлови ће почети овде чим се овај језик дода.", "Није део овог богослужења.", "Откажи", "Уживо", "Тамни режим", "Светли режим", "Титлови:"],
+  el: ["Αναμονή για την έναρξη της λατρείας…", "Αναμονή για τους πρώτους υπότιτλους…", "Ακρόαση", "Ο ήχος είναι ενεργός", "Περισσότερες γλώσσες", "Αυτή τη στιγμή ομιλείται αυτή η γλώσσα. Οι υπότιτλοι συνεχίζονται όταν ομιληθεί άλλη γλώσσα.", "Το αίτημα στάλθηκε. Οι υπότιτλοι θα αρχίσουν εδώ μόλις προστεθεί αυτή η γλώσσα.", "Δεν περιλαμβάνεται σε αυτή τη λατρεία.", "Ακύρωση", "Ζωντανά", "Σκοτεινή λειτουργία", "Φωτεινή λειτουργία", "Υπότιτλοι:"],
+  tr: ["İbadetin başlaması bekleniyor…", "İlk altyazılar bekleniyor…", "Dinle", "Ses açık", "Diğer diller", "Şu anda bu dil konuşuluyor. Başka bir dil konuşulduğunda altyazılar devam eder.", "İstek gönderildi. Bu dil eklendiğinde altyazılar burada başlayacak.", "Bu ibadette yer almıyor.", "İptal", "Canlı", "Koyu mod", "Açık mod", "Altyazılar:"],
+  ar: ["في انتظار بدء الخدمة…", "في انتظار أول الترجمات…", "استماع", "الصوت يعمل", "لغات أخرى", "يتحدثون الآن بهذه اللغة. ستتابع الترجمة عند التحدث بلغة أخرى.", "تم إرسال الطلب. ستبدأ الترجمة هنا عند إضافة هذه اللغة.", "هذه اللغة غير متاحة في هذه الخدمة.", "إلغاء", "مباشر", "الوضع الداكن", "الوضع الفاتح", "الترجمة:"],
+  fa: ["در انتظار آغاز جلسه…", "در انتظار نخستین زیرنویس‌ها…", "گوش دادن", "صدا روشن است", "زبان‌های دیگر", "اکنون به همین زبان صحبت می‌شود. زیرنویس‌ها هنگام صحبت به زبانی دیگر ادامه می‌یابند.", "درخواست فرستاده شد. با افزوده شدن این زبان، زیرنویس‌ها همین‌جا آغاز می‌شوند.", "این زبان در این جلسه نیست.", "لغو", "زنده", "حالت تیره", "حالت روشن", "زیرنویس:"],
+  he: ["ממתינים לתחילת האסיפה…", "ממתינים לכתוביות הראשונות…", "האזנה", "השמע פועל", "שפות נוספות", "כרגע מדברים בשפה הזו. הכתוביות ימשיכו כשידברו בשפה אחרת.", "הבקשה נשלחה. הכתוביות יתחילו כאן כשהשפה תתווסף.", "השפה הזו אינה חלק מהאסיפה.", "ביטול", "שידור חי", "מצב כהה", "מצב בהיר", "כתוביות:"],
+  hi: ["सभा शुरू होने की प्रतीक्षा है…", "पहले कैप्शन की प्रतीक्षा है…", "सुनें", "आवाज़ चालू है", "और भाषाएँ", "अभी इसी भाषा में बोला जा रहा है। दूसरी भाषा बोले जाने पर कैप्शन जारी रहेंगे।", "अनुरोध भेज दिया गया है। यह भाषा जुड़ते ही कैप्शन यहाँ शुरू हो जाएँगे।", "यह भाषा इस सभा में नहीं है।", "रद्द करें", "लाइव", "डार्क मोड", "लाइट मोड", "कैप्शन:"],
+  zh: ["等待聚会开始…", "等待第一条字幕…", "收听", "正在收听", "更多语言", "现在讲的就是这种语言。讲其他语言时字幕会继续。", "已提出请求。加入此语言后，字幕将在这里开始。", "本次聚会不提供此语言。", "取消", "直播中", "深色模式", "浅色模式", "字幕："],
+  "zh-hant": ["等待聚會開始…", "等待第一則字幕…", "收聽", "正在收聽", "更多語言", "現在講的就是這種語言。講其他語言時字幕會繼續。", "已提出請求。加入此語言後，字幕將在這裡開始。", "本次聚會不提供此語言。", "取消", "直播中", "深色模式", "淺色模式", "字幕："],
+  ja: ["礼拝の開始をお待ちください…", "最初の字幕をお待ちください…", "音声を聞く", "音声を再生中", "ほかの言語", "今はこの言語で話されています。別の言語になると字幕が再開します。", "リクエストを送りました。この言語が追加されると、ここに字幕が表示されます。", "この礼拝では利用できません。", "キャンセル", "ライブ", "ダークモード", "ライトモード", "字幕："],
+  ko: ["예배가 시작되기를 기다리는 중…", "첫 자막을 기다리는 중…", "듣기", "듣는 중", "다른 언어", "지금은 이 언어로 말하고 있습니다. 다른 언어로 말하면 자막이 계속됩니다.", "요청을 보냈습니다. 이 언어가 추가되면 여기에 자막이 나옵니다.", "이 예배에서는 제공되지 않습니다.", "취소", "실시간", "어두운 모드", "밝은 모드", "자막:"],
+  vi: ["Đang chờ buổi nhóm bắt đầu…", "Đang chờ phụ đề đầu tiên…", "Nghe", "Đang nghe", "Ngôn ngữ khác", "Diễn giả đang nói ngôn ngữ này. Phụ đề sẽ tiếp tục khi có người nói ngôn ngữ khác.", "Đã gửi yêu cầu. Phụ đề sẽ bắt đầu tại đây khi ngôn ngữ này được thêm vào.", "Không có trong buổi nhóm này.", "Hủy", "Trực tiếp", "Chế độ tối", "Chế độ sáng", "Phụ đề:"],
+  id: ["Menunggu ibadah dimulai…", "Menunggu teks pertama…", "Dengarkan", "Suara aktif", "Bahasa lain", "Bahasa ini sedang digunakan sekarang. Teks berlanjut saat bahasa lain digunakan.", "Permintaan terkirim. Teks akan mulai di sini setelah bahasa ini ditambahkan.", "Tidak tersedia dalam ibadah ini.", "Batal", "Langsung", "Mode gelap", "Mode terang", "Teks:"],
+  tl: ["Hinihintay ang simula ng pagtitipon…", "Hinihintay ang mga unang caption…", "Makinig", "Nakabukas ang tunog", "Iba pang wika", "Ito ang wikang ginagamit ngayon. Magpapatuloy ang mga caption kapag ibang wika na ang ginamit.", "Naipadala ang kahilingan. Magsisimula rito ang mga caption kapag naidagdag ang wikang ito.", "Hindi kasama sa pagtitipong ito.", "Kanselahin", "Live", "Madilim na mode", "Maliwanag na mode", "Mga caption:"],
+  sw: ["Tunasubiri ibada ianze…", "Tunasubiri maandishi ya kwanza…", "Sikiliza", "Sauti imewashwa", "Lugha zaidi", "Lugha hii inazungumzwa sasa. Maandishi yataendelea lugha nyingine ikizungumzwa.", "Ombi limetumwa. Maandishi yataanza hapa lugha hii ikiongezwa.", "Haipo katika ibada hii.", "Ghairi", "Moja kwa moja", "Hali ya giza", "Hali ya mwanga", "Maandishi:"],
+  ht: ["N ap tann sèvis la kòmanse…", "N ap tann premye soutit yo…", "Koute", "Son an limen", "Lòt lang", "Y ap pale lang sa a kounye a. Soutit yo ap kontinye lè yo pale yon lòt lang.", "Demann lan ale. Soutit yo ap kòmanse isit la lè yo ajoute lang sa a.", "Li pa nan sèvis sa a.", "Anile", "An dirèk", "Mòd fènwa", "Mòd klè", "Soutit:"]
+};
+const ALIAS = {'zh-tw':'zh-hant', 'zh-hk':'zh-hant', 'zh-mo':'zh-hant', fil:'tl', iw:'he', in:'id'};
+function wordsFor(c){
+  c = lc(c);
+  if(c.startsWith('zh-hant')) return 'zh-hant';
+  const short = c.split('-')[0];
+  return [ALIAS[c], c, ALIAS[short], short].find(x => x && WORDS[x]) || '';
+}
+let ui = 'en';
+const say = w => WORDS[ui][WORD.indexOf(w)];
+
 // Light or dark, turned over by the button in the heading and kept on the phone. Until the
 // reader chooses, the page goes with the phone, also when the phone changes in the evening.
 const themeBtn = document.getElementById('theme');
 const root = document.documentElement;
 function showTheme(t){
   root.setAttribute('data-theme', t);
-  const to = t === 'light' ? 'Dark mode' : 'Light mode';
+  const to = say(t === 'light' ? 'dark' : 'light');
   themeBtn.title = to; themeBtn.setAttribute('aria-label', to);
 }
 showTheme(root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
@@ -346,10 +413,15 @@ listenBtn.addEventListener('click', () => {
   drawControls();
 });
 
-function nearBottom(){
-  return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
-}
-function toBottom(){ scroller.scrollTop = scroller.scrollHeight; }
+// The page follows the newest caption until its reader scrolls back, and again once they are down.
+let follow = true;
+const downBtn = document.getElementById('down');
+function toBottom(){ scroller.scrollTop = scroller.scrollHeight; follow = true; downBtn.hidden = true; }
+scroller.addEventListener('scroll', () => {
+  follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  downBtn.hidden = follow;
+}, {passive:true});
+downBtn.addEventListener('click', toBottom);
 
 // ---- the reader's language -----------------------------------------------------
 // A website with several languages (config.php's SITE_LANGS, or a service of three or more,
@@ -357,7 +429,22 @@ function toBottom(){ scroller.scrollTop = scroller.scrollHeight; }
 // (remembered), at first the phone's own when the website has it. Otherwise every caption.
 let pick = '', shown = '', offered = [], last = [];
 try{ pick = lc(localStorage.getItem('ct_caption_lang')); }catch(e){}
-const mine = (navigator.languages || [navigator.language || '']).map(x => lc(x).split('-')[0]);
+// A link, or a QR code, for one language: …/captions/?lang=es. It counts for this visit.
+const linked = lc(new URLSearchParams(location.search).get('lang'));
+if(/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(linked)) pick = linked;
+const phone = Array.from(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']);
+const mine = phone.map(x => lc(x).split('-')[0]);
+// The page's own words follow the reader: shown at once, and again when another language is picked.
+function drawWords(){
+  ui = [pick, ...phone, shown, 'en'].map(wordsFor).find(Boolean);
+  document.documentElement.lang = ui;
+  document.getElementById('moreTxt').textContent = say('more');
+  document.getElementById('by').textContent = say('by');
+  askedNo.textContent = say('cancel');
+  moreSel.setAttribute('aria-label', say('more'));
+  showTheme(root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+  moreList = '';
+}
 // A language's name in that language, as the phone knows it; one it does not know, by the
 // name the service sent (ask.php), in English.
 function ownName(c){
@@ -378,15 +465,23 @@ function offeredLangs(all){
 // The language this phone shows, or '' for every caption.
 function shownLang(all){
   const list = offeredLangs(all);
-  if(list.join() !== offered.join()){ offered = list.slice(); drawLangs(); }
+  if(list.join() !== offered.join()) offered = list.slice();
   if(!offered.length) return '';
   return offered.includes(pick) ? pick : offered.find(c => mine.includes(c.split('-')[0])) || offered[0];
 }
+// The phone's own language, where the service can have it and does not yet: a button like the
+// others, dashed. A tap asks for it (its place in "More languages" stays).
+function askable(){ return menu.live ? menu.offer.filter(c => !offered.includes(c) && mine[0] === c.split('-')[0]).slice(0, 1) : []; }
+let drawn = '';
 function drawLangs(){
+  const own = askable(), sig = offered.join() + '|' + own.join() + '|' + Object.keys(names).length;
+  if(sig === drawn) return;
+  drawn = sig;
   langsEl.textContent = '';
-  for(const c of offered){
+  for(const c of [...offered, ...own]){
     const b = document.createElement('button');
     b.type = 'button'; b.lang = c; b.dataset.lang = c; b.textContent = nameOf(c);
+    if(own.includes(c)) b.className = 'ask';
     b.addEventListener('click', () => choose(c));
     langsEl.appendChild(b);
   }
@@ -412,17 +507,19 @@ function choose(code){
   const asking = wanting();
   pick = code; refused = '';
   try{ localStorage.setItem('ct_caption_lang', code); }catch(e){}
+  drawWords();
   if(offered.includes(code) && code !== shown) turnTo(code);
   if(asking || wanting()) tell();         // ask for it, or take the request back, now
   render(last);
   toBottom();
 }
 function drawControls(){
-  for(const b of langsEl.children) b.setAttribute('aria-pressed', b.dataset.lang === shown ? 'true' : 'false');
-  langsEl.hidden = !offered.length;
+  drawLangs();
+  for(const b of langsEl.children) b.setAttribute('aria-pressed', b.dataset.lang === (b.className ? waited : shown) ? 'true' : 'false');
   listenBtn.hidden = !(listening || canListen(shown));
-  listenTxt.textContent = !listening ? 'Listen' : shown ? 'Listening in ' + nameOf(shown) : 'Listening';
+  listenTxt.textContent = !listening ? say('listen') : say('listening') + (shown ? ' · ' + nameOf(shown) : '');
   drawMore();
+  langsEl.hidden = !offered.length || (langsEl.children.length < 2 && moreEl.hidden);      // one language is no choice
   controls.hidden = langsEl.hidden && listenBtn.hidden && moreEl.hidden;
   if(controls.scrollWidth > controls.clientWidth + 1){        // a row that slides: the reader's own language in view
     const on = langsEl.querySelector('[aria-pressed="true"]');
@@ -477,7 +574,7 @@ function drawMore(){
                    .sort((a, b) => (own(b[0]) - own(a[0])) || a[1].localeCompare(b[1]));
   moreSel.textContent = '';
   const first = document.createElement('option');
-  first.value = ''; first.textContent = 'More languages'; first.disabled = true; first.selected = true;
+  first.value = ''; first.textContent = say('more'); first.disabled = true; first.selected = true;
   moreSel.appendChild(first);
   for(const [c, n] of rows){
     const o = document.createElement('option');
@@ -557,14 +654,14 @@ function render(all){
   river.hidden = !list.length;
   river.dir = !shown ? 'auto' : RTL.includes(shown.split('-')[0]) ? 'rtl' : 'ltr';
   spokenEl.hidden = !spoken;
-  if(spoken) spokenEl.textContent = 'The speaker is speaking ' + nameOf(shown) + ' now. Captions come back when another language is spoken.';
+  if(spoken) spokenEl.textContent = nameOf(shown) + ': ' + say('spoken');
   askedEl.hidden = !waited && !refused;
   askedNo.hidden = !waited;
-  if(waited) askedTxt.textContent = nameOf(waited) + ' has been asked for. Its captions begin here when the service adds it.';
-  else if(refused) askedTxt.textContent = nameOf(refused) + ' is not part of this service.';
+  if(waited) askedTxt.textContent = nameOf(waited) + ': ' + say('asked');
+  else if(refused) askedTxt.textContent = nameOf(refused) + ': ' + say('refused');
   emptyEl.hidden = list.length > 0 || spoken;
-  emptyEl.textContent = all.length && shown ? 'Waiting for ' + nameOf(shown) + '…' : 'Waiting for the service to begin…';
-  const stick = nearBottom();
+  emptyEl.textContent = say(all.length && shown ? 'first' : 'begin');
+  const stick = follow;                   // before the new lines make the page longer
   for(const [id, s] of segs){
     const incoming = list.find(x => x.id === id);
     if(!incoming){ s.el.remove(); segs.delete(id); }
@@ -641,7 +738,7 @@ async function poll(){
     backoff = Math.min(backoff * 1.6, 8000);
   }finally{
     const live = online && Date.now() - news < LIVE_MS;
-    stateEl.textContent = live ? 'Live' : '';
+    stateEl.textContent = live ? say('live') : '';
     keepAwake(live);
     timer = setTimeout(poll, backoff);
   }
@@ -654,6 +751,8 @@ document.addEventListener('visibilitychange', () => {
   if(document.hidden){ if(!listening){ clearTimeout(timer); clearTimeout(askTimer); } }
   else if(!document.hidden){ clearTimeout(timer); poll(); tell(); }
 });
+drawWords();
+render([]);
 poll();
 tell();
 </script>

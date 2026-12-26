@@ -56,17 +56,21 @@ from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_t
 # fast's 0.70 (scratchpad probe, not committed). gpt-6.1-terra on the default
 # tier joined the same day, as Sol did: the same model at the standard price.
 # gpt-6-luna-fast joined 2026-12-16 with the WebSocket: the quickest there is.
-OPENAI_MODELS = ("gpt-6-luna", "gpt-6-luna-fast", "gpt-6-sol", "gpt-6-sol-fast", "gpt-6.1-terra",
-                 "gpt-6.1-terra-fast", "gpt-5.2")
+# gpt-6.2-sol joined 2026-12-23 on both tiers: as good as gpt-6-sol, 0.08 s
+# slower a caption and 29% cheaper, its cached input being half the price
+# (validation/results/2026-12-23-gpt-6.2-sol).
+OPENAI_MODELS = ("gpt-6-luna", "gpt-6-luna-fast", "gpt-6-sol", "gpt-6-sol-fast", "gpt-6.2-sol", "gpt-6.2-sol-fast",
+                 "gpt-6.1-terra", "gpt-6.1-terra-fast", "gpt-5.2")
 
 # Picker ids sent as a real model on OpenAI's fast service tier (billed at a
 # premium). gpt-6-sol on the default tier is 0.69 s to the first word with a
 # 1.17 s p90; fast trims that to 0.59 / 0.62 (2026-10-02), and on the mis-hear
 # lab (validation/scripts/unsure_lab.py, 2026-10-05) it fixed 20/22 planted
 # near-homophones unaided, 21/22 with Soniox's confidence hint.
-FAST_TIER = {"gpt-6-luna-fast": "gpt-6-luna", "gpt-6-sol-fast": "gpt-6-sol", "gpt-6.1-terra-fast": "gpt-6.1-terra"}
+FAST_TIER = {"gpt-6-luna-fast": "gpt-6-luna", "gpt-6-sol-fast": "gpt-6-sol", "gpt-6.2-sol-fast": "gpt-6.2-sol",
+             "gpt-6.1-terra-fast": "gpt-6.1-terra"}
 # Those asked over the WebSocket; the figures are in validation/results/2026-12-16-openai-socket.
-ON_SOCKET = ("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra")
+ON_SOCKET = ("gpt-6-luna", "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-terra")
 DEFAULT_MODEL = "gpt-6-luna"
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
@@ -80,6 +84,7 @@ READ_TIMEOUT_S = 25.0
 # headroom even at minimal effort -- a truncated caption is worse than the
 # few extra cents of ceiling.
 MAX_COMPLETION_TOKENS = 2048
+SHORT_TOKENS = 300                 # short_answer: a digit, and room to think first
 
 # Reasoning effort per model -- each model's LOWEST-latency setting (a spoken
 # sentence rarely benefits from reasoning; every reasoning token is caption
@@ -107,6 +112,7 @@ MAX_COMPLETION_TOKENS = 2048
 REASONING_EFFORT = {
     "gpt-6-luna": "none",   # 2026-10-01: 0.68 s first word, 0.79 s caption
     "gpt-6-sol": "none",
+    "gpt-6.2-sol": "low",   # rejects "none"; at "low" it thought over none of 64 captions
     "gpt-6.1-terra": "none",   # rejects "minimal"
     "gpt-5.2": "none",
     # Retired ids, kept so a battery or a saved setting naming one still gets
@@ -238,7 +244,7 @@ def _as_response(payload):
             **({"service_tier": payload["service_tier"]} if "service_tier" in payload else {})}
 
 
-def _post(payload, stream):
+def _post(payload, stream, read_s=READ_TIMEOUT_S):
     """POST to the Chat Completions endpoint; normalize every failure mode to
     RuntimeError (the caption server maps that to a retryable NDJSON error
     line, same as a Claude failure)."""
@@ -250,7 +256,7 @@ def _post(payload, stream):
         r = _get_session().post(
             OPENAI_URL, json=payload,
             headers={"Authorization": f"Bearer {key}"},
-            timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), stream=stream)
+            timeout=(CONNECT_TIMEOUT_S, read_s), stream=stream)
     except requests.RequestException as exc:
         raise RuntimeError(f"OpenAI API: {exc}") from exc
     if r.status_code != 200:
@@ -263,6 +269,30 @@ def _post(payload, stream):
         r.close()
         raise RuntimeError(f"OpenAI API: HTTP {r.status_code}: {detail}")
     return r
+
+
+def short_answer(model, told, said, timeout):
+    """`model`'s answer to a question that is no translation, a word or two: (the answer, what it
+    used, as costs.llm takes it). Over a WebSocket no caption needs, else over HTTPS."""
+    real, used = FAST_TIER.get(model, model), {}
+    payload = {"model": real, "messages": [{"role": "system", "content": told}, {"role": "user", "content": said}],
+               "max_completion_tokens": SHORT_TOKENS, "reasoning_effort": _effort_for(real), "stream": False,
+               **({"service_tier": "fast"} if model in FAST_TIER else {})}
+
+    def ended(response):
+        u = response.get("usage") or {}
+        used.update(prompt=u.get("input_tokens"), output=u.get("output_tokens"),
+                    cached=(u.get("input_tokens_details") or {}).get("cached_tokens"))
+    if real in ON_SOCKET:
+        try:
+            return "".join(openai_socket.stream(_as_response(payload), ended, spare=True)).strip(), used
+        except openai_socket.Unanswered:
+            pass
+    j = _post(payload, False, timeout).json()
+    u = j.get("usage") or {}
+    used.update(prompt=u.get("prompt_tokens"), output=u.get("completion_tokens"),
+                cached=(u.get("prompt_tokens_details") or {}).get("cached_tokens"))
+    return ((j["choices"][0].get("message") or {}).get("content") or "").strip(), used
 
 
 def translate(text: str, history=None, model: str = DEFAULT_MODEL,

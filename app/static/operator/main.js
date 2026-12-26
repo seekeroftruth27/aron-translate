@@ -8,6 +8,7 @@ import * as dom from './dom.js';
 import * as chan from './chan.js';
 import * as voice from './voice.js';
 import * as status from './status.js';
+import * as rows from './rows.js';
 import * as transcript from './transcript.js';
 import * as diag from './diag.js';
 import * as latency from './latency.js';
@@ -16,31 +17,45 @@ import * as recording from './recording.js';
 import * as layout from './layout.js';
 import * as languages from './languages.js';
 import * as lanes from './lanes.js';
+import * as places from './places.js';
 import * as mic from './mic.js';
 import * as lights from './lights.js';
 import * as attendant from './attendant.js';
 import * as caps from './caps.js';
+import * as devices from './devices.js';
 import * as settings from './settings.js';
 import * as listen from './listen.js';
-import * as sensors from './sensors.js';
+import * as sound from './sound.js';
 import * as speaker from './speaker.js';
 import * as player from './player.js';
 import * as outputs from './outputs.js';
 import * as health from './health.js';
 
-window.aron={dom, chan, voice, status, transcript, diag, latency, record, recording, layout, languages, lanes, mic,
-             lights, attendant, caps, settings, listen, sensors, speaker, player, outputs, health};
+window.aron={dom, chan, voice, status, rows, transcript, diag, latency, record, recording, layout, languages, lanes, places, mic,
+             lights, attendant, caps, devices, settings, listen, sound, speaker, player, outputs, health};
 
-// The caption strip is its own page, served at /projector (app/projector.html). The Project
-// button opens it in a new window: drag it to the big screen and fullscreen it (F11). The same
-// page can be pointed at from a ProPresenter web object, or opened on another computer (CT_LAN=1).
-dom.$('project').addEventListener('click',()=>window.open('/projector','aronProjector','width=1280,height=400'));
 dom.$('helpBtn').addEventListener('click',()=>window.open('/help','_blank','noopener'));
 
+// The page's keys: Space, H, A, W, and the Mic's 1, 2 and 3. They work only while Settings ›
+// Mic › Keyboard shortcuts is on, and it is off unless the operator turns it on: this page shares a
+// keyboard with whatever else runs the service, and a key meant for that stopped the listening,
+// cleared the wall or took the Mic by hand here (2026-12-20: a KVM switch's hotkey, Scroll Lock,
+// Scroll Lock, 2, muted the Mic and took it off Auto at every switch).
+// With them on, a 1, 2 or 3 within KVM_MS of a key such as those pressed alone is still the
+// switch's and not the operator's, who reaches for the Mic with the number alone.
+const KVM_LEAD=new Set(['ScrollLock','Control','Shift','Alt','AltGraph','Meta','OS','CapsLock','NumLock','Pause']);
+const KVM_MS=2000;
+let leadAt=-Infinity;
 document.addEventListener('keydown',e=>{
+  if(!dom.keysBox.checked) return;
+  if(KVM_LEAD.has(e.key)){ leadAt=performance.now(); return; }
   if(['INPUT','SELECT','BUTTON','TEXTAREA'].includes(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey||e.repeat) return;
+  if((e.key==='1'||e.key==='2'||e.key==='3') && performance.now()-leadAt<KVM_MS){
+    diag.log('info','Mic key '+e.key+' ignored: it came just after a key a KVM switch uses');
+    return;
+  }
   if(e.code==='Space'){ e.preventDefault(); listen.userStart(); }
-  else if(e.key==='h'||e.key==='H'){ record.downloadTranscriptHtml(); }
+  else if(e.key==='h'||e.key==='H'){ record.downloadSession(); }
   else if(e.key==='a'||e.key==='A'){ recording.downloadRecording('zip'); }
   else if(e.key==='w'||e.key==='W'){ outputs.clearWall(); }
   // The Mic on 1/2, and 3 hands it back to the Gates (Auto). Digits rather than
@@ -58,17 +73,14 @@ try { attendant.renderAttendant(); } catch(e) { console.warn('attendant', e); }
 // After loadSettings, so the badge shows the restored autoMode. The MODE itself
 // is always SPEAKING on load -- deliberately not persisted (see setServiceMode).
 mic.renderModeUI();
-try { listen.refreshDevices(); } catch(e) { console.warn('refreshDevices', e); }
+try { settings.renderKeys(); } catch(e) { console.warn('renderKeys', e); }
+try { devices.refreshDevices(); } catch(e) { console.warn('refreshDevices', e); }
 try { caps.loadCaps().finally(()=>{ layout.fitAll(true); settings.settingsSettled(); }).finally(()=>transcript.engRejoin(transcript.engHere))
-        .finally(()=>speaker.vpStart()); }
+        .finally(()=>speaker.speakersStart()); }
 catch(e) { console.warn('loadCaps', e); }
 // A first fit now, and again once the fonts are in (they change every width).
 layout.fitToWindow();
 document.fonts?.ready.then(()=>layout.fitAll(true));
-// Warm the detector at load rather than on Start: it is 16 MB off disk and about
-// a second to compile, and paying that while the operator is pressing Start would
-// blind the first seconds of a service.
-try { sensors.mdLoad(); } catch(e) { console.warn('mdLoad', e); }
 // Pick up a service a page left in the last 20 minutes (see resumeService).
 try { record.resumeService(); } catch(e) { console.warn('resumeService', e); }
 // ?autostart=1 (a scheduled task opening the page before a service): Web on, then Start.
@@ -90,5 +102,5 @@ async function autostartFromUrl(){
   catch(e){ diag.log('warn','Scheduled website captions: '+e.message); }
   if(listen.listening) return;
   diag.log('info','auto-start: starting to listen (scheduled)');
-  await listen.start();
+  await listen.startAlone(listen.start);
 }

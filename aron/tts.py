@@ -20,7 +20,7 @@ import voice_stream
 from synthesize import (el_takes_context, el_takes_tags, EL_TTS_MODEL, EL_VOICE, prewarm as tts_prewarm,
                         SX_TTS_MODEL, SX_VOICE, synthesize_stream, TTS_PROVIDER)
 from translate_claude import DEFAULT_TARGET_LANG, TARGET_LANGUAGES
-from aron.config import _env_on, HAS_EL_KEY, HAS_SONIOX_KEY
+from aron.config import _env_on, HAS_EL_KEY, HAS_SONIOX_KEY, LITE
 from aron.session import RECORDING
 from aron.usage import _bump_usage
 from aron.voice_pick import not_found as voice_not_found, VoicePick
@@ -75,10 +75,13 @@ try:
     EL_STABILITY = min(1.0, max(0.0, float(os.environ.get("CT_EL_STABILITY") or 0.65)))
 except ValueError:
     EL_STABILITY = 0.65
+# How far behind him the voice speaks. Áron Lite holds every sentence to it (Steady delay): most start 10 to
+# 12 s after his first word (2026-12-24).
+_DELAY = 10.0 if LITE else 12.0
 try:
-    VOICE_DELAY_S = min(20.0, max(0.0, float(os.environ.get("CT_VOICE_DELAY_S") or 12.0)))
+    VOICE_DELAY_S = min(20.0, max(0.0, float(os.environ.get("CT_VOICE_DELAY_S") or _DELAY)))
 except ValueError:
-    VOICE_DELAY_S = 12.0
+    VOICE_DELAY_S = _DELAY
 # With Expression tags on, the voice may sit this much further behind him, so each
 # clip has time to be styled before its moment (Haiku: 1.8-2.5 s a clip). 0 since
 # the delay went to 12 s (2026-11-20): a clip waits that long for its moment anyway.
@@ -162,9 +165,6 @@ class VoiceContext:
         with self._lock:
             if entry in self._said:
                 self._said.remove(entry)
-
-
-VOICE_CONTEXT = VoiceContext()
 
 
 # _get_http_session is synthesize.get_session, imported above: ONE pool for the
@@ -319,9 +319,8 @@ def _swap_voice(opts, exc):
 # Pulls COMPLETE sentences off a translator's growing streamed output, so each one can
 # be handed to TTS as soon as it's ready instead of waiting for the whole batch (as the
 # page's splitAtLastTerminal did, validation/v2/index.html). A caption may close a
-# quotation the way its language does (” “ » 」, aron/pipeline/quotes.py) and end a
-# sentence with 。！？.
-_SENTENCE_END_RE = re.compile(r"[.!?…。！？][\"'’”“»」)\]]?(?=\s|$)")
+# quotation the way its language does (” “ » 」, aron/pipeline/quotes.py).
+_SENTENCE_END_RE = re.compile(rf"[{languages.SENTENCE_ENDS}](?:\s?»|[\"'’”“»」)\]])?(?=\s|$)")
 
 
 def _split_complete_sentences(text):
@@ -393,7 +392,8 @@ def _tts_chunk_lines(text, opts, meta=None):
     spoke_at = time.time()
     entry = None
     if (opts.get("provider") or TTS_PROVIDER) == "elevenlabs" and not opts.get("no_context"):
-        ctx, entry = VOICE_CONTEXT.begin(
+        context = out_voice((meta or {}).get("out")).context
+        ctx, entry = context.begin(
             (opts.get("el_voice") or EL_VOICE, opts.get("el_model") or EL_TTS_MODEL,
              opts.get("language")), text)
         opts = {**opts, "el_context": ctx}
@@ -427,7 +427,7 @@ def _tts_chunk_lines(text, opts, meta=None):
                     line = {"type": "audio_chunk", "seq": seq,
                             "data": base64.b64encode(pending).decode("ascii")}
                     if seq == 0:
-                        line.update(metrics, **_in_ms(meta))
+                        line.update(metrics, **_in_ms(meta), **_begins(meta))
                         line["text"] = text
                     if kept is not None:
                         kept.append(pending)
@@ -441,7 +441,7 @@ def _tts_chunk_lines(text, opts, meta=None):
                     line["text"] = text
                     if metrics:
                         line.update(metrics)
-                    line.update(_in_ms(meta))
+                    line.update(**_in_ms(meta), **_begins(meta))
                 if kept is not None:
                     kept.append(pending)
                 yield json.dumps(line) + "\n"
@@ -449,10 +449,10 @@ def _tts_chunk_lines(text, opts, meta=None):
             if not (meta or {}).get("matched"):         # a voice matched to him is not the one picked
                 VOICE_PICK.used(*_voice_of(opts))        # Default is this voice from now on
             if entry is not None:
-                VOICE_CONTEXT.done(entry, stats.get("request_id"))
+                context.done(entry, stats.get("request_id"))
     finally:
         if entry is not None and not finished:
-            VOICE_CONTEXT.failed(entry)
+            context.failed(entry)
         # In a `finally` so a stream that dies part way through still banks the
         # seconds the room actually heard: those bytes were played, and a
         # recording that silently omits them would put every later cue out by
@@ -460,7 +460,7 @@ def _tts_chunk_lines(text, opts, meta=None):
         if kept:
             meta = meta or {}
             RECORDING.add(b"".join(kept), text=text, src=meta.get("src", ""),
-                          lang=meta.get("lang", ""),
+                          lang=meta.get("lang", ""), out=meta.get("out") or "",
                           provider=opts.get("provider") or TTS_PROVIDER,
                           spoke_at=spoke_at)
     # A voice tag goes to the provider as "[tag] " in front of the text and is
@@ -471,9 +471,40 @@ def _tts_chunk_lines(text, opts, meta=None):
               opts.get("el_model") or EL_TTS_MODEL)
 
 
-VOICE_STREAM = voice_stream.VoiceStream()
-VOICE_DIRECTOR = voice_director.VoiceDirector()
-VOICE_CLAUSES = voice_clauses.ClauseVoice(VOICE_DIRECTOR)
+# on_clip(parts): the voice cut a clip, from these parts of captions: [(caption, at which of its characters,
+# how many)] (aron/pipeline/packets.py: the operator's rows end where it does). Any thread; it must not wait.
+on_clip = None
+
+
+def _clip_cut(parts):
+    if on_clip is not None:
+        try:
+            on_clip(parts)
+        except Exception as exc:                  # noqa: BLE001 -- telling must not cost the clip
+            print(f"[voice] where a clip was cut is not told: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+
+
+class OutVoice:
+    """What the voice keeps from clip to clip, for one output of this computer: the clauses still to be cut, the
+    director who has heard what was said, the clips' running context, the open connection. Two languages spoken at
+    once, on two outputs, would cut each other's sentences and answer for each other's queue."""
+
+    def __init__(self):
+        self.director = voice_director.VoiceDirector()
+        self.clauses = voice_clauses.ClauseVoice(self.director, on_cut=_clip_cut)
+        self.context, self.stream = VoiceContext(), voice_stream.VoiceStream()
+
+
+_OUT_VOICES, _out_lock = {}, threading.Lock()
+
+
+def out_voice(out=""):
+    """The voice of an output, by its name ("" for this computer's own choice)."""
+    with _out_lock:
+        v = _OUT_VOICES.get(out or "")
+        if v is None:
+            v = _OUT_VOICES[out or ""] = OutVoice()
+        return v
 
 
 def _in_ms(meta):
@@ -484,6 +515,13 @@ def _in_ms(meta):
     the browser for a connection -- which the server cannot see."""
     t_in = (meta or {}).get("t_in")
     return {"in_ms": round((time.monotonic() - t_in) * 1000)} if t_in else {}
+
+
+def _begins(meta):
+    """{"from": at which of the caption's characters this clip begins}, for its first line: the page marks
+    the row it is saying, and keeps the clip for that row's Replay."""
+    at = (meta or {}).get("from")
+    return {} if at is None else {"from": at}
 
 
 def _num(v):
@@ -512,19 +550,20 @@ def _clauses_wanted(data, opts):
         return 0.0
 
 
-def _clause_push(text, opts, lag, tags=False, due=None):
+def _clause_push(text, opts, lag, tags=False, due=None, out="", of=None):
     """Hand one sentence (or open tail) to the clause buffer now; the part it
     returns is spoken, or found to have ridden in an earlier clip, by
     _clause_tts_lines. `tags`: the page's Expression tags setting (opt-in),
     whether a sentence this part begins asks voice_director for its tag;
-    `due`: seconds until the page would play this caption (voice_due_s)."""
+    `due`: seconds until the page would play this caption (voice_due_s);
+    `out`: the output it is said on; `of`: (the caption it is from, at which of its characters)."""
     if (opts.get("provider") or TTS_PROVIDER) == "soniox":
         key = ("soniox", opts.get("sx_voice") or SX_VOICE, opts.get("sx_model") or SX_TTS_MODEL,
                opts.get("language"))
     else:
         key = ("elevenlabs", opts.get("el_voice") or EL_VOICE, opts.get("el_model") or EL_TTS_MODEL,
                opts.get("language"))
-    return VOICE_CLAUSES.push(text, key, lag, tags=tags, due=due)
+    return out_voice(out).clauses.push(text, key, lag, tags=tags, due=due, of=of)
 
 
 # A shortener that keeps failing (not one that turns an answer away, or runs out of time): told once
@@ -563,7 +602,7 @@ def _say_whole(token, text, opts, meta, heard, spoke_at):
         _bump_usage(tts_chars=chars)
         costs.tts(provider, chars, opts.get("el_model") or EL_TTS_MODEL)
         RECORDING.add(audio, text=text, src=(meta or {}).get("src", ""), lang=(meta or {}).get("lang", ""),
-                      provider=provider, spoke_at=spoke_at, heard=heard)
+                      out=(meta or {}).get("out") or "", provider=provider, spoke_at=spoke_at, heard=heard)
     except Exception as exc:                      # noqa: BLE001 -- the room's voice is not touched
         print(f"[voice] the whole clip for the record failed: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
     finally:
@@ -641,7 +680,7 @@ def _fit(part, clip, lang, mode):
         return clip, note, imp
     # Its audio must be back before the voice reaches it: what was queued ahead of it, less the time
     # gone since it was cut and the voice's first audio.
-    left = part.cut_at + part.ahead - VOICE_CLAUSES.clock() - voice_clauses.FIRST_AUDIO_S
+    left = part.cut_at + part.ahead - part.voice.clock() - voice_clauses.FIRST_AUDIO_S
     short, info = voice_shorten.shorten(clip, part.earlier, lang, timeout=left)
     note.update({k: info[k] for k in ("ms", "why") if k in info})
     why = info.get("why")
@@ -672,6 +711,8 @@ def _clause_tts_lines(part, opts, meta=None):
         return
     if not clip:
         return
+    if part.of:
+        meta = {**(meta or {}), "from": part.of[1]}
     try:
         say, note, imp = _fit(part, clip, opts.get("language"), _fit_mode(meta))
     except Exception as exc:                      # noqa: BLE001 -- said whole
@@ -683,8 +724,8 @@ def _clause_tts_lines(part, opts, meta=None):
     if token is not None:
         yield json.dumps({"type": "whole", "token": token}) + "\n"      # the website's place for it, in order
     if say is None:
-        VOICE_CLAUSES.spoke_less(part, 0)
-        VOICE_CLAUSES.forget(part)
+        part.voice.spoke_less(part, 0)
+        part.voice.forget(part)
         print(f"[voice] left out, {note.get('behind')} s behind, mattering {note.get('imp')}: {clip[:60]!r}", flush=True)
         yield json.dumps({"type": "note", **note}) + "\n"
         if whole:
@@ -692,10 +733,10 @@ def _clause_tts_lines(part, opts, meta=None):
         return
     shorter = say is not clip
     if shorter:
-        VOICE_CLAUSES.spoke_less(part, len(say.split()))
+        part.voice.spoke_less(part, len(say.split()))
         print(f"[voice] said shorter ({note['now']}/{note['chars']} chars, {note.get('behind')} s behind): "
               f"{say[:60]!r}", flush=True)
-    words, tag = VOICE_CLAUSES.speech(part, plain=say if shorter else None)
+    words, tag = part.voice.speech(part, plain=say if shorter else None)
     if (opts.get("provider") or TTS_PROVIDER) == "soniox":
         said_opts = {**opts, "sx_tag": tag} if tag else opts       # Soniox v2 reads [tags] too
     else:
@@ -732,15 +773,15 @@ def _stream_wanted(data, opts):
         return 0.0
 
 
-def _stream_push(text, opts, lag):
+def _stream_push(text, opts, lag, out=""):
     """Hand `text` to the continuous voice now; its audio is read later with
     _stream_tts_lines. Pushing is separate from reading so the next sentence
     reaches the voice while this one is still being spoken."""
     model = opts.get("el_model") or EL_TTS_MODEL
     tag = opts.get("el_tag") if el_takes_tags(model) else None
     said = (f"[{tag}] " if tag else "") + text.strip() + " "
-    return VOICE_STREAM.push(said, opts.get("el_voice") or EL_VOICE, model,
-                             opts.get("language"), lag)
+    return out_voice(out).stream.push(said, opts.get("el_voice") or EL_VOICE, model,
+                                      opts.get("language"), lag)
 
 
 def _stream_tts_lines(text, opts, meta=None, lag=0.0, clip=None):
@@ -753,7 +794,7 @@ def _stream_tts_lines(text, opts, meta=None, lag=0.0, clip=None):
     kept = [] if RECORDING.enabled else None
     spoke_at = time.time()
     if clip is None:
-        clip = _stream_push(text, opts, lag)
+        clip = _stream_push(text, opts, lag, (meta or {}).get("out") or "")
     said = clip.text
     seq, pending = 0, None
     try:
@@ -782,7 +823,7 @@ def _stream_tts_lines(text, opts, meta=None, lag=0.0, clip=None):
         if kept:
             meta = meta or {}
             RECORDING.add(b"".join(kept), text=text, src=meta.get("src", ""),
-                          lang=meta.get("lang", ""), provider="elevenlabs",
+                          lang=meta.get("lang", ""), out=meta.get("out") or "", provider="elevenlabs",
                           spoke_at=spoke_at)
         _bump_usage(tts_chars=len(said))
         costs.tts("elevenlabs", len(said), model)
@@ -827,7 +868,8 @@ def _speak_push(data, t_in):
     if target_lang not in TARGET_LANGUAGES:
         target_lang = DEFAULT_TARGET_LANG
     opts, match = _matched(data, _tts_opts(data, target_lang))
-    meta = {"src": (data.get("src") or "").strip(), "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"),
+    out = str(data.get("voice_out") or "")
+    meta = {"src": (data.get("src") or "").strip(), "lang": target_lang, "t_in": t_in, "fit": data.get("voice_fit"), "out": out,
             "web": data.get("web") is True, "matched": match["name"] if match else None}
     lag = _stream_wanted(data, opts)
     clause_lag = _clauses_wanted(data, opts)
@@ -838,13 +880,17 @@ def _speak_push(data, t_in):
         return opts, meta, lag, [], None
     # what translate_lines' worker would have been handed: the complete
     # sentences, then the open tail
-    parts = [p.strip() for p in _split_complete_sentences(text) if p.strip()]
+    whole, tail = _split_complete_sentences(text)
+    pieces = [(p.strip(), at) for p, at in ((whole, 0), (tail, len(text) - len(tail.lstrip()))) if p.strip()]
+    parts = [p for p, _ in pieces]
     if clause_lag is not None:
-        return opts, meta, lag, parts, [_clause_push(p, opts, clause_lag, clause_tags, clause_due) for p in parts]
+        cap = data.get("seg")
+        return opts, meta, lag, parts, [_clause_push(p, opts, clause_lag, clause_tags, clause_due, out, (cap, at) if cap else None)
+                                        for p, at in pieces]
     if lag is None:
         return opts, meta, lag, parts, [None] * len(parts)
     try:
-        return opts, meta, lag, parts, [_stream_push(p, opts, lag) for p in parts]
+        return opts, meta, lag, parts, [_stream_push(p, opts, lag, out) for p in parts]
     except (RuntimeError, OSError) as exc:
         return opts, meta, lag, parts, exc
 

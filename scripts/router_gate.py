@@ -195,8 +195,8 @@ def _sl_input(ctx, ro, en, src=None, tgt=None):
     return "\n".join(lines + [f"[NEWEST, {S}] {ro}", f"[NEWEST, {T}] {en}"])
 
 
-def _ask(text, qs, timeout):
-    """-> {question name: P(flag) or None (refusal: no opinion)}"""
+def answers(text, qs, timeout, line="Router"):
+    """Luna's answers: {question name: {choice: P} or P(yes), or None where she refuses}. line: whose cost it is."""
     r = _SES.post(URL, headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
                   json={"model": MODEL, "input": text, "questions": qs}, timeout=timeout)
     r.raise_for_status()
@@ -204,16 +204,33 @@ def _ask(text, qs, timeout):
     u = j.get("usage") or {}
     costs.llm(MODEL, prompt=u.get("input_tokens") or 0,
               cached=(u.get("input_tokens_details") or {}).get("cached_tokens") or 0,
-              output=u.get("output_tokens") or 0, line="Router")
+              output=u.get("output_tokens") or 0, line=line)
     out = {}
     for a in j["answers"]:
         if a["type"] == "choice":
-            out[a["name"]] = 1 - {p["value"]: p["probability"] for p in a["probabilities"]}["good"]
+            out[a["name"]] = {p["value"]: p["probability"] for p in a["probabilities"]}
         elif a["type"] == "predicate":
             out[a["name"]] = a["probability"]
         else:
             out[a["name"]] = None
     return out
+
+
+def _ask(text, qs, timeout, line="Router"):
+    """-> {question name: P(flag) or None (refusal: no opinion)}"""
+    return {k: 1 - p["good"] if isinstance(p, dict) else p for k, p in answers(text, qs, timeout, line).items()}
+
+
+REFUSED, SPENT = "OpenAI does not accept the key", "the OpenAI account has no credit left"
+
+
+def _trouble(e):
+    """Why a call was not answered, for the operator (aron/channel.py)."""
+    r = getattr(e, "response", None)                     # a refusal is a false one: `if r` would not do
+    if r is None:
+        return "no answer from OpenAI"
+    return (REFUSED if r.status_code == 401 else SPENT if re.search("insufficient_quota|billing_(hard|not)", r.text) else
+            f"OpenAI answered HTTP {r.status_code}")
 
 
 def _has_lower_pronoun(en, tgt):
@@ -232,8 +249,8 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
     `unsure` (server.py ROUTER_UNSURE) stands in for it and makes the line
     "misheard". `div` is the bar for the pronoun question (server.py
     ROUTER_PRONOUN; 0 does not ask it; nor is it asked in a caption language that
-    doesn't capitalise God's pronouns). A call that fails or times out counts as no opinion; the
-    caller keeps Soniox's text. `th` is the bar for the two doubts (mis-heard,
+    doesn't capitalise God's pronouns). A call that fails or times out counts as no opinion ("err"
+    says why); the caller keeps Soniox's text. `th` is the bar for the two doubts (mis-heard,
     badly translated): CT_ROUTER_THRESHOLD (server.py ROUTER_TH), 0.2 by default (0.3 from
     2026-10-19, 0.2 for 2026-10-28..30: validation/results/2026-10-28-router-threshold,
     back to 0.3 live because 0.2 sent on too many lines, 0.2 again from 2026-11-17). The cuss-word question keeps 0.5 -- it was narrowed and
@@ -253,7 +270,7 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
         try:
             got.update(f.result(timeout=max(0.0, deadline - time.perf_counter())))
         except Exception as e:   # noqa: BLE001 -- any failure is "no opinion"
-            out.setdefault("err", f"{k}: {type(e).__name__}")
+            out.setdefault("err", _trouble(e))
     out.update(bad=got.get("v"), sens=got.get("sens"), sl=got.get("sl"))
     if div:
         out["div"] = got.get("div")
@@ -290,7 +307,7 @@ def quote_check(lines, at, timeout=1.5):
     or "" (leave it), "ms"}. No answer counts as no opinion: "act" is ""."""
     t0 = time.perf_counter()
     try:
-        qin = _ask(_quote_input(lines, at), [QIN_Q], timeout).get("qin")
+        qin = _ask(_quote_input(lines, at), [QIN_Q], timeout, "Quotations").get("qin")
     except Exception:   # noqa: BLE001 -- any failure is "no opinion"
         qin = None
     return {"qin": qin, "act": "close" if qin is not None and qin < QUOTE_IN_BAR else "",

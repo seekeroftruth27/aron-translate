@@ -53,7 +53,8 @@ SAMPLE_RATE = 24000             # PCM rate for the sample-returning path
 # bytes travel provider -> browser without us re-encoding anything.
 AUDIO_FMT = "mp3"
 AUDIO_MIME = "audio/mpeg"
-EL_TTS_MODEL = os.environ.get("CT_EL_TTS_MODEL", "eleven_v4_turbo")
+# `or`, not a default: .env.example leaves these lines blank, and a blank line sets "".
+EL_TTS_MODEL = (os.environ.get("CT_EL_TTS_MODEL") or "").strip() or "eleven_v4_turbo"
 EL_VOICE = os.environ.get("CT_EL_VOICE", "")   # single voice id, any target language
 # Eleven v4 (and v4 Turbo) takes two voice settings, stability and similarity.
 # The API accepts style and speed but ignores them -- speed 0.7 and 1.2 gave
@@ -77,8 +78,8 @@ def el_takes_context(model=None):
 
 # Soniox TTS. tts-rt-v1 is deprecated and removed 2026-08-31, so v2 is the only
 # model worth pinning as the default; v1 also rejects reduce_silence outright.
-SX_TTS_MODEL = os.environ.get("CT_SX_TTS_MODEL", "tts-rt-v2")
-SX_VOICE = os.environ.get("CT_SX_VOICE", "Adrian")   # built-in voice name, not an opaque id
+SX_TTS_MODEL = (os.environ.get("CT_SX_TTS_MODEL") or "").strip() or "tts-rt-v2"   # blank sent no model: Soniox 400
+SX_VOICE = (os.environ.get("CT_SX_VOICE") or "").strip() or "Adrian"   # built-in voice name, not an opaque id
 SX_TTS_URL = "https://tts-rt.soniox.com/tts"
 # Which provider the pipeline uses when a request doesn't name one.
 TTS_PROVIDER = (os.environ.get("CT_TTS_PROVIDER", "elevenlabs") or "elevenlabs").strip().lower()

@@ -13,8 +13,10 @@ MAX_WORDS = 60
 # Opener then closer; any other language takes English “…”. After a low „ a “ closes.
 STYLE = {"ro": "„”", "pl": "„”", "hu": "„”", "de": "„“", "cs": "„“", "sk": "„“", "bg": "„“",
          "fr": "«»", "es": "«»", "it": "«»", "ca": "«»", "ru": "«»", "uk": "«»", "el": "«»", "no": "«»",
+         "be": "«»", "kk": "«»", "ar": "«»", "fa": "«»",
          "ja": "「」", "zh-hant": "「」"}
 MARKS = "\"“”„«»「」"
+TURNED, _TURN = {"sl"}, str.maketrans("«»", "»«")        # Soniox writes these »…«
 _GAP = js.SPACES + ".,;:!?"                              # after a closing mark
 _BEFORE = js.SPACES + "([—–:"                            # before an opening straight one
 _CLOSED = re.compile("[”“»」\"]" + js.S + "*\\Z")
@@ -22,6 +24,10 @@ _CLOSED = re.compile("[”“»」\"]" + js.S + "*\\Z")
 
 def style(lang):
     return STYLE.get(lang, "“”")
+
+
+def _turn(text, lang):
+    return text.translate(_TURN) if lang in TURNED else text
 
 
 def _opens(text, j, open_now, low):
@@ -66,7 +72,7 @@ def follow_source(text, src, lang):
     the end of the line is put back. A quotation opened and closed inside stays."""
     if not text or src is None:
         return text
-    s, t, out = ends(src, False), ends(text, style(lang)[0] == "„"), text
+    s, t, out = ends(src, False), ends(_turn(text, lang), style(lang)[0] == "„"), text
     for i in sorted((t[k] for k in (0, 1) if t[k] >= 0 and s[k] < 0), reverse=True):
         out = out[:i] + out[i + 1:]
     if s[1] >= 0 and t[1] < 0 and not js.has_letnum(src[s[1] + 1:]) and not _CLOSED.search(out):
@@ -107,7 +113,7 @@ class Quotes:
             return text
         if self.open and self.open.cap.lang != lang:     # the direction flipped mid-quote
             self._forget()
-        opener, closer = style(lang)
+        text, (opener, closer) = _turn(text, lang), style(lang)
         out, opened, here = "", 0, -1                    # here: which of this caption's openers is open
         for j, c in enumerate(text):
             if c not in MARKS:

@@ -3,12 +3,16 @@ variables (server._load_dotenv).
 
     python -m unittest discover -s tests -v
 """
+import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from support import load_server, need_flask
+from support import load_server, need_flask, ROOT
 
 
 @need_flask
@@ -70,6 +74,54 @@ class DotEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, \
              mock.patch.object(self.server, "HERE", os.path.join(root, "app")):
             self.server._load_dotenv()
+
+
+class BlankVoiceSettings(unittest.TestCase):
+    """.env.example, copied as it is, sets CT_SX_TTS_MODEL and CT_SX_VOICE to nothing. That is
+    the default, not an empty name: Soniox answered 400, "Missing required field: model" (2026-12-23)."""
+
+    def test_a_blank_line_leaves_the_voices_default(self):
+        code = "import synthesize as s; print(s.SX_TTS_MODEL, s.SX_VOICE, s.EL_TTS_MODEL)"
+        env = {**os.environ, "CT_SX_TTS_MODEL": "", "CT_SX_VOICE": " ", "CT_EL_TTS_MODEL": "",
+               "PYTHONPATH": os.pathsep.join((ROOT, os.path.join(ROOT, "scripts")))}
+        out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["tts-rt-v2", "Adrian", "eleven_v4_turbo"])
+
+
+# What the server is made with, module by module: run with the settings to try in its environment.
+MADE = """
+import json, os, sys
+sys.path[:0] = [%r, %r]
+from support import load_server
+load_server(**{k: v for k, v in os.environ.items() if k.startswith("CT_") or k.endswith("_API_KEY")})
+here = tuple(os.path.join(%r, d, "") for d in ("aron", "scripts"))
+print("@@" + json.dumps({f"{name}.{k}": repr(v) for name, m in list(sys.modules.items())
+                         if (getattr(m, "__file__", None) or "").startswith(here)
+                         for k, v in vars(m).items() if k.isupper() and k[0] != "_"
+                         and isinstance(v, (str, int, float, bool, tuple))}))
+""" % (os.path.join(ROOT, "tests"), ROOT, ROOT)
+
+
+@need_flask
+class BlankLines(unittest.TestCase):
+    """A line .env.example leaves empty means the default, as if it were not there: a church copies the file
+    and fills in its keys."""
+
+    def made(self, **env):
+        own = {k: v for k, v in os.environ.items() if not k.startswith("CT_") and not k.endswith("_API_KEY")}
+        keys = {k: "k" for k in ("SONIOX_API_KEY", "ELEVENLABS_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY")}
+        out = subprocess.run([sys.executable, "-W", "ignore", "-c", MADE], env={**own, **keys, **env}, capture_output=True, text=True,
+                             check=True, encoding="utf-8").stdout
+        return json.loads(next(x for x in out.splitlines() if x.startswith("@@"))[2:])
+
+    def test_an_empty_line_of_the_example_is_the_default(self):
+        for name, face in ((".env.example", {"CT_LITE": "0"}), ("lite.env.example", {"CT_LITE": "1"})):
+            with self.subTest(name), open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                blank = {m[1]: "" for m in map(re.compile(r"(CT_\w+)=\s*(#.*)?$").match, f) if m}
+                self.assertGreater(len(blank), 5)
+                face = {**face, "CT_SESSION_SAVE": "1"}      # support.py turns it off where nothing names it
+                was, now = self.made(**face), self.made(**{**face, **blank})
+                self.assertEqual({k: (was.get(k), now.get(k)) for k in {*was, *now} if was.get(k) != now.get(k)}, {})
 
 
 if __name__ == "__main__":

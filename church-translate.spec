@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller spec for Church Translate standalone Windows executable.
+PyInstaller spec for Áron's standalone program: dist/aron-<version>.exe on Windows, dist/aron on Linux.
 
 This build is intended to be self-contained for deployment:
   - bundles Python runtime + dependencies into the executable
@@ -11,7 +11,17 @@ Build with:
     pyinstaller church-translate.spec --distpath dist --noconfirm
 """
 
+import os
+import sys
+
 block_cipher = None
+
+# On Windows the program is named for its version (version.txt), aron-3.2.0.exe, so a download list, a
+# folder or a warning says which one it is. On Linux the archive it comes in says so (build-linux.yml).
+# Nothing in Áron reads this name: a user may rename the file.
+with open(os.path.join(SPECPATH, 'version.txt'), encoding='utf-8') as f:
+    VERSION = f.read().strip()
+NAME = f'aron-{VERSION}' if sys.platform == 'win32' else 'aron'
 
 # NOTE: PyInstaller will bundle the Python runtime and all imported packages into
 # the resulting executable, so the app can run on a target Windows machine
@@ -26,6 +36,7 @@ a = Analysis(
         ('aron', 'aron'),
         ('config', 'config'),
         ('.env.example', '.'),
+        ('lite.env.example', '.'),
         ('version.txt', '.'),
         ('QUICKSTART.pdf', '.'),
     ],
@@ -34,6 +45,8 @@ a = Analysis(
         'flask_sock',
         'requests',
         'numpy',
+        'numpy.fft',
+        'numpy.lib.stride_tricks',
         'soundfile',
         'anthropic',
         'httpx',
@@ -79,7 +92,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='church-translate',
+    name=NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -102,7 +115,7 @@ exe = EXE(
 #     a.zipfiles,
 #     a.datas,
 #     [],
-#     name='church-translate-windowed',
+#     name=NAME + '-windowed',
 #     debug=False,
 #     console=False,
 # )

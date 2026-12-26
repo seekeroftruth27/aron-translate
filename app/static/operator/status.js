@@ -1,11 +1,11 @@
-// The server's status on the channel: the outputs, the recording, the cost and the engine;
-// and the link light beside them.
+// The server's status on the channel: the outputs, the recording, the cost and the engine.
 import {takeHearing} from './speaker.js';
+import {takeSound} from './sound.js';
 import {$} from './dom.js';
 import {chan} from './chan.js';
 import {diagOpen, log, renderUsage} from './diag.js';
 import {takeLatency} from './latency.js';
-import {setDot, takePipe} from './lights.js';
+import {renderServices, takeCalled, takePipe} from './lights.js';
 import {caps} from './caps.js';
 import {listening} from './listen.js';
 import {renderRec} from './recording.js';
@@ -16,10 +16,11 @@ const CHAN_PARTS={
   latency:takeLatency,
   outputs:v=>takePipe(v),
   record:v=>{ if(caps.record) renderRec(v); },
-  cost:v=>{ renderCost(v.cost); if(diagOpen) renderUsage(v); },
+  cost:v=>{ renderCost(v.cost); takeCalled(v.used); if(diagOpen) renderUsage(v); },
   engine:v=>{ chanEngine=v; renderLink(); },
-  health:v=>takeHealth(v),
+  health:v=>{ takeHealth(v); renderServices(); },
   instances:v=>takeInstances(v),
+  sound:v=>takeSound(v),                // what the detectors hear (aron/sound.py)
   hearing:v=>takeHearing(v),            // who is speaking, by voiceprint (aron/speaker.py)
   asks:v=>takeAsks(v),                  // languages the website's phones ask for (aron/asks.py)
 };
@@ -43,8 +44,6 @@ function renderLink(){
   else if(stuck) localIssue('link','error','The Áron server is not answering',
     'It is busy or stuck. If it does not recover in a few seconds, close its window and start Áron again.');
   else clearLocal('link');
-  $('lpLink').classList.toggle('hide',!bad&&!stuck);
-  setDot($('linkDot'),bad?'reconnecting':stuck?'error':'',bad?'Server: reconnecting':stuck?'Server: not answering':'');
 }
 // The cost box: this server run's estimated spend, every API, at the list
 // prices in config/prices.json (scripts/costs.py). Hover for the breakdown.

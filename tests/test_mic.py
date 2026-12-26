@@ -777,7 +777,7 @@ class EndToEnd(unittest.TestCase):
         self.a = self.r.page()
 
     def gates(self, p, music=True, prayer=True):
-        p.do("GATE.gates(%s,%s)" % (json.dumps(music), json.dumps(prayer)))
+        p.do("RIG.gates(%s,%s)" % (json.dumps(music), json.dumps(prayer)))
         self.r.pump()
 
     def listen(self, p=None, on=True):
@@ -787,7 +787,7 @@ class EndToEnd(unittest.TestCase):
     def windows(self, n, m, s, p=None):
         for _ in range(n):
             self.r.wait(0.5)
-            (p or self.a).do(f"GATE.music({m},{s})")
+            self.r.hear(p or self.a, "music", music=m, speech=s, drums=0)
             self.r.pump()
 
     def song(self, n=12):
@@ -817,7 +817,7 @@ class EndToEnd(unittest.TestCase):
     def seconds(self, n, depth, harm, db=-30.0):
         for _ in range(n):
             self.r.wait(1)
-            self.a.do(f"GATE.prayer({json.dumps(depth)},{json.dumps(harm)},{db})")
+            self.r.hear(self.a, "prayer", depth=depth, harm=harm, db=db)
             self.r.pump()
 
     def test_a_praying_room_mutes_it_and_a_speaker_unmutes_it(self):
@@ -935,8 +935,8 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(self.agree()["manual"])
 
     def test_with_the_link_down_the_mic_stays_where_it_is(self):
-        """The Gates are the server's: what the page hears meanwhile does not move it. Back,
-        the readings go on and the Gates act on them."""
+        """The Gates are the server's, and it hears nothing meanwhile. Back, the readings go on
+        and the Gates act on them."""
         self.gates(self.a)
         self.listen()
         self.windows(12, 0.02, 0.95)
@@ -1033,15 +1033,16 @@ class EndToEnd(unittest.TestCase):
         self.listen()
         self.assertEqual(self.agree()["mode"], "singing")
 
-    def test_the_gates_light_says_when_it_cannot_hear(self):
+    def test_a_gate_says_when_it_cannot_hear(self):
         self.gates(self.a, True, False)
         self.listen()
         self.song(4)
         self.r.wait(8)
-        self.assertIn("Gate music: no readings", self.a.now()["dot"])
+        self.assertEqual(self.a.now()["deaf"], "Gate music")
+        self.assertEqual(self.a.now()["light"], "")          # no readings of any kind: no sound, and that light is the server's
         self.song(2)
         self.r.wait(1.5)
-        self.assertEqual(self.a.now()["dot"], "")
+        self.assertEqual(self.a.now()["deaf"], "")
 
     def test_whatever_happens_they_come_to_agree(self):
         """Links cut, servers restarted and stalled, two windows, songs, prayers and an operator
@@ -1064,10 +1065,10 @@ class EndToEnd(unittest.TestCase):
                         for _ in range(rnd.randint(1, 5)):
                             r.wait(0.5)
                             m, s = {"speech": (.02, .9), "song": (.95, .02), "prayer": (.03, .8)}[kind]
-                            a.do(f"GATE.music({m},{s})")
+                            r.hear(a, "music", music=m, speech=s, drums=0)
                             if rnd.random() < .5:
                                 d, h = {"speech": (1.1, .7), "song": (.4, .5), "prayer": (.3, .35)}[kind]
-                                a.do(f"GATE.prayer({d},{h},-30)")
+                                r.hear(a, "prayer", depth=d, harm=h, db=-30.0)
                             r.pump()
                     elif x < 0.72:
                         before = a.now()
@@ -1079,7 +1080,7 @@ class EndToEnd(unittest.TestCase):
                     elif x < 0.77:
                         b.do(rnd.choice(["RIG.click()", "RIG.chip()"]))
                     elif x < 0.82:
-                        a.do("GATE.gates(%s,%s)" % (json.dumps(rnd.random() < .7), json.dumps(rnd.random() < .7)))
+                        a.do("RIG.gates(%s,%s)" % (json.dumps(rnd.random() < .7), json.dumps(rnd.random() < .7)))
                     elif x < 0.88 and a.up:
                         a.cut_link()
                     elif x < 0.93:

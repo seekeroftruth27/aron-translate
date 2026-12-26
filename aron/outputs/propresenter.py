@@ -9,7 +9,7 @@ import time
 from urllib.parse import quote
 
 from synthesize import get_session as _get_http_session
-from aron.config import _pp_int_env
+from aron.config import _pp_int_env, LITE
 
 # Optional ProPresenter projection: push each finalized caption to a ProPresenter
 # "Message" over its local network API (Preferences -> Network), so ProPresenter
@@ -29,7 +29,7 @@ if CT_PROPRESENTER_URL and "://" not in CT_PROPRESENTER_URL:
     CT_PROPRESENTER_URL = "http://" + CT_PROPRESENTER_URL
 CT_PROPRESENTER_MESSAGE = (os.environ.get("CT_PROPRESENTER_MESSAGE") or "").strip()
 CT_PROPRESENTER_TOKEN = (os.environ.get("CT_PROPRESENTER_TOKEN") or "Caption").strip()
-PROJECT_CAPABLE = bool(CT_PROPRESENTER_URL and CT_PROPRESENTER_MESSAGE)
+PROJECT_CAPABLE = bool(CT_PROPRESENTER_URL and CT_PROPRESENTER_MESSAGE) and not LITE
 # Follow the Mic: the Message is the translation box itself (e.g. a web object in
 # the Message's theme carries the captions), so instead of caption text Aron only
 # turns it on and off: triggered (with no token values) when the translation turns
@@ -299,8 +299,8 @@ class ProPresenter:
         self.out = Output("propresenter", self._do, latest=True, log=log, retry_s=RETRY_S if follow_mic else 0.0)
 
     def caption(self, c, a):
-        if a.get("project") is not True or self._follow or c["kind"] == "fix" or c.get("band"):
-            return                                       # following the Mic, it takes no text; of bands, the first
+        if self._follow or c["kind"] == "fix" or "pp" not in (c.get("on") or ()):
+            return                                       # following the Mic, it takes no text
         if (c["cap"], c["text"]) == self._last:
             return                                       # the same line, sent again
         self._last = (c["cap"], c["text"])

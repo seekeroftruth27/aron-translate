@@ -71,6 +71,14 @@ class ClauseVoiceTest(unittest.TestCase):
         self.assertIsNone(b.wait())          # rode along in a's clip
         self.assertEqual(self.v.cuts["full stop"], 1)
 
+    def test_the_marks_of_every_language(self):
+        """Each ends a clip as a full stop does; until 2026-12-24 Hindi's, Urdu's and Arabic's did not."""
+        for n, text in enumerate(("वह आया।", "वह गया॥", "وہ آیا۔", "هل جاء؟", "他来了。", "他来了吗？", "« Venez à moi. »", "«Придите ко Мне».", "Come (now)!"), 1):
+            self.assertEqual(self.push(text).wait(0.1), text)
+            self.assertEqual(self.v.cuts["full stop"], n)
+        for text in ("هل جاء اليوم إلى هنا،", "他，来，了，今天，"):
+            self.assertTrue(vc._COMMA.search(text) and not vc.SENT_END.search(text), text)
+
     def test_comma_waits_while_the_voice_has_audio_queued(self):
         a = self.push("Are we determined to follow Him,", lag=3.0)
         self.assertFalse(resolved(a))        # behind: pile up to the full stop

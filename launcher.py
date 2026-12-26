@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Launcher for Church Translate — opens the browser as soon as the local server is listening.
+Launcher for Áron — opens the browser as soon as the local server is listening.
 
-When frozen with PyInstaller, this becomes the entry point (church-translate.exe).
+When frozen with PyInstaller, this becomes the entry point (aron-<version>.exe).
 """
 import importlib.util
 import os
@@ -303,6 +303,17 @@ def main():
     # Once Notepad closes (Linux/macOS: once the key is typed in the terminal),
     # read it and carry on.
     exe_dir = Path(sys.executable).resolve().parent
+    # Áron Lite asks in the browser, however it was started, and on every start until it has the key.
+    sys.path.insert(0, str(app_dir.parent))
+    from aron import first_run
+    asked = first_run.wanted()
+    if asked:
+        if not have_env_file:
+            env_file = (exe_dir if getattr(sys, 'frozen', False) else app_dir.parent) / '.env'
+        first_run.ask(port, env_file, app_dir.parent / 'lite.env.example', webbrowser.open)
+        have_env_file, have_all_required = env_file.exists(), True
+        if have_env_file:                                # not where the folder is read-only: it asks again next time
+            from_dotenv = load_env_file(env_file) | set(REQUIRED)
     if not have_all_required and getattr(sys, 'frozen', False):
         made = not have_env_file
         starter = env_file if have_env_file else write_starter_env(app_dir, exe_dir)
@@ -367,7 +378,7 @@ def main():
         print()
 
     # Start Flask server
-    print(f"Starting Church Translate server on port {port}...")
+    print(f"Starting Áron on port {port}...")
     print()
 
     # The same entry point serves both the source launcher and the single-file build.
@@ -379,6 +390,8 @@ def main():
     spec.loader.exec_module(server)
 
     def open_operator(url):
+        if asked:                                        # its page is open, and goes on to the operator's
+            return
         if '--autostart' in sys.argv[1:]:
             url += '/?autostart=1'
         print(f"Opening {url} in browser...", flush=True)

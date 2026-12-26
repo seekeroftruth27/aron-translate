@@ -164,6 +164,11 @@ class Wet:
         self.said = self.got = self.head = ""
         self.row = 0
 
+    def passed(self):
+        """Words said after those sent from the tail are read now, from a stream that finished them first
+        (Pipeline._fill_replies). They pay no debt: the finals still to come for it are skipped with their copy."""
+        self.debt, self.said, self.got, self.head, self.row = 0, "", "", "", 0
+
     def eligible(self, reason):
         """The tail a cut may reach into: up to its first word younger than the hold."""
         p = self._p

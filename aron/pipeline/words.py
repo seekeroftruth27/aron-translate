@@ -11,12 +11,13 @@ from .. import js
 
 class Token:
     """One final token: where it lies (a to b), when it was said (s to e, ms of the stream's
-    audio; `said`, epoch ms; `at`, the place in the page's audio where it ends), how sure Soniox
-    was and in what language."""
-    __slots__ = ("a", "b", "s", "e", "said", "at", "conf", "lang")
+    audio; `said`, epoch ms; `begun` and `at`, the places in the page's audio where it begins and ends),
+    how sure Soniox was and in what language."""
+    __slots__ = ("a", "b", "s", "e", "said", "begun", "at", "conf", "lang")
 
     def __init__(self, a, b, tk, said, at=None):
         self.a, self.b, self.s, self.e, self.said, self.at = a, b, tk.get("start_ms"), tk.get("end_ms"), said, at
+        self.begun = at if None in (at, self.s, self.e) else at - (self.e - self.s)
         self.conf, self.lang = tk.get("confidence"), tk.get("language")
 
 
@@ -67,12 +68,12 @@ class Words:
         self.langs = [t.lang for t in keep if t.lang]
 
     # ---- the evidence under the next n characters, word by word -------------------------
-    def each(self, n, key, better):
+    def each(self, n, key, better, spans=js.word_spans):
         """One value a word: the best of the tokens under it that bear a letter or digit (a
         mark has times and a confidence of its own). None where Soniox gave none."""
         out, text = [], self.text[:n]
         toks = [(t.a - self.sent, t.b - self.sent, getattr(t, key)) for t in self.toks]
-        for a, b in js.word_spans(text):
+        for a, b in spans(text):
             best = None
             for ta, tb, v in toks:
                 if tb <= a or ta >= b or v is None or not js.has_letnum(text[max(ta, a):min(tb, b)]):
@@ -89,6 +90,10 @@ class Words:
     def place(self, n):
         """Where the last of them ended in the page's audio, or None."""
         return max((v for v in self.each(n, "at", lambda v, best: v > best) if v is not None), default=None)
+
+    def starts(self, n):
+        """Where each piece of them began that the Original may be cut at (js.unit_spans)."""
+        return self.each(n, "begun", lambda v, best: v < best, js.unit_spans)
 
     def first(self, n):
         """The first word of them: where it begins in the page's audio, and its middle, or None."""

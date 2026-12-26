@@ -6,6 +6,10 @@ import sys
 
 from aron import guard
 HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+# Where a file the .env names is looked for: beside the program, then where it was started, as
+# launcher.py looks for the .env itself.
+ENV_FOLDERS = (os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False)
+               else os.path.dirname(HERE), os.getcwd())
 
 HAS_SONIOX_KEY = bool(os.environ.get("SONIOX_API_KEY"))
 HAS_EL_KEY = bool(os.environ.get("ELEVENLABS_API_KEY"))   # TTS only
@@ -61,6 +65,11 @@ APP_VERSION = _read_version()
 
 def _env_on(name, default):
     return (os.environ.get(name) or default).strip().lower() not in ("0", "false", "no", "off")
+
+
+# CT_LITE=1 is Áron Lite (aron/lite.py): one page with a few settings, over the same engine. Without it
+# Áron opens as the full version, with its Settings (aron/first_run.py reads the same).
+LITE = _env_on("CT_LITE", "0")
 
 # ---- who may ask for what (aron/guard.py) --------------------------------------
 # Runs before everything else, the audio socket's handshake included. Only this

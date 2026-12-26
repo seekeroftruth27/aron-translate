@@ -15,6 +15,7 @@ class Config:
         self.model, self.router = "none-fast", False
         self.pace, self.min_chars = 2, 25                # the Pace bar's stop (cut.PACE), and its shortest unit
         self.tongue_gate, self.quote_judge = "drop", "off"
+        self.join_judge = "off"                          # joins.py, with the Router on: on | log | off
         self.router_timeout_ms, self.router_unsure = 1200, 0
         self.ears, self.ear_labels, self.ear_wait_ms = [], {}, 700
         self.names = {}                                  # language -> its name
@@ -80,7 +81,7 @@ class Config:
 
 class Row:
     """What was heard, and beside it what was made of it. `j` is how the record has it."""
-    __slots__ = ("seq", "j", "page", "ears", "said0", "after", "upto", "first")
+    __slots__ = ("seq", "j", "page", "ears", "said0", "after", "upto", "first", "caps")
 
     def __init__(self, seq, j, page):
         self.seq, self.j, self.page = seq, j, page       # page: which transcript it is in, counted by the clears
@@ -89,6 +90,7 @@ class Row:
         self.after = self.upto = None                    # where the words before it ended in the page's audio, and its own, once
         #                                                  sealed; until then upto is how far the captions beside it go
         self.first = None                                # the middle of its first word
+        self.caps = []                                   # its captions, in their order (Cap)
 
     def captioned(self):
         return bool(self.j.get("tgt") or self.j.get("more"))
@@ -96,21 +98,22 @@ class Row:
     def anew(self, words=True):
         """Its words are heard again, and may be others: no ear's reading, reason or failure of the first
         hearing's is theirs. The words stay until the new ones come, or (words=False) go too."""
-        self.ears = set()
+        self.ears, self.caps = set(), []
         if not words:
             self.said0 = self.after = self.upto = self.first = None
-        for k in [k for k in self.j if k not in ("n", "seq", "opened") + (("src", "src_lang", "heard") if words else ())]:
+        for k in [k for k in self.j if k not in ("n", "seq", "opened") + (("src", "src_lang", "heard", "at", "upto") if words else ())]:
             del self.j[k]
 
 
 class Cap:
     """A caption as it stands on the wall. band: None where it is its row's only caption; with
     three languages or more, the band it is in: the first's is the row's own caption, and the
-    one the voice says; the others' are the row's `more`."""
-    __slots__ = ("n", "row", "lang", "text", "band")
+    one the voice says; the others' are the row's `more`. kept: as its row has it (Pipeline.mend)."""
+    __slots__ = ("n", "row", "lang", "text", "band", "kept")
 
     def __init__(self, n, row, lang, text, band=None):
-        self.n, self.row, self.lang, self.text, self.band = n, row, lang, text, band
+        self.n, self.row, self.lang, self.text, self.band, self.kept = n, row, lang, text, band, text
+        row.caps.append(self)
 
     @property
     def id(self):

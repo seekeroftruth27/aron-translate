@@ -1,114 +1,85 @@
-import {plan} from './settings.js';
-// The header's lights and the names beside them: Soniox, the translator, the voice, the
-// Router and the projectors; and the cache light.
-import {$, cacheDot, deviceSel, modelSel, streamDot, ttsBox, ttsProv} from './dom.js';
-import {renderStageLat, routerSlow} from './latency.js';
+// The header's chips: one for each service whose key is in use, with a light for how it is doing. What a key does here
+// comes with the settings (plan.keys, aron/service.py); what asks only now and then (the Attendant, the voice's shorter
+// lines) is there once it has asked (scripts/costs.py used). Pointed at, a chip says what it does and how long it takes.
+import {modelSel, ttsProv} from './dom.js';
+import {routerSlow} from './latency.js';
 import {caps} from './caps.js';
-import {several} from './languages.js';
-import {micDeaf, modeByDetector, renderHearChip, translatingNow} from './mic.js';
-import {listening} from './listen.js';
-import {yamState} from './sensors.js';
-import {optText} from './record.js';
-import {webOn} from './lanes.js';
+import {issues} from './health.js';
+import {renderLanes} from './lanes.js';
+import {listening, sxModel} from './listen.js';
+import {renderPlaces} from './places.js';
+import {earLabels, plan, selectedEars} from './settings.js';
+import {engHere} from './transcript.js';
 
-export function setDot(el,state,title){
-  el.className='dot'+(state?' '+state:'');
-  el.title=title||'';
-  const pill=el.closest('.pill'); if(pill) refreshPillTip(pill);
-}
-// A light's tooltip: what the link is (data-base), each of its dots' states, and
-// the stage's averages (data-stat, from renderStageLat).
-function refreshPillTip(pill){
-  const states=[...pill.querySelectorAll('.dot')].filter(d=>!d.classList.contains('hide')).map(d=>d.title);
-  pill.title=[pill.dataset.base,...states,pill.dataset.stat].filter(Boolean).join('\n');
-}
-export function setTip(id,stat){ const el=$(id); if(!el) return; el.dataset.stat=stat||''; refreshPillTip(el); }
-export function setStreamLight(state,title){ setDot(streamDot,state,title); }
-// The same cache sample is shown in every tab, including after a reconnect.
-export function setCacheLight(sample){
-  const c=sample?.last;
-  if(!c) return setDot(cacheDot,'cache',sample?.n?'No usage reported for this call':'No translation yet');
-  const note=c.state==='hit' ? c.read+' of '+c.prompt+' prompt tokens from cache'
-    : c.state==='write' ? c.write+' tokens written to cache'
-    : c.prompt+' prompt tokens at full price';
-  setDot(cacheDot,'cache '+c.state,sample.model+' · '+note+(sample.hint?'\n'+sample.hint:''));
-}
-// ---- model names and health, for the header's lights ------------------------
-// Escapes for both text and ATTRIBUTE positions (hence the quotes) -- shared by
-// the HTML transcript export and the model-health chips below.
-const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,
-  c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-// Provider · model id, the id spelled as the API spells it (one name for a
-// model everywhere: picker, chip, log, console, pins, validation tables).
 export function nativeMode(){ return !!plan.native; }
 export function routerOn(){ return !!plan.router; }
 export function sonioxWritesAll(){ return plan.all_native ?? nativeMode(); }
-function mtChipLabel(){
-  if(nativeMode()) return 'Soniox · live translation, final segments (no LLM)'+(several()?', a stream for each language':'');
-  const model=modelSel.selectedOptions[0];
-  return model ? model.dataset.provider+' · '+model.value+(plan.hears_audio?' + audio':'')+' (cloud)' : '';
-}
-// A pinned model that has drifted, or one running far slower than its baseline,
-// is worth surfacing where the operator already looks to see what is running --
-// beside the model chip itself, rather than buried in the server console.
-function healthChips(){
-  let out='';
-  for(const p of (caps.model_pins||[]))
-    out+='<span class="pill warn" role="listitem" title="'+esc(p.detail||'')
-        +'">⚠ '+esc(p.model)+' '+esc(p.status)+'</span>';
-  for(const s of (caps.model_slow||[]))
-    out+='<span class="pill warn" role="listitem" title="Median '+s.p50+'s vs the '+s.baseline
-        +'s it was pinned at — check it has not been silently remapped.">⚠ '
-        +esc(s.model)+' slow</span>';
-  return out;
-}
-// ---- the lights ------------------------------------------------------------
-// One per link in the pipe, in the header. The stage lights (streamDot, mtDot,
-// cacheDot, ttsDot) are set where their stage acts; these name each link and set
-// the ones that follow configuration or the server: Mic, the Decision Router,
-// the projector and the web relay.
-let pipe={projectors:0,web:null};   // the outputs, as the server last said (status.outputs)
 export function voiceLabel(){ return ttsProv.selectedOptions[0]?.textContent||'Voice'; }
-function routerTip(){
-  return !caps.router ? 'Decision Router: needs an OpenAI key'
-       : routerOn() ? 'Decision Router: '+(caps.router_model||'gpt-6-luna')+' checks each line'
-                      +(several()?', one Soniox stream per supported target':'')
-       : 'Decision Router is off';
+
+// What a key is for: its name, what does it, and its trouble's name on the health light.
+const PARTS={
+  stt:{name:'Speech-to-text', does:()=>sxModel(), ill:/^stream/},
+  ear:{name:'Extra ears', does:key=>selectedEars().filter(n=>n.split('-')[0]===key).map(n=>earLabels[n]||n).join(', ')},
+  router:{name:'Decision Router', does:()=>caps.router_model, ill:/^router$/},
+  llm:{name:'Translator', does:()=>modelSel.value+(plan.hears_audio?' + audio':''), ill:/^translator$/},
+  tts:{name:'Voice', does:voiceLabel, ill:/^voice$/},
+};
+// ...and what is paid for beside them, by its line in the costs.
+const ASIDE={Punctuation:'full stops between captions', Quotations:'quotation marks', 'Voice shortener':'keeping the voice on time',
+             'Voice director':'expression tags', Verses:'the Attendant', 'Verses gate':'the Attendant'};
+const RANK=['','live','held','fallback','reconnecting','error'];
+const worse=(a,b)=>RANK.indexOf(b[0])>RANK.indexOf(a[0]) ? b : a;
+const WAITING=3;                                     // captions waiting for the translator: it is behind (aron/pipeline/pump.py)
+
+const light={}, stats={};                            // by part: [its state, what is wrong]; its averages (latency.js)
+let called={};                                       // by key: the lines it was paid for in the last few minutes
+export function setLight(part,state,text){
+  if(state||text) light[part]=[state||'',text||'']; else delete light[part];
+  renderServices();
 }
-export function renderRouterLight(){
-  $('lpRouter').classList.toggle('off',!routerOn());
-  setDot($('routerDot'),routerOn()&&listening?(routerSlow()?'held':'live'):'',routerTip());
+export function setStats(s){ Object.assign(stats,s); renderServices(); }
+export function takeCalled(v){ called=v||{}; renderServices(); }
+
+// A pinned model that has changed, or one far slower than when it was measured (as the page opened).
+function oddity(part){
+  const model=part==='llm' ? modelSel.value : part==='router' ? caps.router_model : '';
+  const pin=(caps.model_pins||[]).find(p=>p.model===model), slow=(caps.model_slow||[]).find(s=>s.model===model);
+  return pin ? model+' '+pin.status+(pin.detail?': '+pin.detail:'')
+    : slow ? model+' is slow: '+slow.p50+' s for a caption, measured at '+slow.baseline+' s' : '';
 }
-export function renderStageModels(){
-  $('routerName').textContent=caps.router_model||'gpt-6-luna';
-  $('mtName').textContent=nativeMode()?'none, fast':modelSel.value;
-  $('lpMt').dataset.base='Translator: '+mtChipLabel();
-  cacheDot.classList.toggle('hide',nativeMode());
-  // A pinned model that has drifted, or one running far slower than its
-  // baseline, lights up beside the translator's own light.
-  $('mtHealth').innerHTML=healthChips();
-  $('lpTts').classList.toggle('hide',!caps.tts);
-  $('lpTts').classList.toggle('off',!ttsBox.checked);
-  $('lpTts').dataset.base='Voice: '+voiceLabel();
-  $('ttsName').textContent=voiceLabel();
-  renderLights();
-  renderStageLat();
+/** How a part is doing: [state, what is wrong]. */
+function how(part){
+  const {ill}=PARTS[part], odd=oddity(part), wrong=ill && issues().find(i=>ill.test(i.key));
+  let now=light[part]||['',''];
+  if(part==='router' && listening) now=routerSlow() ? ['held','often too late'] : ['live',''];
+  if(odd) now=worse(now,['held',odd]);
+  return wrong ? worse(now,[wrong.level==='error'?'error':'held',wrong.text]) : now;
 }
-// Mic: listening, muted, or not. Projector: any projector page polling the
-// caption store, on any machine. Web: shown only while Web captions is on, lit
-// by how the server's last relay to the site went.
-export function renderLights(){
-  renderHearChip();
-  const held=!translatingNow(), deaf=micDeaf();
-  setDot($('micDot'),!listening?'':deaf?'fallback':held?'held':'live',
-    (!listening?'Not listening':held?(modeByDetector==='prayer'?'Muted for prayer by Gate prayer':modeByDetector?'Muted for music by Gate music':'Muted'):'Hearing '+(optText(deviceSel)||'the default device'))
-    +'\nMusic detector: '+(yamState==='ready'?'ready':yamState==='error'?'unavailable':'loading')+(deaf?'\n'+deaf:''));
-  const n=pipe.projectors||0;
-  $('lpProj').classList.toggle('off',!n);
-  setDot($('projDot'),n?'live':'',n?n+' projector page'+(n===1?'':'s')+' open':'No projector page is open');
-  const web=webOn(), w=pipe.web;
-  $('lpWeb').classList.toggle('hide',!web);
-  if(web) setDot($('webDot'),!w?'':w.ok?'live':'error',
-    !w?'Nothing sent yet':w.ok?'Reaching your site':'Failing: '+w.err);
+const chips=[...document.querySelectorAll('.lights .pill')];
+export function renderServices(){
+  const keys=plan.keys||{}, on=listening||!!engHere?.listening;
+  for(const chip of chips){
+    const key=chip.dataset.service, parts=keys[key]||[];
+    const aside=[...new Set((on&&called[key]||[]).map(line=>ASIDE[line]).filter(Boolean))];
+    chip.classList.toggle('hide',!parts.length && !aside.length);
+    const each=parts.map(p=>[p,how(p)]), [dot,late]=[chip.querySelector('.dot'),chip.querySelector('.lq')];
+    let [state]=each.reduce((a,[,b])=>worse(a,b),['','']);
+    if(!state && called[key] && !parts.some(p=>p in light)) state='live';       // an ear, another window's service: that it is paid for says that it works
+    if(state==='live' && !on) state='';                                         // a call that was out at Stop has answered since
+    const cls=('dot '+state).trim();
+    if(dot.className!==cls) dot.className=cls;
+    const waiting=parts.includes('llm')&&engHere?.waiting||0, text=waiting>=WAITING ? waiting+' waiting' : '';
+    if(late.textContent!==text) late.textContent=text;
+    const title=[...each.map(([p,[s,why]])=>[PARTS[p].name+': '+PARTS[p].does(key), s!=='live'&&why, stats[p]].filter(Boolean).join(' · ')),
+                 aside.length ? (parts.length?'Also: ':'Used for: ')+aside.join(', ') : ''].filter(Boolean).join('\n');
+    if(chip.title!==title) chip.title=title;
+  }
 }
-export function takePipe(p){ pipe=p; renderLights(); }
+
+// ---- the outputs, as the server last said (status.outputs) -----------------------------
+export let pipe={projectors:0,screens:{},web:null};
+export function takePipe(p){
+  const says=x=>JSON.stringify([x.screens,x.web?.ok]), moved=says(pipe)!==says(p);
+  pipe=p;
+  if(moved){ renderLanes(); renderPlaces(); }           // a tag says whether its language gets there
+}

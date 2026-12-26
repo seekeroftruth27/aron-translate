@@ -23,33 +23,116 @@ The browser captures and plays audio. The local Python engine coordinates
 recognition, translation, caption delivery and speech synthesis. A Soniox key
 is enough to get started.
 
+## Áron Lite
+
+Beside the **full version**, which the rest of this README describes, there is **Áron Lite**: one page, two
+languages, and most choices already made, over the same engine. To open it, put `CT_LITE=1` in `.env` and
+[start Áron](#run-it) again. With no `.env` yet, make one with only that line in it.
+
+1. If it has no key yet, your browser asks for the keys: Soniox's, and OpenAI's if you have one. Each is
+   tried, then kept in `.env` on this computer.
+2. Choose the two languages and the microphone, and press **Start**.
+3. Press **Screen**, move that window to the projector, and double-click it to fill the screen.
+
+What Áron Lite decides by itself:
+
+- **Which way to translate.** Whichever of the two languages is spoken, the other goes on the screen.
+  When a guest speaks a third, the first of the two does.
+- **Who translates.** Soniox, with its v6 recognizer. The
+  [Decision Router](#catching-mis-hears--the-decision-router-and-extra-ears-optional) checks every line:
+  `gpt-6.1-terra` does the doubtful ones again and `gpt-6.2-sol` takes out stray full stops where two
+  captions meet, both on the standard tier. Without an OpenAI key, Soniox's translation is shown as it
+  comes.
+- **When to listen.** A song mutes the microphone and speech brings it back (Gate music, on Tight).
+- **How far behind the voice speaks.** It begins each sentence about 10 seconds after the speaker did: long
+  enough to have most sentences whole before it reads them, and the distance stays the same.
+  `CT_VOICE_DELAY_S` in `.env` changes it.
+- **What to keep.** Every service: its transcript, its session record, and what the voice said, written to
+  the `recordings` folder as the service goes on.
+
+What it leaves to you: the microphone (which one, its gain, and Auto, On or Muted); the voice, who
+reads and where it plays; three lines on the screen or two larger ones; whether music mutes the
+microphone, and whether a room praying aloud does; and, once `.env` has your
+[website](#on-the-web--captions-live-voice-and-an-archive-optional), captions and voice there. A picture
+behind the captions and a dark strip under them are set in `.env` (`CT_PROJECTOR_WALLPAPER`,
+`CT_PROJECTOR_STRIP`).
+
+It has no third language to add, no other translators, no extra ears, no voice cloning, no
+ProPresenter and no YouTube captions. The two versions keep their settings apart, so you can go from one
+to the other and back.
+
 ## Up to five targets
 
 **Original** shows what was heard. With EN and ES selected, Romanian speech gets
 both English and Spanish captions. English speech gets only Spanish captions.
 
 Each target language is a **tag** beside the transcript (EN, RO, ES…), up to five. The
-**+** under the tags adds one; **Remove** in its settings takes it away. For more than five,
+**+** under the tags adds one, and the **×** on a tag takes it away. For more than five,
 caption the rest on a second computer. Everything is one page in one browser tab, listening to one
-microphone: the languages share what is heard, the translator, Soniox, the pace, the wall, the
-voice in the room and the Gates (all in Settings), and each language has its own column and its
-own outputs.
+microphone: the languages share what is heard, the translator, Soniox, the pace and the Gates (all in
+Settings), and each language has its own column and its own places to go.
 
-- **The tag picked** shows its language's column beside the Original. A row spoken in that
-  language has nothing for it: its cell rests, and while that language is being spoken its
-  column says so. The tag of the language being spoken says *source*; the one the room's voice is
-  saying says *voice*.
-- **Each language's header** opens its own **Projector** (`/projector?lang=es`, that language
-  alone) and turns its **Website** captions and its **Speech on phones** on and off. Its
-  **settings** have the projector's address to copy (for another computer, or a browser source in
-  OBS or ProPresenter), the same two switches, and Remove. A language added starts with its
-  website off: turn on what it needs.
-- **Speech on phones** for a language comes from the room's voice when it is saying that
-  language, and is otherwise spoken for the phones alone, each caption whole (it costs voice
-  characters, one clip per caption). It needs a voice (an ElevenLabs or Soniox key) and the
-  website.
+- **The tag picked** shows its language's column beside the Original. The tag of the language being spoken
+  is dashed. A row spoken in that language needs no translation.
+- **A row is a packet of the voice**: what it says in one breath, a sentence as a rule, and a part of one where a
+  long sentence is due before its end. On its left stand exactly the words that its right side translates. Every
+  language cuts the speaker's sentences in its own places, so under another tag the same words may be in other rows.
+  Words that still wait for their translation are a little dim. **♪** is at the row being said, and **▶** says it
+  again. A language that is not spoken has the same kind of rows.
+- **The three glyphs on a tag** say where its language goes: a projector, the phones, an output of this
+  computer. Each is filled with gold while the language gets there: the projector's window is open, the
+  website answers, Speak is on and the output is plugged in. An outline means that it should get there and
+  does not, a faint one that it is not meant to.
+- **A ⚠ on a tag** means that the language is translated or spoken, and paid for, and nobody gets it. Its
+  tooltip says why, and so does the top of its column.
 
-Choose a translation mode in Settings.
+### Where each language goes
+
+Three tables in Settings say it. A change counts from the next caption, and opens no new stream.
+
+**Projector.** Every projector is a window with a port of its own, and a row here: `5000` is the first, and
+**+ 5001** adds the next, five at most. Beside its port are the languages it shows. The **+** there adds one,
+and the **×** on a language takes it off. Two at most:
+
+- *One language* is shown whenever another is being spoken. While it is the one being spoken, that projector
+  is empty.
+- *Two languages* take turns: the one that is not being spoken is shown. When a guest speaks a third, it is
+  the first of the two. There is never more than one language on a projector at a time.
+- Click a port, or **Project**, to open its window. Another computer opens it by address,
+  `http://<this computer>:5001`, once `CT_LAN=1` is in `.env`: Settings shows the addresses.
+- `http://localhost:5000/projector?lang=es` shows Spanish alone wherever the table has it, and also as it is
+  said: for OBS, or a screen for people who cannot hear.
+- **ProPresenter** has a row too where `.env` names one of its Messages. **YouTube** takes the one
+  language of `CT_YOUTUBE_LANG`.
+
+**Online.** **Text** puts a language's captions on the website, and **Speech** lets those phones listen to it
+as well. Whoever reads the language being spoken sees the speaker's own words there, so somebody who
+cannot hear can follow the whole service. That costs nothing.
+
+- A phone shows one language, its reader's, with a button for each: the phone's own when the service has it,
+  otherwise the first one, and a pick is remembered. The website's `config.php` can list the languages and
+  those with speech, so the buttons are there before the service starts (`web/captions/README.md`, *Several
+  languages*).
+- The speech is the voice in the room where that says the same caption. Otherwise it is made for the phones
+  alone, a clip a caption, which costs voice characters. It needs a voice (an ElevenLabs or Soniox key).
+
+**Voice.** Each language is spoken on the output chosen beside it, out of all that this computer has. An audio
+interface with several outputs shows a line for each. **▶** plays two notes there, to hear which one it is.
+
+- *Default* is the output this computer uses for everything else, named in the menu. *None*: the language is
+  not spoken in the room.
+- Two languages on one output take turns, as on a projector. On two outputs they are spoken at the same
+  time, each as far behind the speaker as it needs to be.
+- An output that is not plugged in keeps its place and stays silent. Nothing else takes over for it, since
+  that could be the room's loudspeakers.
+
+A language you add takes turns with the first one, on the first projector and its output. A third goes
+nowhere until you say so, and its tag warns. It goes to the website where another language does already.
+One that a phone asked for is for the phones alone. A language taken away and put back is where it was.
+
+### How the languages are translated
+
+**Settings › Translator** has the choice of who translates:
 
 - **A Model** shares a single recognition stream across targets. Each translation has
   its own context. A slow translation leaves the others free to continue.
@@ -64,22 +147,13 @@ Choose a translation mode in Settings.
 - **The Decision Router** uses the same streams and sends doubtful captions to the Model, in
   their language; it checks each language's lines. A language Soniox does not write keeps its
   translator lane.
-- Under **none, fast** and the Router, a caption sits beside the row its last word was said in.
-  Each stream cuts its own segments, so two can share a row. The **Pace** is greyed out, as with one
-  or two languages: Soniox's segments set the captions. With a language Soniox does not write it
-  is used for that one alone.
-- **The room's voice, ProPresenter and YouTube** use the first target in tag order
-  after skipping the language being spoken. Choose a voice that supports that target.
-- **The main wall** (the Project button) stacks the translations in bands, with the
-  first target at the bottom. **Settings › 3 Wall › Bands** limits how many appear.
-  Use `/projector?band=2` for a specific band or a tag's projector for one language.
-- **Phones** (On the web) show one language, the reader's, with a button for each: the phone's
-  own when the service has it, otherwise the first one, and a pick is remembered. The website's
-  `config.php` can list the languages and those with Listen, so the buttons are there before the
-  service starts (`web/captions/README.md`, *Several languages*).
+- Under **none, fast** and the Router the **Pace** is greyed out, as with one or two languages: Soniox's
+  segments set the captions, and each stream cuts its own. With a language Soniox does not write it
+  is used for that one alone. All the streams agree on when each word was said, so Áron knows which
+  words a caption was made of (`aron/pipeline/packets.py`).
 
 **Any of this may change in the middle of a service,** and of a sentence: a language added or taken
-away, the Model, the Decision Router, the recognizer, the input, another window taking over.
+away, the Model, the Decision Router, the input, another window taking over.
 Whoever makes a language's captions next goes on from the last word captioned. Changing the
 languages may make one sentence of the Original, or of the room's voice, come again for the new
 one. When another window takes the service over, what was said in the last two seconds or so is
@@ -96,21 +170,21 @@ dropped.
 ## Architecture
 
 Áron is one server process and the browser pages it serves, on one computer. **The server**
-holds the service's state, makes every decision and feeds every output. **The operator page**
-shows that state, sends commands, captures the microphone, plays the voice and runs the audio
-detectors. **Other views**, such as the projector, only show. The design is
+holds the service's state, listens for music, a praying room and who speaks, makes every
+decision and feeds every output. **The operator page** shows that state, sends commands, captures
+the microphone and plays the voice. **Other views**, such as the projector, only show. The design is
 [V3-DESIGN.md](V3-DESIGN.md), the reasons for it [docs/v3-notes.md](docs/v3-notes.md).
 
 ```
  operator page                                      projector, other views
- screen · buttons · mic · voice player · detectors          (read only)
-    │ audio          │ commands,   ▲ events                     ▲ events
-    │                │ readings    │                            │
+ screen · buttons · mic · voice player                      (read only)
+    │ audio          │ commands    ▲ events                     ▲ events
+    │                │             │                            │
 ════╪════════════════╪═════════════╪════════════════════════════╪═══ server
     ▼                ▼             │                            │
-/stt-stream         /ws ───────────┴────────────────────────────┘
-    │                │                       ▲
-    ▼                ▼                       │
+/stt-stream ─► detectors  /ws ─────┴────────────────────────────┘
+    │           │    │                       ▲
+    ▼           ▼    ▼                       │
  Soniox ─► input queue ─► ENGINE ─ events ─► HUB ─► outputs: wall · web text ·
                │            │  ▲                    web audio · ProPresenter ·
                ▼    effects ▼  │ answers            YouTube · session record
@@ -118,19 +192,21 @@ detectors. **Other views**, such as the projector, only show. The design is
 ```
 
 - **The engine** (`aron/engine.py`) is one thread with one input queue. Soniox's words, the
-  page's commands and detector readings, and the workers' answers all pass through it, one
+  page's commands, the detectors' readings and the workers' answers all pass through it, one
   at a time. Its decisions do no I/O and read no clock of their own: cutting, the Router flow,
-  quotation marks, seams, direction and the translator pump (`aron/pipeline/`), and the Mic
+  quotation marks, seams, joins, direction and the translator pump (`aron/pipeline/`), and the Mic
   and its Gates (`aron/mic.py`). So any service can be replayed exactly from its journal.
+- **The detectors** (`aron/sound.py`) hear what the page sends Soniox and tell the engine of music,
+  a praying room and whose voice it is. Their two models run on numpy (`aron/net.py`), on this computer.
 - **The channel** (`/ws`, `aron/channel.py`) is one socket a page. The server numbers every
   change, and a page that reconnects catches up from where it was. The page sends small,
   named commands; each is acknowledged.
 - **Each output** (`aron/outputs/`: the wall, the website's text and clips, ProPresenter,
   YouTube) has its own queue, worker and health, so a slow one delays no other. The projector
   reads the wall from a socket of its own.
-- **The voice**: the server cuts the translation into clips (`scripts/voice_clauses.py`),
-  their audio comes down the page's socket, and the page's player paces them in the room
-  (`app/static/operator/player.js`).
+- **The voice**: the server cuts the translation into clips (`scripts/voice_clauses.py`) and
+  says when each is spoken, how fast, and which to leave out (`aron/pace.py`). Their audio comes
+  down the page's socket, and the page plays it (`app/static/shared/player.js`).
 - **The session record, its journal and the settings** are kept by the server, beside the
   recordings (`aron/record.py`, `aron/journal.py`, `aron/settings.py`). A settings change
   shows in every window at once.
@@ -139,6 +215,9 @@ detectors. **Other views**, such as the projector, only show. The design is
 - `app/server.py` starts it all and holds the routes. `app/index.html` with
   `app/static/operator/` is the operator page, as ES modules with no build step;
   `app/projector.html` with `app/static/projector/` is the projector.
+- **Áron Lite** is another operator page over the same engine: `app/lite.html` with
+  `app/static/lite/`, and `aron/lite.py`, which holds the choices it makes. The microphone, the
+  player and the channel are the same modules for both (`app/static/shared/`).
 - `Start Church Translate.bat` — one-click Windows launcher: builds a small Python env on
   first run, prompts for the API keys, and opens the browser.
 
@@ -231,20 +310,39 @@ Two accuracy features sit around the translator, both off the hot path, both
 aimed at the same failure: Soniox mishearing a word in a way that changes the
 meaning. Neither slows the normal pipeline — it never waits on them.
 
-**The Decision Router.** With it on (Settings › Translate, under the **Model**
+**The Decision Router.** With it on (Settings › Translator, under the **Model**
 menu), one translator (whichever the **Model** menu names)
 does the captioning, and a fast check reads each finished segment and only
 *sends on* the doubtful ones — a likely mis-hearing, a shaky translation, or a
 cuss word — for a closer look, keeping Soniox's own reading for the rest. Each
 caption carries a small **router chip** and a who-translated label so the
-operator can see what happened, and the check's own latency shows in its light's
-tooltip and the Diagnostics waterfall. Soniox's own segments set the captions
+operator can see what happened, and the check's own latency shows in the tooltip of
+**OpenAI**'s chip at the top and in the Diagnostics waterfall. Soniox's own segments set the captions
 while it is on, so Pace is not used. The offensive-words check is narrowed to actual
 swearing — Bible and preaching language passes (on a whole sermon it sent on
 ~16% of segments, down from ~24% when it flagged anything sensitive). The whole
 check runs under one deadline (`CT_ROUTER_TIMEOUT_MS`, default 1200 ms); past
 it, Soniox's text stands. `CT_ROUTER_MODEL` can pin the checker to a model other
 than the caption's.
+
+**Stray full stops.** With the Decision Router on, the place where two captions
+meet is checked too. Soniox ends a sentence wherever the preacher pauses, so one
+is often cut in two: "Let us do this. With all our hearts,". Every caption still
+goes up at once. Then `gpt-6-luna` looks at how it joins the one before, and where
+she doubts the mark, `gpt-6.2-sol` decides: a comma, no mark, or it stays. A
+quotation closed at a pause is closed where the quoted words end. Only marks and
+first letters change, on the wall, the website, in the transcript, and in what the
+translator is told was said; half of the changes come within 2 seconds of the
+caption, nine in ten within 4. The voice says the clip as it was, and ProPresenter
+keeps the text it was sent. It works in every language Soniox writes, with that
+language's own marks («…», 。, ।, ؟), except Thai, which is written without full
+stops. It costs about $0.25–0.40 an hour in English and Romanian and $0.50–0.80 in
+the others. It has no setting of its own: `CT_JOIN_JUDGE=off` in `.env` turns it
+off. On three recordings it had not met, a blind judge (a language model that saw
+only the two texts) preferred 94 of the 106 passages it changed, and real mistakes
+in them went from 87 to 8 (`validation/results/2026-12-23-caption-joins/`). In the
+other languages, on three sermons, 802 of 878 passages read better, and real
+mistakes went from 782 to 33 (`validation/results/2026-12-24-joins-every-language/`).
 
 **Extra ears.** Alongside Soniox, up to three more realtime recognizers can hear
 the same audio — ElevenLabs, OpenAI, and Gemini Live — not to caption, but as
@@ -266,33 +364,34 @@ covered step by step — with the measured trade-offs — in
 
 ## What it costs
 
-The **≈ $** at the end of the lights is this server run's estimated spend across
+The **≈ $** at the top is this server run's estimated spend across
 every API, at the list prices in `config/prices.json` (hover for the
 breakdown). Token counts are the providers' own; audio and characters are what
 was sent. Rough hourly costs: Soniox speech-to-text $0.12, Soniox voice $0.70,
 a cached `gpt-6-sol` (fast) caption ~$0.002, ears $0.39–1.02 each. Prompt
-caching is on for every translator (the translator's hollow second light shows
-it per caption).
+caching is on for every translator (Diagnostics shows it for the last caption, and how
+often it was hit).
 
 ## Run it
 
-You need Python 3.9+ and a **Soniox** key, which alone covers speech-to-text,
-translation (Soniox's own, the **none, fast** model) and spoken output. Add an
-LLM key (Anthropic, OpenAI, Google or xAI) for better translation, and an
-OpenAI key for the Decision Router. Start here if you are new: [`QUICKSTART.pdf`](QUICKSTART.pdf).
+You need a **Soniox** key, which alone covers speech-to-text, translation
+(Soniox's own, the **none, fast** model) and spoken output. Add an LLM key
+(Anthropic, OpenAI, Google or xAI) for better translation, and an OpenAI key for
+the Decision Router. Start here if you are new: [`QUICKSTART.pdf`](QUICKSTART.pdf).
 
-**Windows (one click).** Double-click **`Start Church Translate.bat`**. The first
-run builds a tiny native-Windows Python env, asks for your API keys (saved to
-`.env`), and opens the browser. Later launches start instantly.
+**Windows (download).** Get the `.exe` from the
+[latest release](https://github.com/seekeroftruth27/aron-translate/releases/latest) and
+double-click it. It is named for its version (`aron-3.2.0.exe`; up to 3.1.2 it was
+`church-translate.exe`). Put a newer one in the same folder: your keys, settings and
+recordings are there. Áron does not read its own name, so you may rename the file.
 
-**Linux (download).** Get `church-translate-linux-x86_64.tar.gz` (most PCs) or
-`church-translate-linux-arm64.tar.gz` (Raspberry Pi 4/5 and other 64-bit ARM)
-from the [latest release](https://github.com/seekeroftruth27/aron-translate/releases/latest),
-then:
+**Linux (download).** From the same page get `aron-3.2.0-linux-x86_64.tar.gz` (most
+PCs) or `aron-3.2.0-linux-arm64.tar.gz` (Raspberry Pi 4/5 and other 64-bit ARM), with
+the number of the version there, then:
 
 ```bash
-tar -xzf church-translate-linux-x86_64.tar.gz
-./church-translate
+tar -xzf aron-3.2.0-linux-x86_64.tar.gz
+./aron
 ```
 
 The first run asks for your Soniox key in the terminal and saves it in a `.env`
@@ -300,6 +399,11 @@ beside the program; it then opens the browser. It needs glibc 2.35 or newer
 (Ubuntu 22.04+, Debian 12+, Raspberry Pi OS Bookworm+, Fedora 36+). To check a
 download, `sha256sum -c SHA256SUMS --ignore-missing` against the release's
 `SHA256SUMS`.
+
+**Windows (from source).** Install Python 3.12, then double-click
+**`Start Church Translate.bat`**. The first run builds a tiny native-Windows Python
+env, asks for your API keys (saved to `.env`), and opens the browser. Later launches
+start instantly.
 
 **Linux / macOS (from source).** You need Python 3.9+ with `venv` (on
 Debian/Ubuntu/Raspberry Pi OS: `sudo apt install python3-venv`). Copy
@@ -319,10 +423,15 @@ The same three lines work on Windows from source, with
 Then open **http://localhost:5000**, pick a target language, click **Start**,
 and talk. First-time setup and operator tuning: **[QUICKSTART.md](QUICKSTART.md)**.
 
+**The chips at the top** are the services whose keys are in use, no others: Soniox, and what the settings add
+to it (`Service.keys` in `aron/service.py`). A service that is asked only now and then, as Anthropic is for shorter
+lines when the voice is behind, is there for the minutes it is (`scripts/costs.py`). Grey is idle, green
+works, amber is slow or in trouble, red is broken. Point at one for what it does and how long that takes.
+
 **The health light.** Beside the name, one light appears when anything is wrong anywhere in the
 pipe (`aron/health.py`): the input gone silent, Soniox's stream lost, the voice or the translator
 failing, an output not getting captions through, the recording full, nothing captioned for 20
-minutes, another Áron open. Each part says what it sees and the page adds what only it can (the
+minutes, a Gate's detector silent, another Áron open. Each part says what it sees and the page adds what only it can (the
 link to the server, the microphone, playing the voice); a click lists them with what to do.
 
 **One Áron at a time.** Two copies would both hear, speak and caption (`aron/instances.py`). Only
@@ -337,9 +446,113 @@ listening at once is red on the light. `CT_INSTANCES=0` turns the looking off.
 makes no caption does not count), after twenty minutes of an input dead flat, or when Soniox ends
 its stream at its five-hour limit with nothing captioned for an hour.
 
-## Speaking in the speaker's own voice (optional)
+## Settings, in detail
 
-**Capture voice** records a 30-second reference take and speaks the translation
+The page says a few words about each setting: what it gains, what it costs, or when to use it. This is the rest.
+
+**Mic**
+
+- **Gain** boosts a quiet input before anything listens to it. Raise it if the level bar barely moves.
+- **Gate music** mutes the Mic while music plays and puts it back on for speech. A click on the Mic makes it
+  yours until you tap **Auto**. Under it, **Talk over music**: *Tight* mutes for any music; *Loose* keeps the
+  Mic on for someone talking over soft music, and still mutes for songs and for music with drums. *Loose* has
+  learnt from one church's services so far.
+- **Gate prayer** mutes the Mic while many voices pray aloud at once. It is measured from the sound itself,
+  and was tuned on one service so far.
+- **Keyboard shortcuts** are off, because Áron shares its keyboard with whatever else runs the service: a KVM
+  switch, a presenter remote, a control deck. On, Space starts and stops listening, 1 puts the Mic on, 2 mutes
+  it, 3 hands it back to Auto, W clears the wall, H downloads the transcript and A the spoken audio. Esc closes
+  a panel either way.
+
+**Speech-to-text**
+
+- **Recognizer:** Soniox's real-time model, `stt-rt-v6`. `CT_SONIOX_MODEL` in `.env` can name another one to
+  try, and then there is a menu.
+- **Spoken language:** Soniox finds out by itself which of its 60 languages is being spoken. The languages on
+  the page, two or more, are its hints.
+- **Pace** is how many words go into a caption: *Pronto* about 3–7, *Moderato* 7–10, *Lento* 10–14. Fewer reach
+  the wall sooner; more give the translator context. Under the Decision Router and **none, fast**, Soniox's own
+  segments set it instead, except for a language Soniox does not write.
+- **Extra ears** listen beside Soniox, to catch misheard words. Each needs a key of its own and, once ticked, is
+  billed for the whole service ([more](#catching-mis-hears--the-decision-router-and-extra-ears-optional)).
+
+**Translator**
+
+| Model | | $ per million tokens, in / out |
+|---|---|---|
+| **none, fast** | Soniox's own translation. The fastest and cheapest, but it takes idioms literally. | |
+| `claude-haiku-4-5` | Fast and reliable: the default with an Anthropic key. | 1 / 5 |
+| `claude-haiku-5-5` | A tenth of the price, a little slower and weaker on misheard words. | 0.10 / 0.50 |
+| `claude-sonnet-5-5` | Strong with context (who "they" is), about as fast as `gpt-6-sol`. | 2 / 10 |
+| `gpt-6-sol` | Among the best at mending a misheard word. | 2 / 10 |
+| `gpt-6.2-sol` | As good as `gpt-6-sol` for about 30% less, since its cached input costs half; about 0.1 s slower. | 2 / 10 |
+| `gpt-6.1-terra` | `gpt-6-sol`'s quality at half the price, about 0.1 s slower. | 1 / 5 |
+| `gpt-6-luna` | OpenAI's fastest and cheapest. Sol and Terra translate better. | 0.10 / 0.50 |
+| `gemini-3.6-flash` + audio | Also hears each line's audio, to catch misheard words. Falls back to `gpt-6-sol` on the text when it is slow. Offered with `CT_GEMINI_AUDIO`. | 0.75 / 3.75 |
+
+OpenAI's **fast tier** is the same model at twice the price, 0.2 to 0.25 s sooner a caption (Terra a little less).
+The prices are in `config/prices.json`.
+
+- **Decision Router:** `gpt-6-luna` checks each line and only the doubtful ones go to the Model, so most
+  captions come at Soniox's speed and cost. `gpt-6.2-sol` takes out full stops that fall in mid-sentence. A
+  language Soniox does not write goes to the Model line by line, all of it.
+
+**Voice**
+
+- **Output:** which language is spoken where ([more](#where-each-language-goes)).
+- **Sentence wait** (6–12 s) is the longest the voice waits for the end of a sentence, counted from its first
+  word. A sentence still going by then is begun at a comma. A longer wait lets it read more of them whole: nine
+  in ten have ended within 12 s, six in ten within 6 s.
+- **Steady delay:** what happens to a sentence that ends early. Off, it is read as soon as the voice is free, so
+  the voice comes close behind the speaker, and then falls silent while the next long sentence is on its way.
+  On, every sentence starts one Sentence wait after its first word, so the distance stays the same. Over seven
+  recorded services, silences longer than 4 s were 23% fewer at a 12 s wait, for about 1.5 s more delay, and
+  17% fewer at 9 s, for 0.2 s (`validation/results/2026-12-25-steady-delay/`). Áron Lite always has it on, at 10 s.
+- **When behind** is for a speaker the voice cannot keep up with, in English from about 180 words a minute. Once
+  a sentence would start 6 s over the Sentence wait, the voice reads a little faster, 1.2x at most. With
+  *Summarize*, long sentences are then said with words cut, their meaning, Bible verses and negations kept
+  (Claude Sonnet 5.5, or `gpt-6.1-terra` without an Anthropic key), and from 12 s over, those that matter little
+  are dropped (`gpt-6-luna` judges, with an OpenAI key). *Drop filler* does only the second. Whichever is picked,
+  a sentence that would start 30 s over is dropped, and *Drop at 30 s late* does only that. The captions, the
+  recording and the website keep every word.
+- **Expression tags:** a small model of its own (Claude Haiku 5.5, or `gpt-6-luna` without an Anthropic key)
+  marks each clip for the voice: a tag such as `[earnestly]` where a sentence begins, a word or two in capitals, a
+  pause. It never changes a word. It needs about 2 s a clip, so the voice then waits at least 8 s.
+- **Voice cloning** and **Neutral accent** have [a section of their own](#voice-cloning-speaking-in-the-speakers-own-voice-optional).
+- **Voiceprint match:** Áron knows a speaker by a voiceprint (CAM++), made when their voice is captured, or with
+  **Learn a speaker**: up to 30 s of one person, without music. Settings names them there while
+  they speak. With the switch on, they are also spoken in the voice chosen for them in the table, whose name then
+  stands under the buttons, and everyone else in the voice picked above; with none chosen, they are only named. It needs about 12 s of speech to be
+  sure, and lets go as soon as someone else speaks, or after a song. The model, the voiceprints and the table
+  stay on this computer.
+- **Record speech** keeps what the voice said ([more](#keeping-the-service-audio--timed-transcript)).
+
+**Projector**
+
+- **Port:** which language is on which projector ([more](#where-each-language-goes)).
+- **Typing** is how fast a sentence types itself out: slower is easier to read, and later. **Hold** is how long a
+  line stays before it scrolls, **Lines** how many there are (two are a little larger), and **Bright** how many
+  sentences stay bright while the older ones dim.
+- **ProPresenter** is a row of that table with `CT_PROPRESENTER_URL` and `CT_PROPRESENTER_MESSAGE` in
+  `.env` ([more](#projecting-to-propresenter-optional)).
+- **Attendant** names the Bible verse quoted or read, in a pill at the top of the page: amber when it is
+  mentioned, green while it is read. Nothing of it goes on the projector
+  ([more](#the-attendant--which-verse-is-in-focus-experimental-optional)).
+
+**Online**
+
+- **Text** and **Speech:** which languages the website has ([more](#where-each-language-goes)).
+- **Languages on request:** the website's page gets a **More languages** menu. A request shows under the language
+  tags: a click adds it, with its captions on the website, and its × turns it down until Clear. It needs this
+  version's files on the website (`web/captions`).
+- **Add them without asking** is for a service nobody is watching over: a language joins by itself, five at most,
+  and leaves when no phone has read it for ten minutes.
+- **YouTube captions:** the time the stream started, and then the captions (`.srt`) or the spoken translation
+  (`.mp3`) for the replay ([more](#youtube-captions--live-and-for-the-replay-optional)).
+
+## Voice cloning: speaking in the speaker's own voice (optional)
+
+**Settings › Voice › Voice cloning** records a 30-second take and speaks the translation
 in that voice — including in languages the speaker doesn't know. A voice
 captured in English will speak Romanian, Spanish or Korean at the same latency
 as a built-in voice. Available on either speech backend, but they do not offer
@@ -362,7 +575,8 @@ pronunciation in the current target language, and the remix is kept in place of
 the raw clone. **Strength** (light / medium / strong) is how far the remix may
 travel from the recording — both ends are failure modes, since light leaves the
 accent in and strong can stop sounding like the speaker at all. It is not
-deterministic: if a take lands wrong, recapture and try the next step up. If the
+deterministic: if a take lands wrong, recapture and try the next step up. ElevenLabs
+v4 already drops much of an accent by itself, so try it without first. If the
 accent pass fails, the plain clone is kept rather than the take being thrown
 away, and the app says so.
 
@@ -394,7 +608,7 @@ Do it at **soundcheck**, not mid-service:
 
 ## The session record (for looking back after a service)
 
-At the first **Start listening**, the engine assigns a session ID. It records
+At the first **Start**, the engine assigns a session ID. It records
 transcript rows, edits, settings, service events and measurements. The browser
 reports device names, stalls and local errors. When disk saving is enabled the
 engine writes to `recordings/session-<date>_<time>/` every five seconds and at
@@ -404,39 +618,40 @@ The folder holds two files: `session.json` (the data) and `session.html`, a
 page that opens from disk and shows:
 
 - **Setup**: every setting as it stood when listening started (languages, Pace,
-  cut rule, Decision Router, extra ears, Wait for ears, translator, wall, voice, …),
+  cut rule, Decision Router, join judge, extra ears, Wait for ears, translator, wall, voice, …),
   and the model ids in use (Soniox STT, each extra ear's model, the Decision
   Router's model, translator default and hearing fallback, pins, median latency, usage,
   estimated spend).
 - **Changes**: every setting changed after that, with the time and the old and
   new value; listening started/stopped, service mode switches, and Clear.
-- **Transcript**: every row (Clear empties the screen, not the record), with
-  the time it was sealed, the source language, what each extra ear heard
+- **Transcript**: every row (Clear empties the screen, not the record; rows that share a
+  caption are one line), with the time it was sealed, the source language, what each extra ear heard
   (tagged *sent* where the translator was given that reading), the caption,
   and its tags: who translated it (Soniox or the model id), why the Decision Router
   sent it on (translation / misheard / sensitive) with its scores and check time,
-  Soniox's own English when a model replaced it, the voice tag the translator
+  Soniox's own English when a model replaced it, what was mended where it meets
+  the caption before (and the text as it first went up), the voice tag the translator
   added, a hand edit (time and the text before), errors, and the timings:
   spoken → shown, sealed → shown, translator time. Filters show only the
-  Decision Router's rows, the model's rows, rows with an ear's reading, edits or
-  errors, and the settings changes appear in line at their time.
+  Decision Router's rows, the model's rows, rows with an ear's reading, mended
+  joins, edits or errors, and the settings changes appear in line at their time.
 - **Event log**: the Diagnostics log for the whole session, with the server's
   own warnings in among it: a reply that copied the Decision Router's clue
   (Soniox's English, sent with a doubted segment) had the clue cut out before
   anything showed or spoke it.
 
-**Download › Session record** (or `H`) downloads the same `session.html`. A speech recording's
+**Download › Session record** downloads the same `session.html`. A speech recording's
 save and its `.zip` carry both files too. `CT_SESSION_SAVE=0` stops the
 writing to disk; the download still works.
 
 ## Keeping the service (audio + timed transcript)
 
 Every clip the app speaks is kept as it is generated, so the whole service can
-be saved off afterwards. **Download › Spoken audio** (or `A`) downloads one `.zip`:
+be saved off afterwards. **Download › Spoken audio** downloads one `.zip`:
 
 | file | what it is |
 | --- | --- |
-| `audio.mp3` | the spoken translation, whole service, one file |
+| `audio.mp3` | the spoken translation, whole service, one file (two languages spoken at once, on two outputs: a set of these files for each, `audio-en.mp3`, `audio-es.mp3`) |
 | `captions.srt` / `.vtt` | the same words as subtitles, timed to that mp3 |
 | `segments.json` | every clip: its text, the source line it came from, where it sits in the mp3 (seconds *and* byte offset), and the wall-clock time it was spoken |
 | `transcript.html` | source beside translation, with both clocks |
@@ -458,22 +673,22 @@ are `CT_RECORD*` in `.env` (see `.env.example`).
 
 ## On the web — captions, live voice, and an archive (optional)
 
-The service doesn't have to stay in the room. Turn on **Website** in a language's header (beside
-the transcript) and each finalized translation in that language is streamed to a page on **your own web host**, so people
+The service doesn't have to stay in the room. Turn on a language's **Text** in **Settings › Online**
+and each finalized translation in that language is streamed to a page on **your own web host**, so people
 read it on their phones from anywhere — a QR code in the bulletin is enough. It's a
 server-to-server relay: the operator app POSTs each caption (and any hand-edit) to
 your host, phones poll it about once a second, and **Clear wall** (or clearing
-the transcript) wipes their screens too. While it is on, a **Web** light shows
-whether the last relay reached your site. The publish token stays on the server; the operator app never goes on the
+the transcript) wipes their screens too. If the last relay did not reach your site, the light beside Áron's
+name says so. The publish token stays on the server; the operator app never goes on the
 public internet, and your host only ever sees finalized caption text.
 
-- **Live voice — "Listen."** With **Speech on phones** on for a language, the same stream carries the *spoken*
+- **Live voice — "Listen."** With **Speech** on for a language, the same stream carries the *spoken*
   translation: each finished sentence's mp3 is sent alongside its text, and a
   **Listen** button appears on the phone page (it shows only once a service has
   audio; the tap is also what lets a phone play sound). Tapping it hears the
   service live, ~a sentence behind the captions, and joins live rather than
   replaying what's already scrolled past.
-- **Languages on request.** With **Settings › Wall › Languages on request** on, the phone
+- **Languages on request.** With **Settings › Online › Languages on request** on, the phone
   page offers **More languages**: a reader asks for one the service does not have, the request
   shows under the language tags, and a click adds it (or, with **Add them without asking**,
   it joins by itself and leaves when nobody reads it). See `web/captions/README.md`.
@@ -483,8 +698,8 @@ public internet, and your host only ever sees finalized caption text.
   (`archive.php?k=…`), the stored files are never directly reachable, and the
   newest 20 services are kept automatically.
 
-Nothing here is on by default and nothing runs locally for it: with every language's Website
-off — or with no relay configured — the app behaves exactly as before.
+Nothing here is on by default and nothing runs locally for it: with no language's Text
+on — or with no relay configured — the app behaves exactly as before.
 
 **Setting it up (once).** Put the `web/captions/` folder on your PHP host, create
 `config.php` from `config.sample.php` (set `PUBLISH_TOKEN`, and `ARCHIVE_KEY` for
@@ -540,7 +755,7 @@ latency** (posted captions don't work at Low or Ultra-low) with a **30-60 s
 broadcast delay**, so each line arrives before viewers reach it, and keep the
 computer's clock accurate. A line fixed after it was posted keeps its first
 wording on the live track. It's best-effort, like the website: a YouTube hiccup
-never touches the room. **Settings › Wall › YouTube captions** shows how many
+never touches the room. **Settings › Online › YouTube captions** shows how many
 lines went out, or YouTube's last error.
 
 **The replay.** After the stream, YouTube makes its own auto-captions for the
@@ -576,11 +791,15 @@ a flat string.
 Áron answers only the computer it runs on. If ProPresenter or the projector is on
 **another** computer, set `CT_LAN=1` in `.env` and restart: that opens the projector page
 and its captions to your network, and nothing else. Allow Áron through the Windows firewall
-for **Private networks only**, and never forward its port from your router. If that computer
-reaches Áron by a name other than this one's own, add it to `CT_ALLOWED_HOSTS`. The operator
-page works only on this computer.
+for **Private networks only**, and never forward its port from your router. Windows remembers
+that for the program's file, whose name changes with every version: before you start a new one,
+give its file the old one's name and place, or allow it again. Only an administrator of the
+computer can allow it; for anybody else Windows blocks that file, whatever they answer. If the
+other computer reaches Áron by a name other than this one's own, add it to `CT_ALLOWED_HOSTS`.
+The operator page works only on this computer.
 
 The app serves a standalone page at **`http://<operator-ip>:5000/projector`**
+(and one at `:5001`, `:5002`… for each projector added in [Settings › Projector](#where-each-language-goes))
 — point a ProPresenter **web object** at it (or just open it in a browser on any
 machine on the LAN, e.g. the ProPresenter PC). It shows **one flowing paragraph**
 that fills each line before starting the next, bottom-anchored so the reading line
@@ -612,14 +831,14 @@ CT_PUSH_WATCH_WORDS=6        # words that must be waiting for that
 By default the strip is a **rolling window** of the last `CT_PROJECTOR_LINES` lines:
 previous sentences stay above the reading line until they scroll off the top, and each line is held a beat (`CT_PROJECTOR_DWELL_MS`) before it scrolls up so a
 big paragraph doesn't fly past too fast to read. Set `CT_PROJECTOR_DWELL_MS=0` to
-scroll freely. The **Wall** settings (Settings › Wall) change the
+scroll freely. The **Projector** settings (Settings › Projector) change the
 reveal live and override these defaults: words per second the typewriter shows (10,
 20, 40, or the whole sentence at once), the per-line hold (1 s, ½ s, none), and how many
 recent sentences stay **bright** (all — the calm one-colour default — or just the last
 1/2/3, dimming older ones for emphasis). A
 projector opened late starts from what was said in the last `CT_PROJECTOR_STALE_S`
 seconds, never the sound check from before the service; **Clear wall** in the ribbon
-(key W) wipes the wall on demand, transcript kept. The
+wipes the wall on demand, transcript kept. The
 typewriter is cosmetic -- the text exists the moment the translation lands, and
 every word not yet shown is latency on top of it: on the wet-ink replay
 (`validation/scripts/projector_motion.py`) the last word of a sentence reaches the
@@ -636,14 +855,14 @@ by default.
 > the URL in a normal browser will look white — that is expected, not a fault; use
 > `black` to preview the strip in a browser.
 
-**Wallpaper:** Settings › Wall › Wallpaper puts a picture behind the captions on every
+**Wallpaper:** `CT_PROJECTOR_WALLPAPER` in `.env` puts a picture behind the captions on every
 projector, this computer's and others' (PNG, JPEG, WebP or GIF, up to 25 MB, filling the
-screen). The picture is kept beside
-the operator's settings (`projector-wallpaper` in the recordings folder), so it survives a
-restart. A page made transparent for ProPresenter (`CT_PROJECTOR_BG=transparent`) shows no
-wallpaper. **Dark strip** (off by default, since other software may draw one) puts a dark
-band behind the caption lines on every projector, so the words read over any picture; it
-fades with them after a silence, leaving the picture clean.
+screen): its name, if it is beside `.env`, or its whole path. One that cannot be shown is named by
+the light beside Áron's name. A page made transparent for ProPresenter
+(`CT_PROJECTOR_BG=transparent`) shows no wallpaper. **Dark strip:** `CT_PROJECTOR_STRIP=1` puts a
+dark band behind the caption lines on every projector, so the words read over any picture; it
+fades with them after a silence, leaving the picture clean. It is off otherwise, since other
+software may draw one.
 
 ### Or: drive a ProPresenter Message directly (no web object)
 
@@ -669,8 +888,8 @@ object above gets for free; it can still do a **rolling word-by-word window**
    CT_PROPRESENTER_MESSAGE=<the Message's name, uuid, or index>
    CT_PROPRESENTER_TOKEN=Caption
    ```
-   A **ProPresenter** switch then appears in Settings › Wall (only when configured).
-   Tick it to project; the choice is remembered, and unticking it hides the message.
+   **ProPresenter** is then a row of the table in Settings › Projector. Add the languages it
+   shows, two at most, which take turns as on a projector. Taking one off hides the message.
 
 **The Message as the translation box, following the Mic.** If the box on screen
 is the Message itself — for example a web object in the Message's theme carries the
@@ -707,8 +926,8 @@ comment in `.env`. (A list with no
 semicolon is still read as comma-separated, as before.)
 A Look you've changed on the fly without saving may come up under another name,
 so save the Look you use. It needs ProPresenter 7.9 or later (`/v1/look/current`);
-on an older one the box stays off and the log says why. It works with the **ProPresenter** switch in Settings
-left off: that switch only sends caption text, which this mode never does. The Message is triggered with no token values, so give it no text token.
+on an older one the box stays off and the log says why. The table in Settings › Projector has no **ProPresenter**
+column then: that is for caption text, which this mode never sends. The Message is triggered with no token values, so give it no text token.
 
 Finalized captions only go to the screen — the same policy as the website. It's
 independent of the web relay and the built-in Project window: run any combination.
@@ -768,7 +987,7 @@ any language they read. The only local data is how many verses each chapter
 has; that is what rejects "John 22:5" and turns "the last 3 verses" into
 verses 18-20.
 
-**Turn it on in Settings › Wall › Attendant.** If the switch isn't there, the
+**Turn it on in Settings › Projector › Attendant.** If the switch isn't there, the
 checkout doesn't have the feature. The line under the switch says which models
 are in use, or why it isn't running (it needs an Anthropic or OpenAI key).
 `CT_VERSE=1` starts it on.
@@ -947,7 +1166,7 @@ TTS per **character**. The stream runs, and bills, while listening with the Mic
 on; muting it (or Gate music) closes it. **Idle stop** auto-stops after N minutes of no speech as a safety net
 for songs/announcements. **TTS only when Speak is on**, cached per line for
 Replay so replays don't re-synthesize. Retries are capped on the paid stages
-so a flaky network can't loop on billed calls. The **Diagnostics** panel's usage
+so a flaky network can't loop on billed calls. The **Diagnostics** tab's usage
 meter shows ElevenLabs remaining credits (when that backend is in use) plus a
 this-run tally (STT minutes,
 TTS characters, translation calls) as a visible burn-rate guardrail.
@@ -999,11 +1218,11 @@ but a conscious decision.
 Áron is [MIT licensed](LICENSE) — use it, adapt it, run it in your own
 congregation. If it helps your church, that's the point.
 
-The music detector's runtime vendored in `app/vad/` is third-party
-(ONNX Runtime Web, MIT) keep their
-own notices; see [app/vad/NOTICE](app/vad/NOTICE). The cloud services the app
-calls are governed by their own terms, and you bring your own API keys, so
-usage of those is billed to you.
+The two sound models in `app/models/` are third-party (YAMNet and CAM++,
+Apache-2.0) and keep their own notices; see
+[app/models/NOTICE](app/models/NOTICE). The cloud services the app calls are
+governed by their own terms, and you bring your own API keys, so usage of those
+is billed to you.
 
 ---
 

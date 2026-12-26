@@ -1,14 +1,12 @@
-"""The projector's wallpaper: one picture behind the captions, kept beside the operator's
-settings so it survives a restart. The operator's page uploads it; every projector shows
-it, on this computer and (CT_LAN=1) on others. Its id is a hash of the picture, and the
-`wallpaper` setting holds it, so a projector hears of a new one with the wall's pace.
+"""The projector's wallpaper: one picture behind the captions, on every projector, on this
+computer and (CT_LAN=1) on others. CT_PROJECTOR_WALLPAPER in .env names it. Its id is a hash of
+the picture and goes out with the wall's pace, so a projector shows the one there is now.
 
 Pictures only, told by their first bytes: PNG, JPEG, WebP or GIF. No SVG: it can carry script.
 """
 import hashlib
 import os
 
-NAME = "projector-wallpaper"
 MAX_BYTES = 25 * 1024 * 1024
 
 
@@ -25,39 +23,36 @@ def kind(raw):
     return None
 
 
-def path(folder):
-    return os.path.join(folder, NAME)
-
-
-def save(folder, raw):
-    """Keep `raw` as the wallpaper. Its id, or ValueError saying why not."""
-    if not raw:
-        raise ValueError("no picture received")
+def _id(raw):
     if len(raw) > MAX_BYTES:
         raise ValueError(f"the picture is over {MAX_BYTES // (1024 * 1024)} MB")
     if not kind(raw):
         raise ValueError("not a PNG, JPEG, WebP or GIF picture")
-    os.makedirs(folder, exist_ok=True)
-    tmp = path(folder) + ".part"
-    with open(tmp, "wb") as f:
-        f.write(raw)
-    os.replace(tmp, path(folder))          # never a half-written picture
     return hashlib.sha256(raw).hexdigest()[:12]
 
 
-def load(folder):
-    """(bytes, MIME type) of the wallpaper, or None."""
+def named(spec, folders):
+    """The picture CT_PROJECTOR_WALLPAPER names, a path, or a file in one of `folders` (beside the
+    .env): (its path, its id). ValueError says why not."""
+    paths = list(dict.fromkeys(os.path.abspath(os.path.join(f, os.path.expanduser(spec))) for f in folders))
+    at = next((p for p in paths if os.path.isfile(p)), None)
+    if at is None:
+        raise ValueError("there is no file " + " or ".join(paths))
     try:
-        with open(path(folder), "rb") as f:
-            raw = f.read()
+        with open(at, "rb") as f:
+            return at, _id(f.read(MAX_BYTES + 1))
+    except OSError as exc:
+        raise ValueError(f"{at} could not be read: {exc.strerror or exc}") from None
+    except ValueError as exc:
+        raise ValueError(f"{at}: {exc}") from None
+
+
+def load(at):
+    """(bytes, MIME type) of the picture kept there, or None."""
+    try:
+        with open(at, "rb") as f:
+            raw = f.read(MAX_BYTES)
     except OSError:
         return None
     t = kind(raw)
     return (raw, t) if t else None
-
-
-def remove(folder):
-    try:
-        os.remove(path(folder))
-    except FileNotFoundError:
-        pass

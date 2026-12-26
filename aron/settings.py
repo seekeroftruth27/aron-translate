@@ -9,7 +9,10 @@ from .pipeline.model import MAX_LANGS
 
 LANG = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 LANGS = re.compile(rf"{LANG.pattern}(,{LANG.pattern}){{0,{MAX_LANGS - 1}}}")
-FLAGS = {"router": "ct_router", "webstream": "ct_webstream", "ppstream": "ct_ppstream"}   # in the file's `keys`
+REMEMBER = 12                      # languages remembered once they have left the service
+WINDOWS = 5                        # projector windows, each at a port of its own (aron/ports.py)
+AT_ONCE = 2                        # languages a projector, or an output of the voice, takes turns with
+FLAGS = {"router": "ct_router", "webstream": "ct_webstream"}   # in the file's `keys`
 
 
 def _bool(v):
@@ -48,39 +51,64 @@ def _names(v):
     return [_text(32)(x) for x in v]
 
 
-def _codes(v):
-    """Languages, each at most once: those of the service that something is on for."""
-    if not isinstance(v, list) or len(v) > MAX_LANGS:
-        raise ValueError("up to five languages")
-    out = []
-    for x in v:
-        if not isinstance(x, str) or not LANG.fullmatch(x):
+def _codes(most=MAX_LANGS):
+    """Languages, each at most once: those that something is on, or off, for."""
+    def check(v):
+        if not isinstance(v, list) or len(v) > most:
+            raise ValueError(f"up to {most} languages")
+        out = []
+        for x in v:
+            if not isinstance(x, str) or not LANG.fullmatch(x):
+                raise ValueError("a language code")
+            if x not in out:
+                out.append(x)
+        return out
+    return check
+
+
+def _projectors(v):
+    """{window: its languages}. "0" is the window at Áron's own port, "1" the one at the next port, and so on;
+    "pp" is ProPresenter's Message. A language that has left the service may still be named."""
+    if not isinstance(v, dict):
+        raise ValueError("a table")
+    for k in v:
+        if k != "pp" and k not in {str(n) for n in range(WINDOWS)}:
+            raise ValueError(f"no projector {str(k)[:8]!r}: {WINDOWS} at most")
+    return {k: _codes(REMEMBER)(v[k]) for k in sorted(v)}
+
+
+def _speakers(v):
+    """{language: the output its voice plays on, by the name the computer gives it; "" for the computer's own choice}."""
+    if not isinstance(v, dict) or len(v) > REMEMBER:
+        raise ValueError(f"a table of up to {REMEMBER} languages")
+    for lang in v:
+        if not isinstance(lang, str) or not LANG.fullmatch(lang):
             raise ValueError("a language code")
-        if x not in out:
-            out.append(x)
-    return out
+    return {lang: _text()(name) for lang, name in v.items()}
 
 
 SCHEMA = {
     "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
     "wallWps": _num(0, 1000), "wallDwell": _num(0, 10000), "wallHighlight": _num(1, 12),
-    "wallLines": _num(1, 12), "wallBands": _num(1, 5, {1, 2, 3, 4, 5}),
+    "wallLines": _num(1, 12),
     "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
     "langs": _text(64, LANGS), "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
     "autoPrayer": _bool,
+    "keys": _bool,                 # the page's keyboard shortcuts, opt-in: other software's keys reach the page
     "attendant": _bool, "tts": _bool, "ttsProv": _text(64), "elVoice": _text(), "sxVoice": _text(),
     "speed": _num(70, 120), "voiceDelay": _num(6, 12), "exprTags": _bool, "voiceSteady": _bool, "ears": _names,
     "voiceFit": _text(16, choices={"condense", "luna", "late"}), "voiceprintMatch": _bool,
     "cloneAccent": _bool, "cloneStrength": _text(16, choices={"light", "medium", "strong"}),
-    "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool, "ppstream": _bool,
-    # Under each language's tag: its captions on the website, and its speech for phones.
-    "webText": _codes, "webSpeech": _codes,
+    "rec": _bool, "recAuto": _bool, "router": _bool, "webstream": _bool,
+    # Where each language goes: the projectors, the website (its captions, and its speech for phones) and the
+    # outputs of this computer. One that has left the service may still be named: it was there when it left
+    # (Service.resolve).
+    "projectors": _projectors, "speakers": _speakers, "webText": _codes(), "webSpeech": _codes(),
+    # The languages used here, the newest first. The server's own (Service.resolve).
+    "langsUsed": _codes(REMEMBER),
     # Languages on request (aron/asks.py): a phone on the website may ask for one; one asked for
     # joins without the operator; the languages that are here because a phone asked.
-    "webAsk": _bool, "webAskAuto": _bool, "webAsked": _codes,
-    # The projector's picture: the id /wallpaper gave it, "" for none (aron/wallpaper.py).
-    "wallpaper": _text(16, re.compile(r"[0-9a-f]{0,16}")),
-    "wallStrip": _bool,            # a dark band behind the captions, opt-in: other software may draw one
+    "webAsk": _bool, "webAskAuto": _bool, "webAsked": _codes(),
 }
 NULLABLE = {"voiceDelay"}          # null: back to the server's own
 
@@ -119,8 +147,7 @@ def migrate(settings, keys=None):
             pass
     if s.get("pace") in (0, "0"):                              # that stop left the menu; it cut like Pronto
         s["pace"] = 1
-    if s.get("wallBands") in (4, "4") and not s.get("targetsOnly"):
-        s["wallBands"] = 5
+    _places(s, isinstance(keys, dict) and str(keys.get("ct_ppstream")) == "1")
     model = s.get("model")
     if isinstance(model, str) and model.endswith("+hears"):
         model = model[:-6]
@@ -145,6 +172,27 @@ def migrate(settings, keys=None):
         except ValueError:
             pass
     return out
+
+
+def _places(s, propresenter):
+    """Until 2026-12-25 there was one room's screen, with a band for each language on it, and one voice for the
+    room. The first two languages on that screen go on the first projector and the next two on a second; the
+    voice speaks through this computer's own output, the language it kept to or the two on the screen."""
+    bands, off, voice = s.pop("wallBands", None), s.pop("wallOff", None), s.pop("voiceLang", None)
+    pp = s.pop("ppstream", None)
+    s.pop("saidOff", None)
+    if not isinstance(s.get("langs"), str):
+        return
+    langs = s["langs"].split(",")
+    if not isinstance(off, list):                              # before each had a switch, Bands said how many: the first
+        few = str(bands) in ("1", "2", "3", "4") and (str(bands) != "4" or s.get("targetsOnly"))
+        off = langs[int(bands) + 1:] if few else []
+    on = [x for x in langs if x not in off]
+    if "projectors" not in s:
+        s["projectors"] = {"0": on[:AT_ONCE], **({"1": on[AT_ONCE:2 * AT_ONCE]} if on[AT_ONCE:] else {}),
+                           **({"pp": on[:AT_ONCE]} if propresenter or pp is True else {})}
+    if "speakers" not in s:
+        s["speakers"] = {x: "" for x in ([voice] if voice in langs else (on or langs)[:AT_ONCE])}
 
 
 def to_file(values, at):
@@ -189,7 +237,7 @@ class Settings:
 
     def set(self, changes):
         if self.service:
-            changes = self.service.resolve({**self.values, **changes}, changes)
+            changes = self.service.resolve({**self.values, **changes}, changes, self.values["langs"])
         new = {k: v for k, v in changes.items() if k not in self.values or self.values[k] != v}
         if not new:
             return

@@ -4,26 +4,22 @@
 // else does (app/static/operator/player.js: enqueueAudio, armPad, mp3Frame, mp3Silence).
 import {test, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {B, FakeAudio} from './browser.js';
+import {B} from './browser.js';
 import {playback} from './playback.js';
 import * as P from '../../app/static/operator/player.js';
 import {mp3, b64, SONIOX, ELEVEN} from './helpers.js';
 
 let target=0;                     // seconds of speech queued ahead, whatever the clips add
 const qBytes=()=>P.AU.q.reduce((n,x)=>n+x.buf.length,0);
-function audio(){
-  const a=new FakeAudio();
-  a.buffered={get length(){ return 1; }, start:()=>0, end:()=>target-qBytes()/16000};
-  return a;
-}
 beforeEach(()=>{
   Object.assign(P.AU,{el:null,ms:null,sb:null,q:[],started:false,broken:false,clipStart:true,tail:false,frame:null});
   if(P.AU.padTimer){ clearTimeout(P.AU.padTimer); P.AU.padTimer=0; }
-  P.resetAudioTickets();
+  P.resetAudioTickets();          // as at Start, which opens the element
+  P.AU.el.buffered={get length(){ return 1; }, start:()=>0, end:()=>target-qBytes()/16000};
   playback(); target=0;
 });
 const set=({queued, clauses})=>{ if(queued!=null) target=queued; if(clauses!=null) playback(clauses); };
-const feed=(last=false, bytes=mp3(SONIOX))=>{ if(!P.AU.el) P.AU.el=audio(); P.enqueueAudio(b64(bytes), last, null); };
+const feed=(last=false, bytes=mp3(SONIOX))=>P.enqueueAudio(b64(bytes), last, null);
 const padWait=()=>{ const t=B.timers.find(t=>t.id===P.AU.padTimer); return t?Math.round(t.at-B.t):null; };
 function fire(){ const t=B.timers.find(t=>t.id===P.AU.padTimer); B.timers=B.timers.filter(x=>x!==t); t.fn(); }
 const q=()=>P.AU.q.map(x=>({n:x.buf.length, el:x.el, head:[...x.buf.slice(0,4)]}));
@@ -72,7 +68,7 @@ test('at once when it is already running out', ()=>{
 });
 
 test('the wait follows the pace', ()=>{
-  P.schedulePace(1.25);                                            // before the voice exists: from now
+  P.schedulePace(1.25);                                            // with nothing queued: from now
   set({queued:4.4}); feed(true);
   assert.equal(padWait(), 3200);
 });

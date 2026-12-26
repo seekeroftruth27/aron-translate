@@ -12,10 +12,11 @@ if not defined PYEXE (python -c "import sys;sys.exit(0 if sys.version_info>=(3,9
 if not defined PYEXE ( echo. & echo ERROR: No Python 3.9+ found on Windows. Install Python 3.12 from https://www.python.org/downloads/windows/ -- tick "Add python.exe to PATH" -- then re-run this file. & echo. & pause & exit /b 1 )
 echo Using Python: %PYEXE%
 
-REM First-run setup: with no .env, ask for the API keys and save them. The
+REM First-run setup: with no .env, the keys are asked for here and saved. The
 REM Soniox key alone gives captions, translation and a voice; every other key is
-REM optional -- press Enter to skip it and add it to .env later.
-if not exist ".env" (
+REM optional -- press Enter to skip it and add it to .env later. (Aron Lite,
+REM CT_LITE=1, asks for its keys in the browser instead: aron/first_run.py.)
+if not "%CT_LITE%"=="1" if not exist ".env" (
   echo.
   echo   First-time setup -- see QUICKSTART.pdf. Paste your API keys; they're saved to .env
   echo   ^(git-ignored, stays on this PC^). Re-running skips straight to start.

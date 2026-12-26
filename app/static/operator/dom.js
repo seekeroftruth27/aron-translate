@@ -3,12 +3,10 @@
 
 export const $ = id => document.getElementById(id);
 export const listenBtn=$('listen'), statusEl=$('status'), transcript=$('transcript');
-export const ttsBox=$('tts'), deviceSel=$('device'), driftEl=$('drift'), ttsOutSel=$('ttsOut');
+export const ttsBox=$('tts'), deviceSel=$('device'), driftEl=$('drift');
 export const modelSel=$('model');
 export const speedEl=$('speed'), speedV=$('speedV'), delayEl=$('voiceDelay');
 export const elWrap=$('elWrap');
-export const webWrap=$('webWrap');
-export const ppWrap=$('ppWrap'), ppStream=$('ppStream');
 export const elVoice=$('elVoice');
 export const ttsProv=$('ttsProv'), sxVoice=$('sxVoice'), exprTags=$('exprTags'), steadyBox=$('voiceSteady');
 export const voiceFit=$('voiceFit'), voiceprintMatch=$('voiceprintMatch');
@@ -23,11 +21,13 @@ export const gainV=$('gainV'), paceV=$('paceV');
 export const langBtn=$('langBtn'), langMenu=$('langMenu');
 export const modeInd=$('modeInd'), micAutoBtn=$('micAuto'), autoModeBox=$('autoMode'), autoPrayerBox=$('autoPrayer'), hearChip=$('hearChip');
 export const musicGateSel=$('musicGate');
+// Keyboard shortcuts (main.js), off unless Settings › Mic has them on. A tip names its key only
+// while the key works.
+export const keysBox=$('keys');
+export const keyHint=k=>keysBox.checked?' ('+k+')':'';
 export const levelEl=$('level');
-export const streamDot=$('streamDot'), mtDot=$('mtDot'), ttsDot=$('ttsDot');
-export const cacheDot=$('cacheDot');
 export const clearBtn=$('clear'), debugBtn=$('debug'), themeToggleBtn=$('themeToggle');
-export const diagEl=$('diag'), diagStatus=$('diagStatus'), diagUsage=$('diagUsage'), diagLog=$('diagLog');
+export const diagStatus=$('diagStatus'), diagUsage=$('diagUsage'), diagLog=$('diagLog');
 export const diagMusic=$('diagMusic'), diagPrayer=$('diagPrayer'), diagLat=$('diagLat'), diagChart=$('diagChart');
 export const inkLat=$('inkLat');
 export const diagRefresh=$('diagRefresh'), diagCopy=$('diagCopy'), diagClearLog=$('diagClearLog');

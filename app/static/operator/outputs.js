@@ -1,12 +1,11 @@
 // Where the captions go besides this page: the wall (the projectors), the website, YouTube and
-// ProPresenter. The server sends to them; this page sets the wall's pace and the switches.
-import {$, ppStream} from './dom.js';
+// ProPresenter. The server sends to them; this page sets the wall's pace, and places.js which
+// language goes where.
+import {$} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {pushSettings, renderStrip, saveSettings} from './settings.js';
+import {renderStrip, saveSettings} from './settings.js';
 import {ytStartGuess} from './listen.js';
-import {several} from './languages.js';
-import {engHere} from './transcript.js';
 
 // ---- clearing the wall -----------------------------------------------------
 // The server clears what it shows everywhere: the projectors, the website, ProPresenter and
@@ -25,13 +24,8 @@ $('clearWall').addEventListener('click',clearWall);
 // how many lines the wall keeps. The server keeps it, so a projector that opens
 // later starts with it rather than its .env default (aron/outputs/wall.py).
 export const wallWps=$('wallWps'), wallDwell=$('wallDwell'), wallHighlight=$('wallHighlight'),
-             wallLines=$('wallLines'), wallBands=$('wallBands'), wallStrip=$('wallStrip');
-export function wallBandsN(){ return engHere?.wall?.bands||1; }
-export function wallBandsFollow(){
-  $('bandsWrap').classList.toggle('hide', !several());
-  renderStrip();
-}
-for(const el of [wallWps,wallDwell,wallHighlight,wallLines,wallBands,wallStrip]) el.addEventListener('change',()=>{
+             wallLines=$('wallLines');
+for(const el of [wallWps,wallDwell,wallHighlight,wallLines]) el.addEventListener('change',()=>{
   if(el===wallDwell) wallDwell.dataset.saved='1';
   if(el===wallHighlight) wallHighlight.dataset.saved='1';
   if(el===wallLines) wallLines.dataset.saved='1';
@@ -49,46 +43,11 @@ export function wireLinesStop(b){ b.addEventListener('click',()=>{
 }); }
 for(const b of $('linesSeg').querySelectorAll('button')) wireLinesStop(b);
 
-// ---- the wallpaper ---------------------------------------------------------------
-// A picture behind the captions on every projector (aron/wallpaper.py). The server keeps
-// the picture; the `wallpaper` setting is its id, so the projectors hear of it with the
-// wall's pace and a service record notes it.
-let paper='';
-export const wallpaperId=()=>paper;
-export function takeWallpaper(v){ paper=v||''; renderPaper(); }
-function renderPaper(){
-  const thumb=$('paperThumb');
-  thumb.hidden=!paper; $('paperDel').hidden=!paper;
-  if(paper) thumb.src='/wallpaper?v='+paper; else thumb.removeAttribute('src');
-  $('paperPick').textContent=paper?'Change…':'Choose…';
-  $('paperHelp').textContent=paper?'On every projector.':'None: the captions on black.';
-}
-async function sendPaper(method, body){
-  try{
-    const r=await fetch('/wallpaper',{method, body, headers:body?{'Content-Type':body.type||'application/octet-stream'}:{}});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-    takeWallpaper(d.wallpaper); saveSettings();
-    log('info', paper?'wallpaper set':'wallpaper removed');
-  }catch(e){
-    $('paperHelp').textContent='Not saved: '+e.message;
-    log('warn','wallpaper: '+e.message);
-  }
-}
-$('paperPick').addEventListener('click',()=>$('paperFile').click());
-$('paperFile').addEventListener('change',e=>{
-  const f=e.target.files&&e.target.files[0]; e.target.value='';
-  if(f) sendPaper('POST', f);
-});
-$('paperDel').addEventListener('click',()=>sendPaper('DELETE'));
-
 function ytStatus(){
   fetch('/youtube').then(r=>r.json()).then(d=>{
     const h=$('ytHelp'); if(!h) return;
-    h.textContent=(d.live
-        ? (d.err?'Live: YouTube refused the last caption ('+d.err+'). ':'Live: posting '+(d.lang||'').toUpperCase()+' captions ('+d.posted+' sent). ')
-        : 'Live posting is off (CT_YOUTUBE_CAPTION_URL). ')
-      +d.kept+' lines kept for the replay.';
+    h.textContent=(!d.live ? '' : d.err ? 'YouTube refused the last caption ('+d.err+')\n' : 'Live, '+d.posted+' lines sent\n')
+      +'Enter when the stream started ('+d.kept+' lines so far)';
   }).catch(()=>{});
 }
 function ytDefaultStart(){
@@ -114,8 +73,3 @@ if($('ytDl')){
   $('ytWrap').addEventListener('focusin',()=>{ ytDefaultStart(); ytStatus(); });
   $('ytWrap').addEventListener('mouseenter',()=>{ ytDefaultStart(); ytStatus(); });
 }
-
-if(ppStream) ppStream.addEventListener('change',()=>{
-  pushSettings();
-  log('info', ppStream.checked?'ProPresenter ON — projecting captions':'ProPresenter OFF');   // off, the server clears its line
-});

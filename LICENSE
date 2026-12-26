@@ -23,7 +23,7 @@ SOFTWARE.
 ---
 
 This licence covers the Áron source code only. Third-party components
-redistributed in this repository keep their own licences — see app/vad/NOTICE
-for the bundled voice-activity-detection files. The cloud services the app
+redistributed in this repository keep their own licences — see
+app/models/NOTICE for the bundled sound models. The cloud services the app
 calls (Anthropic, Soniox, ElevenLabs, OpenAI, xAI) are governed by their own
 terms and are not covered here.

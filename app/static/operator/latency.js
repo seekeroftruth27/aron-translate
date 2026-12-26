@@ -1,19 +1,17 @@
 // How long things take: each stage's latency, and the time from the microphone to the wall,
-// word by word, from the projectors' receipts. The header's stage line and the Diagnostics
+// word by word, from the projectors' receipts. The header's chips and the Diagnostics
 // panel show them.
 import {$, diagChart, diagLat, inkLat} from './dom.js';
 import {diagOpen} from './diag.js';
-import {setCacheLight, nativeMode, renderRouterLight, routerOn, setTip} from './lights.js';
+import {nativeMode, routerOn, setStats} from './lights.js';
 import {caps} from './caps.js';
-import {engHere} from './transcript.js';
 
 // These summaries also back the downloadable record. Reopening a tab keeps the same baseline.
 export let LAT={}, REASONS={}, LAT_WINDOW=30;
 export const RT={checks:0,slow:0,sent:0,why:{},mtFail:0,earAsk:0,earGot:0};
 let cache={}, WLAT={}, inkReceiptAt=0, inkNotShown=0;
-export const epochNow=()=>performance.timeOrigin+performance.now();
 export function takeLatency(d){
-  cache=d.cache||{}; setCacheLight(cache);
+  cache=d.cache||{};
   LAT=d.stages; REASONS=d.reasons; LAT_WINDOW=d.window; WLAT=d.words;
   inkReceiptAt=d.receipt; inkNotShown=d.missing;
   scheduleLatRender();
@@ -36,7 +34,7 @@ export function scheduleLatRender(){
   // STT lag lands on every Soniox message — several a second. Repainting that
   // often costs more than the numbers are worth and makes them unreadable
   // besides, so both readouts settle at a legible 2-3 Hz. Not conditional on the
-  // Debug panel any more: the stage boxes carry these too, and they are on
+  // Debug panel any more: the header's chips carry these too, and they are on
   // screen whether or not anybody has opened Debug.
   if(latRenderTimer) return;
   latRenderTimer=setTimeout(()=>{ latRenderTimer=null; renderStageLat(); renderLatency(); },400);
@@ -61,36 +59,21 @@ function latRow(label,key,extra){
   return label.padEnd(15)+_lat(latLast(key))+_lat(latAvg(key))
         +String(latN(key)?'  x'+latN(key):'').padEnd(8)+(extra||'');
 }
-// Each light's tooltip carries its stage's averages -- averages only, and
-// nothing until the stage has a sample -- and the translator's light shows the
-// backlog, the one figure that can say "falling behind" while every average still
-// looks healthy (averages only count the calls that actually happened, so a
-// translator that has stopped dispatching reports its last good numbers forever).
+// Each chip's tooltip carries its parts' averages, and nothing until a part has a sample.
 const _avg=k=>{ const v=latAvg(k); return v==null?null:_fmtMs(v); };
-function statTip(pairs,tail){
-  const got=pairs.filter(p=>p[1]!=null);
-  const avg=got.length ? 'avg  '+got.map(p=>p[0]+' '+p[1]).join(' · ') : '';
-  return avg+(tail?(avg?'\n':'')+tail:'');
-}
+const stats=(...pairs)=>pairs.filter(p=>p[1]!=null).map(p=>p[0]+' '+p[1]).join(' · ');
 // Decision Router counts since Clear. Expired checks past 1 in 10 turn its light
 // amber: it is then mostly showing Soniox unchecked.
 export function routerSlow(){ return RT.slow*10>RT.checks; }
-function routerTally(){ return 'sent on '+RT.sent+'/'+RT.checks+' · expired '+RT.slow; }
 export function renderStageLat(){
-  setTip('lpStt',statTip([['lag',_avg('stt')],['hold',_avg('accum')]]));
-  setTip('lpRouter',routerOn()
-    ? statTip([['check',_avg('route')],['hold',_avg('route_hold')]],RT.checks?routerTally():'') : '');
-  setTip('lpMt',statTip(routerOn() ? [['Soniox translation',_avg('sxmt')],['sent-on first word',_avg('mt')]]
-                      : nativeMode() ? [['Soniox translation',_avg('sxmt')]]
-                                     : [['first word',_avg('mt')],['call held',_avg('mt_total')]]));
-  const waiting=(engHere&&engHere.waiting)||0, q=$('mtQueue');
-  q.textContent=waiting?'· '+waiting+' waiting':'';
-  q.classList.toggle('warn',waiting>=3);             // as the server's log says it (aron/pipeline/pump.py)
-  // Queue time only once there IS one: normally every clip walks straight into a
-  // free slot, and a permanent "queued 0ms" would train the eye to skip it.
-  const tq=latAvg('tts_queue');
-  setTip('lpTts',statTip([['first byte',_avg('tts')],['queued',(tq!=null&&tq>=5)?_avg('tts_queue'):null]]));
-  renderRouterLight();
+  const tq=latAvg('tts_queue'), c=cache.last;            // a clip hardly ever queues: said once it does
+  setStats({
+    stt:stats(['lag',_avg('stt')],['hold',_avg('accum')],['translation',nativeMode()||routerOn()?_avg('sxmt'):null]),
+    router:stats(['check',_avg('route')],['hold',_avg('route_hold')],['sent on',RT.checks?RT.sent+'/'+RT.checks:null],['late',RT.slow||null]),
+    llm:stats(['first word',_avg('mt')],['call held',routerOn()?null:_avg('mt_total')],
+              ['from cache',c&&c.prompt?Math.round(100*(c.read||0)/c.prompt)+'%':null]),
+    tts:stats(['first byte',_avg('tts')],['queued',tq>=5?_avg('tts_queue'):null]),
+  });
   renderInkLat();
 }
 // At the end of the line under the ribbon (Pace, Voice, Wall): mic -> wall, the one

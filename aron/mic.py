@@ -1,6 +1,6 @@
 """The Mic (V3-DESIGN.md §9): on or muted, in the Gates' hands or the operator's, and why.
 
-The page's detectors report one reading a window, and the page what its operator did;
+The detectors report one reading a window (aron/sound.py), and the page what its operator did;
 this decides. Ported from the page (validation/v2/index.html), thresholds, guard and all: the reasons
 for its numbers are there, in the music and prayer detectors' notes.
 
@@ -348,8 +348,8 @@ class Mic:
     mic.set {mode, why?} · mic.auto · mic.manual · gates.set {music, prayer}
     sensor music {music, speech, drums?, emb?, top?} · prayer {depth, harm, db}
 
-    Each carries the page's `t`. What it did is in `moves` too. Every method but `moves` is
-    the engine thread's alone.
+    A command carries the page's `t`; a reading is of the moment it comes. What it did is in
+    `moves` too. Every method but `moves` is the engine thread's alone.
     """
 
     def __init__(self, engine, keep=None, gates=(False, False), health=None, loose=False):
@@ -529,7 +529,7 @@ class Mic:
         return run
 
     def _say_health(self):
-        """The input, on the light: no sound coming in, or no readings from the page at all."""
+        """The input, on the light: only silence coming in, or nothing at all from the page."""
         if self._health is None:
             return
         mono = self._engine.clock.mono()
@@ -547,9 +547,9 @@ class Mic:
                                  "The feed into this computer is silent: the sound desk's send, the embedded "
                                  "audio, a cable. Restarting Aron will not bring it back.")
             else:
-                self._health.set("deaf", "warn", "The page has stopped sending what it hears",
-                                 "The music and prayer gates cannot follow the service. If it does not come back, "
-                                 "reload the page.")
+                self._health.set("deaf", "warn", "No sound is arriving from the page that listens",
+                                 "Nothing can be captioned, and the music and prayer gates cannot follow the "
+                                 "service. If it does not come back, press Stop and Start, or reload the page.")
 
     def _tell(self, gone=False):
         self._say_health()

@@ -844,18 +844,24 @@ class ReplayGuard:
 # spoken, published or kept as context. Matched whatever the case and spacing. A
 # clue the model translates into the target language is caught by its length
 # instead (clue_overrun, below).
-_CLUE = re.compile(r"\b" + r"\s+".join(map(re.escape, CLUE_HEAD.split())) + r"\b", re.I)
-_CLUE_KEY = " ".join(CLUE_HEAD.lower().split()) + " "
-_CLUE_WORDS = len(CLUE_HEAD.split())
+#
+# The note about unsure words (UNSURE_RULE) stands in the turn where the clue stood then. No
+# model has copied it (0 of 336 short lines, 192 of them gpt-6.1-terra's, 2026-12-24), and it
+# is watched for in the same way. Its opening words are as drop_unsure_marks leaves them.
+UNSURE_HEAD = "Words in are ones the speech recognizer"
+_HEADS = (CLUE_HEAD, UNSURE_HEAD)
+_CLUE = re.compile(r"\b(?:" + "|".join(r"\s+".join(map(re.escape, h.split())) for h in _HEADS) + r")\b", re.I)
+_CLUE_KEYS = tuple(" ".join(h.lower().split()) + " " for h in _HEADS)
+_CLUE_WORDS = max(len(h.split()) for h in _HEADS)
 _WORD_START = re.compile(r"\b\w")
 
 
 def clue_at(text, final=True):
-    """How much of `text` may be shown: up to where CLUE_HEAD begins, or all of
-    it. (The whitespace before the clue is left for the caller's strip.)
+    """How much of `text` may be shown: up to where one of the notes begins (_HEADS),
+    or all of it. (The whitespace before it is left for the caller's strip.)
 
     While the reply is still streaming (final=False), a tail that could yet grow
-    into CLUE_HEAD is held back too -- "A", "A fast", "a fast machine" -- so the
+    into its first words is held back too -- "A", "A fast", "a fast machine" -- so the
     clue's first words never reach the wall ahead of the rest. Ordinary text
     that only starts like it ("A fast car") is held for a word at most. What is
     shown only ever grows: a held tail either becomes the clue, and is cut
@@ -865,7 +871,8 @@ def clue_at(text, final=True):
         return m.start()
     if not final:
         for start in [w.start() for w in _WORD_START.finditer(text)][-_CLUE_WORDS:]:
-            if _CLUE_KEY.startswith(re.sub(r"\s+", " ", text[start:].lower())):
+            tail = re.sub(r"\s+", " ", text[start:].lower())
+            if any(k.startswith(tail) for k in _CLUE_KEYS):
                 return start
     return len(text)
 
@@ -882,7 +889,7 @@ def clue_at(text, final=True):
 # 0.6x that yardstick. A reply within OVERRUN_RATIO x yardstick + OVERRUN_SLACK
 # is never touched.
 OVERRUN_RATIO, OVERRUN_SLACK = 2, 20
-_SENT_END = re.compile(r"[.?!…。？！]+[\"'”’»)\]]*(?=\s|$)")
+_SENT_END = re.compile(rf"[{languages.SENTENCE_ENDS}]+[\"'”’»)\]]*(?=\s|$)")
 
 
 def clue_overrun(text, src, clue):
@@ -899,6 +906,26 @@ def clue_overrun(text, src, clue):
 def clue_cut_at(text, src, clue):
     """clue_at and clue_overrun together, for a finished reply."""
     return min(clue_at(text), clue_overrun(text, src, clue))
+
+
+# A line the Router did not send on (the Model writes every line) has no clue to measure a reply
+# by, and until 2026-12-24 however long a reply was, it went up. What was said is the yardstick
+# then, and a wider one: of 5,566 captions as they went up, both ways between English and
+# Romanian, none was longer than 2 x its source + 40. A letter of a script that writes a word in
+# one or two (Chinese, Japanese, Korean, Thai) counts for three.
+REPLY_SLACK = 40
+_DENSE = re.compile(r"[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def reply_cut_at(text, src, final=True):
+    """How much of a reply to a line without a clue may be shown: up to a note of ours
+    (clue_at), and past the limit above only up to the sentence end that closes the caption.
+    Good on a reply still streaming, too (final=False)."""
+    src = (src or "").strip()
+    yard, note = len(src) + 2 * len(_DENSE.findall(src)), clue_at(text, final)
+    if len(text.rstrip()) <= OVERRUN_RATIO * yard + REPLY_SLACK:
+        return note
+    return min(note, next((m.end() for m in _SENT_END.finditer(text) if m.end() >= 0.6 * yard), len(text)))
 
 
 def _pieces(text):

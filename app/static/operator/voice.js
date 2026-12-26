@@ -7,9 +7,8 @@ import {clearLocal, localIssue} from './health.js';
 import {caps, LANG_NAMES} from './caps.js';
 import {langs, renderLangUI} from './languages.js';
 import {plan, renderStrip, saveSettings, settingsFilled} from './settings.js';
-import {playB64} from './transcript.js';
-import {clauseMode} from './player.js';
-import {printOfClip, reflectMatch, savePrint, voicesChanged, vpLoad, vpState} from './speaker.js';
+import {clauseMode, playerFor} from './player.js';
+import {printOfClip, reflectMatch, savePrint, voicesChanged} from './speaker.js';
 
 export function ttsProvider(){ return ttsProv.selectedOptions[0]?.dataset.provider||''; }
 export function voiceFitMode(){ return plan.voice?.fit||'late'; }
@@ -19,11 +18,9 @@ export function reflectFit(){
   opt('condense').disabled=!f.shorten; opt('luna').disabled=!f.luna;
   const m=voiceFitMode(), help=$('fitHelp');
   if(!help) return;
-  help.textContent=(m==='condense'?(f.luna?'Long sentences said shorter past 6 s behind; past 12 s, what matters least left out.'
-                                         :'Long sentences said shorter past 6 s behind; nothing left out before 30 s (no OpenAI key).')
-                   :m==='luna'?'Past 12 s behind, what matters least is left out.'
-                   :'A sentence 30 s late is left out, whatever it says.')
-    +(m!==voiceFit.value?' The choice needs '+(voiceFit.value==='luna'||f.shorten?'an OpenAI key.':'an Anthropic or OpenAI key.'):'');
+  help.textContent=m!==voiceFit.value
+    ? 'Needs '+(voiceFit.value==='luna'||f.shorten?'an OpenAI key':'an Anthropic or OpenAI key')+', until then it drops '+(m==='luna'?'filler':'what is 30 s late')
+    : 'For fast speakers (180+ words per minute): '+(m==='condense'&&!f.luna?'summarize (dropping filler needs an OpenAI key)':'summarize or start dropping packets');
 }
 // Only one backend's controls are meaningful at a time, and the two parameter
 // sets genuinely aren't equivalent -- showing both would imply a mapping that
@@ -99,7 +96,7 @@ export function captureClip(secs,onTick,ctl){
         echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
       ctx=new (window.AudioContext||window.webkitAudioContext)();
       if(ctx.state==='suspended') await ctx.resume();
-      await ctx.audioWorklet.addModule('/static/operator/pcm-tap.js');
+      await ctx.audioWorklet.addModule('/static/shared/pcm-tap.js');
       const node=new AudioWorkletNode(ctx,'pcm-tap');
       ctx.createMediaStreamSource(stream).connect(node);
       const sink=ctx.createGain(); sink.gain.value=0; node.connect(sink).connect(ctx.destination);
@@ -126,7 +123,6 @@ export function captureClip(secs,onTick,ctl){
 export async function startVoiceCapture(){
   if(cloneBusy){ cloneRec && cloneRec.stop(); return; }   // second click = stop early
   cloneBusy=true; cloneMsg('');
-  const ready=vpLoad();
   cloneCapture.classList.add('on'); cloneCapture.querySelector('span').textContent='Stop';
   const reset=()=>{ cloneRec=null; cloneBusy=false;
                     cloneCapture.classList.remove('on'); cloneCapture.querySelector('span').textContent='Capture'; };
@@ -147,12 +143,11 @@ export async function startVoiceCapture(){
   // song or a quiet room has too little of him in it, and a clone of it would not sound like him
   // either (2026-12-06 19:26: half the take was the band).
   let vp=null;
-  await ready;
-  if(vpState==='ready'){
+  if(caps.voiceprint){
     cloneMsg('checking the take…');
-    try{ vp=await printOfClip(clip.samples,clip.rate); }catch(err){ log('warn','voiceprint: '+err.message); }
+    try{ vp=await printOfClip(clip); }catch(err){ log('warn','voiceprint: '+err.message); }
     if(vp && !vp.print){
-      cloneMsg(`only ${Math.round(vp.speech_s)} s of speech in the ${Math.round(vp.of_s)} s take (music or quiet) — take it again while he speaks`,true);
+      cloneMsg(`only ${Math.round(vp.speech_s)} s of speech in the ${Math.round(vp.of_s)} s take (music or quiet) — try again while they speak`,true);
       return;
     }
   }
@@ -196,7 +191,7 @@ export async function testCapturedVoice(){
     const r=await fetch('/speak',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({soundcheck:id})});
     const d=await r.json();
-    if(d.audio){ playB64(d.audio,d.mime); cloneMsg('played in '+(LANG_NAMES[d.language]||d.language)); }
+    if(d.audio){ playerFor(d.language).playB64(d.audio,d.mime); cloneMsg('played in '+(LANG_NAMES[d.language]||d.language)); }
     else cloneMsg(d.error||'no audio',true);
   }catch(err){ cloneMsg('test failed: '+err.message,true); }
   finally{ cloneTest.disabled=false; }
@@ -279,7 +274,7 @@ function nameDefault(o,d){
 }
 
 // ---- WAV encoder ----------------------------------------------------------
-function encodeWAV(samples,sampleRate){
+export function encodeWAV(samples,sampleRate){
   const buf=new ArrayBuffer(44+samples.length*2), view=new DataView(buf);
   const ws=(o,s)=>{ for(let i=0;i<s.length;i++) view.setUint8(o+i,s.charCodeAt(i)); };
   ws(0,'RIFF'); view.setUint32(4,36+samples.length*2,true); ws(8,'WAVE');

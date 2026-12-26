@@ -213,7 +213,7 @@ class Record:
                 if isinstance(a.get(k), dict):
                     s.head[k] = a[k]
             if isinstance(a.get("devices"), dict):
-                devices = {k: str(v)[:200] for k, v in a["devices"].items() if k in ("Input device", "Voice output", "Gain")}
+                devices = {k: str(v)[:200] for k, v in a["devices"].items() if k in ("Input device", "Voice output", "Default output", "Gain")}
                 if devices and devices != s.head.get("devices"):
                     s.head["devices"] = devices
                     self._config(s, {**s.head.get("config_now", {}), **devices})

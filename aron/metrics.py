@@ -146,7 +146,8 @@ class Metrics:
         now = self.clock.wall_ms()
         for cap, ink in list(self.pending.items()):
             if ink["born"] < now - EXPIRE_MS:
-                if self.receipt > ink.get("ready", now):
+                # Another language's caption is drawn and has no times here. A projector's clock may be ahead of ours.
+                if "times" in ink and self.receipt > ink["ready"]:
                     self.missing += len(ink["times"]) - len(ink["scored"])
                 del self.pending[cap]
         return dict(window=WINDOW, cache=self.cache.read(), reasons=dict(self.reasons), receipt=self.receipt, missing=self.missing,

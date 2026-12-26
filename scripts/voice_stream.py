@@ -38,6 +38,7 @@ import re
 import threading
 import time
 
+import languages
 import outbound
 
 URL = "wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"
@@ -48,8 +49,8 @@ KEEPALIVE_S = 10       # the socket closes after 20 s without a client message
 IDLE_CLOSE_S = 300     # no captions for this long: the service is over, hang up
 STALL_S = 12           # a clip waiting this long for any audio has been lost
 
-# a caption's own closing quotation mark (” “ » 」, aron/pipeline/quotes.py) or 。！？
-_SENTENCE_END = re.compile(r"[.!?…。！？][\"'’”“»」)\]]?\s*$")
+# a caption's own closing quotation mark (” “ » 」, aron/pipeline/quotes.py)
+_SENTENCE_END = re.compile(rf"[{languages.SENTENCE_ENDS}]\s?[\"'’”“»」)\]]?\s*$")
 
 
 # ---- whole mp3 frames ---------------------------------------------------------

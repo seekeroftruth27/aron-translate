@@ -1,6 +1,6 @@
-// The pause goes into the timeline as silence in front of the clip, so the voice never runs dry
-// in it; a clip left out never reaches the speaker (player.js: audioSlice, closeAudioTicket,
-// drainAudioTickets). holdTicket decides, as it does in the room.
+// What is told of a caption goes into the timeline: the pause as silence in front of the clip, so the
+// voice never runs dry in it; a clip left out never reaches the speaker (player.js: audioSlice,
+// closeAudioTicket, drainAudioTickets).
 import {test, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B} from './browser.js';
@@ -8,35 +8,36 @@ import {playback} from './playback.js';
 import * as P from '../../app/static/operator/player.js';
 import {mp3, b64, SONIOX} from './helpers.js';
 
-const A=mp3(SONIOX,3), Bb=mp3(SONIOX,2);
+const A=mp3(SONIOX,30), Bb=mp3(SONIOX,20);      // over the 0.4 s that armPad would add silence to
 beforeEach(()=>{
   B.epoch=0; B.t=100000;
   Object.assign(P.AU,{el:null,ms:null,sb:null,q:[],started:false,broken:false,clipStart:true,tail:false,frame:null});
   P.resetAudioTickets();
   playback();
 });
-/** A clip of two slices, whose first word he said `ago` ms before now, and what the timeline got. */
-function run({ago, text, clauses=true}){
-  playback(clauses);
-  const t=P.openAudioTicket(null, B.t-ago);
-  P.audioSlice(t, b64(A), false, text); P.audioSlice(t, b64(Bb), true, null); P.closeAudioTicket(t);
+/** A clip of two slices on a ticket the server has settled (`as`), and what the timeline got. */
+function run(as){
+  const t=P.openAudioTicket(null); Object.assign(P.AUQ.held.get(t),{told:true},as);
+  P.audioSlice(t, b64(A), false); P.audioSlice(t, b64(Bb), true); P.closeAudioTicket(t);
   return P.AU.q.map(x=>x.buf.length);
 }
 
 test('silence goes in first', ()=>{
-  const q=run({ago:5000, text:'He spoke.'});          // a finished sentence: a sentence gap after the quiet voice
-  assert.deepEqual(q, [384*13, A.length, Bb.length]);   // 0.3 s in 24 ms frames, then the clip
+  assert.deepEqual(run({lead:0.3}), [384*13, A.length, Bb.length]);   // 0.3 s in 24 ms frames, then the clip
 });
 
 test('no gap, no silence', ()=>{
-  assert.deepEqual(run({ago:5000, text:'He spoke.', clauses:false}), [A.length, Bb.length]);
+  assert.deepEqual(run({lead:0}), [A.length, Bb.length]);
 });
 
 test('a clip left out is not heard', ()=>{
-  assert.deepEqual(run({ago:12000+31000, text:'He spoke.'}), []);    // 31 s after its moment
+  assert.deepEqual(run({drop:true}), []);
 });
 
-test('a held clip waits', ()=>{
-  assert.deepEqual(run({ago:0, text:'for the love of God is patient,'}), []);   // its moment is 8 s off
-  assert.ok(P.AUQ.timer, 'checked again within the second');
+test('two in the order they were opened, whichever came first', ()=>{
+  const one=P.openAudioTicket(null), two=P.openAudioTicket(null);
+  P.audioSlice(two, b64(Bb), true); P.closeAudioTicket(two);
+  assert.deepEqual(P.AU.q.length, 0);
+  P.audioSlice(one, b64(A), true); P.closeAudioTicket(one);
+  assert.deepEqual(P.AU.q.map(x=>x.buf.length), [A.length, Bb.length]);
 });

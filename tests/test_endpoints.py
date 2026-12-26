@@ -6,6 +6,7 @@ the routes only the old page used are gone, and bad input is refused.
 """
 import json
 import os
+import re
 import threading
 import time
 import unittest
@@ -124,6 +125,16 @@ class Reports(Endpoints):
         for key in ("model_languages", "voice_languages", "xai_models", "available_models"):
             self.assertIn(key, full)
             self.assertNotIn(key, controls)
+
+    def test_the_operators_pages_are_given_every_setting_they_read(self):
+        full, controls = (self.c.get("/caps" + view).get_json() for view in ("", "?view=operator"))
+        read = set()
+        for folder in (os.path.join(self.server.HERE, "static", x) for x in ("operator", "lite", "shared")):
+            for name in os.listdir(folder):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    read.update(re.findall(r"\bcaps(?:\(\))?\.(\w+)", f.read()))
+        self.assertLessEqual({"join_model", "voice_delay_s"}, read)
+        self.assertEqual({k for k in read if k in full and k not in controls}, set())
 
     def test_without_keys_nothing_is_offered(self):
         caps = self.c.get("/caps").get_json()
@@ -423,13 +434,13 @@ class CaptionStore(Endpoints):
     def test_a_caption_appears_and_updates_in_place(self):
         self.put("a", "Hel")
         self.put("a", "Hello", done=True)
-        self.assertEqual(self.feed()["segs"], [{"id": "a", "text": "Hello", "done": True}])
+        self.assertEqual(self.feed()["segs"], [{"id": "a", "text": "Hello", "done": True, "on": ["0"]}])
 
     def test_a_text_plain_post_is_read_as_the_same_json(self):
         r = self.c.post("/caption", data=json.dumps({"id": "p", "text": "Plain", "done": True}),
                         headers={"Content-Type": "text/plain;charset=UTF-8"})
         self.assertTrue(r.get_json()["ok"])
-        self.assertEqual(self.feed()["segs"], [{"id": "p", "text": "Plain", "done": True}])
+        self.assertEqual(self.feed()["segs"], [{"id": "p", "text": "Plain", "done": True, "on": ["0"]}])
 
     def test_a_body_that_is_not_json_is_ignored(self):
         before = self.feed()["rev"]
@@ -467,6 +478,54 @@ class CaptionStore(Endpoints):
         self.c.get("/caption-feed?since=-1&pid=one")
         self.c.get("/caption-feed?since=-1&pid=two")
         self.assertGreaterEqual(self.server.parts.channel._pipe_status()["projectors"], 2)
+
+
+@need_flask
+class Recognizer(unittest.TestCase):
+    """Soniox's realtime model (aron/hearing.py): stt-rt-v6 alone, v5 being on its way out, and a
+    CT_SONIOX_MODEL naming no model Soniox runs is set aside, with the health light saying so."""
+
+    def caps_and_issue(self, model):
+        server = load_server(CT_SONIOX_MODEL=model)
+        caps = server.app.test_client().get("/caps").get_json()
+        health = server.parts.channel.HEALTH
+        settled(server, lambda: health.get("soniox.model") is not None, 1.0)
+        return server, caps, health.get("soniox.model")
+
+    def test_v6_alone_by_default(self):
+        _, caps, issue = self.caps_and_issue("")
+        self.assertEqual(caps["soniox_model"], "stt-rt-v6")
+        self.assertEqual(caps["soniox_models"], ["stt-rt-v6"])     # one choice: the page shows no menu
+        self.assertIsNone(issue)
+
+    def test_a_misspelled_model_is_set_aside(self):
+        server, caps, issue = self.caps_and_issue("stt-vt-6")      # the 2026-11-29 .env
+        self.assertEqual(caps["soniox_model"], "stt-rt-v6")
+        self.assertEqual(caps["soniox_models"], ["stt-rt-v6"])
+        self.assertEqual(issue["level"], "warn")
+        self.assertIn("stt-vt-6", issue["text"])
+        self.assertIn("stt-rt-v6", issue["text"])
+        self.assertIn("CT_SONIOX_MODEL", issue["hint"])
+        with mock.patch.dict("os.environ", {"SONIOX_API_KEY": "k"}):
+            config = server.parts.hearing._soniox_config({"sx_model": "stt-vt-6"})[0]
+        self.assertEqual(config["model"], "stt-rt-v6")
+
+    def test_v5_opens_as_v6_from_env_and_from_a_saved_pick(self):
+        server, caps, issue = self.caps_and_issue("stt-rt-v5")
+        self.assertEqual(caps["soniox_models"], ["stt-rt-v6"])
+        self.assertIn("February 2027", issue["text"])
+        with mock.patch.dict("os.environ", {"SONIOX_API_KEY": "k"}):
+            config = server.parts.hearing._soniox_config({"sx_model": "stt-rt-v5"})[0]
+        self.assertEqual(config["model"], "stt-rt-v6")
+
+    def test_another_realtime_model_can_be_tried(self):
+        server, caps, issue = self.caps_and_issue("stt-rt-v7")
+        self.assertEqual(caps["soniox_model"], "stt-rt-v7")
+        self.assertEqual(caps["soniox_models"], ["stt-rt-v6", "stt-rt-v7"])
+        self.assertIsNone(issue)
+        with mock.patch.dict("os.environ", {"SONIOX_API_KEY": "k"}):
+            self.assertEqual(server.parts.hearing._soniox_config({"sx_model": "stt-rt-v6"})[0]["model"], "stt-rt-v6")
+            self.assertEqual(server.parts.hearing._soniox_config({})[0]["model"], "stt-rt-v7")
 
 
 def settled(server, cond, timeout=3.0):

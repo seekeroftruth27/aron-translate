@@ -1,5 +1,5 @@
 // The session's audio recording (app/recorder.py): the switch, Autosave and the download.
-import {$} from './dom.js';
+import {$, keyHint} from './dom.js';
 import {log} from './diag.js';
 import {caps} from './caps.js';
 import {saveSettings} from './settings.js';
@@ -32,7 +32,7 @@ export function renderRec(st){
   // In the Download menu: there whenever the server records, usable once it has.
   dlAudioBtn.classList.toggle('hide', !caps.record);
   dlAudioBtn.disabled=!n;
-  dlAudioBtn.title = n ? 'The spoken translation: mp3, subtitles and transcript in one .zip (A).'
+  dlAudioBtn.title = n ? 'The spoken translation: mp3, subtitles and transcript in one .zip'+keyHint('A')+'.'
     : on ? 'Nothing recorded yet.' : 'Turn on Record speech in Settings first.';
   recSaveBtn.disabled=recClearBtn.disabled=!n;
 }

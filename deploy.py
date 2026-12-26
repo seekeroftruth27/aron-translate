@@ -16,7 +16,7 @@ Usage:
   python deploy.py 1.1.0        (deploy exactly version 1.1.0)
 
 Outputs:
-  - dist/church-translate.exe
+  - dist/aron-<version>.exe
   - dist/DEPLOY.md (distribution guide)
   - CHANGELOG.md (version history)
   - version.txt (current version)
@@ -128,7 +128,7 @@ def build_exe(version):
     print("   Running PyInstaller (one-file, bundled runtime)...")
     run(f'{venv_py} -m PyInstaller --noconfirm --clean --distpath dist church-translate.spec')
     
-    exe_path = Path("dist/church-translate.exe")
+    exe_path = Path(f"dist/aron-{version}.exe")       # church-translate.spec names it from version.txt
     if exe_path.exists():
         size_mb = exe_path.stat().st_size / (1024 * 1024)
         print(f"   ✓ Built {exe_path.name} ({size_mb:.1f} MB)")
@@ -149,19 +149,19 @@ Built: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 
 1. **Get the .exe and .env**
    ```
-   church-translate-v{version}.exe
+   aron-{version}.exe
    .env (copy from .env.example, add your API keys)
    ```
 
 2. **Place them in the same folder**
    ```
    folder/
-     church-translate.exe
+     aron-{version}.exe
      .env
      .env.example
    ```
 
-3. **Double-click `church-translate.exe`**
+3. **Double-click `aron-{version}.exe`**
    - Console window opens (shows Flask server logs)
    - Browser automatically opens to `http://localhost:5000`
    - Click **Start Listening**

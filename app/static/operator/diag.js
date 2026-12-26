@@ -1,24 +1,15 @@
-// The event log and the Diagnostics panel (the Debug button): what this page and the server
-// said, the server's status, the voice's credits, and the network check.
-import {debugBtn, diagClearLog, diagCopy, diagEl, diagLat, diagLog, diagNet, diagNetOut, diagRefresh,
-        diagStatus, diagUsage} from './dom.js';
+// The event log and the Diagnostics tab in Settings: what this page and the server said, the
+// server's status, the voice's credits, and the network check.
+import {diagClearLog, diagCopy, diagLat, diagLog, diagNet, diagNetOut, diagRefresh, diagStatus,
+        diagUsage} from './dom.js';
 import {renderLatency} from './latency.js';
-import {mdRenderDiag, pgRenderDiag} from './sensors.js';
-import {J} from './record.js';
+import {renderSound} from './sound.js';
+import {LOG, log, onLog} from '../shared/record.js';
+export {log};
 
 // ---- diagnostics: ring-buffer event log + server status snapshot ----------
-const LOG=[], LOG_MAX=300;
 export let diagOpen=false;
-const J_LOG_MAX=10000;
-export function log(level,msg,local=true){
-  const e={t:new Date().toLocaleTimeString(),level:level||'info',msg};
-  LOG.push(e); if(LOG.length>LOG_MAX) LOG.shift();
-  if(local){
-    J.log.push({at:Date.now(),level:e.level,msg}); if(J.log.length>J_LOG_MAX) J.log.shift();
-    J.dirty=true;
-  }
-  if(diagOpen) appendLogLine(e);
-}
+onLog(e=>{ if(diagOpen) appendLogLine(e); });
 function appendLogLine(e){
   const d=document.createElement('div');
   d.className='dl'+(e.level&&e.level!=='info'?' '+e.level:'');
@@ -66,10 +57,11 @@ export function renderUsage(u){
   diagUsage.textContent=elline+'\n'+
     'this run    STT '+(s.stt_min||0)+' min · TTS '+_nf(s.tts_chars||0)+' chars · MT '+(s.claude_calls||0)+' calls';
 }
-function toggleDebug(){
-  diagOpen=!diagOpen; diagEl.hidden=!diagOpen; debugBtn.classList.toggle('on',diagOpen);
-  debugBtn.setAttribute('aria-pressed',diagOpen?'true':'false');
-  if(diagOpen){ renderLog(); refreshStatus(); fetchUsage(); mdRenderDiag(); pgRenderDiag(); renderLatency(); }
+/** Its tab is on the screen, or no longer is (settings.js): only then is any of it drawn. */
+export function showDiag(open){
+  if(open===diagOpen) return;
+  diagOpen=open;
+  if(open){ renderLog(); refreshStatus(); fetchUsage(); renderSound(); renderLatency(); }
 }
 function copyDiag(){
   const text=diagStatus.textContent+'\n\n'+diagLat.textContent
@@ -78,8 +70,6 @@ function copyDiag(){
     ()=>log('ok','diagnostics copied to clipboard'),
     ()=>log('warn','clipboard copy blocked by browser'));
 }
-debugBtn.addEventListener('click',toggleDebug);
-
 diagRefresh.addEventListener('click',()=>{ refreshStatus(); fetchUsage(); });
 diagCopy.addEventListener('click',copyDiag);
 diagClearLog.addEventListener('click',()=>{ LOG.length=0; diagLog.textContent=''; });

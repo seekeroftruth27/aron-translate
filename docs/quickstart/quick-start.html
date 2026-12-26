@@ -85,24 +85,24 @@ open an account, which you paste into Áron once.</p>
 <figure>
   <div class="frame">
     <img src="overview.png" alt="Áron's main window">
-    <span class="pin" style="left:9.5%;top:35%">1</span>
-    <span class="pin" style="left:7.7%;top:60%">2</span>
-    <span class="pin" style="left:32.4%;top:35%">3</span>
-    <span class="pin" style="left:47.2%;top:35%">4</span>
-    <span class="pin" style="left:71.7%;top:35%">5</span>
-    <span class="pin" style="left:81.6%;top:35%">6</span>
-    <span class="pin" style="left:92.7%;top:35%">7</span>
-    <span class="pin" style="left:25.4%;top:16%">8</span>
-    <span class="pin" style="left:17.4%;top:59%">9</span>
-    <span class="pin" style="left:62.4%;top:59%">10</span>
-    <span class="pin" style="left:80.4%;top:16%">$</span>
+    <span class="pin" style="left:7.9%;top:35%">1</span>
+    <span class="pin" style="left:13.4%;top:60.6%">2</span>
+    <span class="pin" style="left:19.5%;top:35%">3</span>
+    <span class="pin" style="left:29%;top:35%">4</span>
+    <span class="pin" style="left:74.5%;top:35%">5</span>
+    <span class="pin" style="left:83.3%;top:35%">6</span>
+    <span class="pin" style="left:93.2%;top:35%">7</span>
+    <span class="pin" style="left:65.7%;top:16%">8</span>
+    <span class="pin" style="left:18.2%;top:59%">9</span>
+    <span class="pin" style="left:60.1%;top:59%">10</span>
+    <span class="pin" style="left:81.5%;top:16%">$</span>
     <span class="pin" style="left:93.8%;top:16%">?</span>
   </div>
-  <figcaption><span class="n">1</span>Start / stop listening · <span class="n">2</span>a tag for each language, <b>+</b> adds one ·
+  <figcaption><span class="n">1</span>Start / Stop · <span class="n">2</span>a tag for each language, <b>+</b> adds one ·
     <span class="n">3</span>Mic: mute it while the band plays · <span class="n">4</span>Speak the translation aloud ·
     <span class="n">5</span>open the projector window · <span class="n">6</span>clear the projector ·
-    <span class="n">7</span><b>Settings</b> for everything else · <span class="n">8</span>one light for each part of
-    the pipeline: grey is idle, green working, orange worth a look, red broken (hold the mouse over one for details) ·
+    <span class="n">7</span><b>Settings</b> for everything else · <span class="n">8</span>the services
+    whose keys are in use: grey is idle, green working, orange worth a look, red broken (hold the mouse over one for details) ·
     <span class="n">9</span>what was said · <span class="n">10</span>the translation ·
     <span class="n">$</span>what this run has cost so far · <span class="n">?</span><b>Help</b> opens this guide</figcaption>
 </figure>
@@ -129,7 +129,7 @@ and 6 add better translation and fewer mistakes, but none of them are needed to 
   <li>Fine-tuning</li>
   <li>What it costs</li>
   <li>Keeping the service</li>
-  <li>Troubleshooting and shortcuts</li>
+  <li>Troubleshooting</li>
 </ol>
 
 <!-- ============================================================ -->
@@ -143,10 +143,11 @@ and 6 add better translation and fewer mistakes, but none of them are needed to 
 </ol>
 
 <h3>Start Áron for the first time</h3>
-<p>Most people get Áron as a single program file, <b>church-translate.exe</b>. It needs nothing installed.</p>
+<p>Most people get Áron as a single program file, named for its version: <b>aron-3.2.0.exe</b>. It needs nothing
+installed.</p>
 <ol class="steps">
-  <li>Make a folder for Áron, for example <b>Documents\Aron</b>, and put <b>church-translate.exe</b> in it.</li>
-  <li>Double-click <b>church-translate.exe</b>. (Windows may warn the first time, naming the publisher: choose
+  <li>Make a folder for Áron, for example <b>Documents\Aron</b>, and put the file in it.</li>
+  <li>Double-click the file. (Windows may warn the first time, naming the publisher: choose
       <b>More info → Run anyway</b>.) A black console window opens.</li>
   <li>The first time, Áron makes its settings file, <code>.env</code>, in the same folder and opens it in
       <b>Notepad</b>. Find the line <code>SONIOX_API_KEY=</code> and paste your key straight after the
@@ -183,6 +184,10 @@ empty, it opens the file for you again.</p>
 
 <div class="tip">Keep the black console window open while you use Áron — closing it stops the app. Your keys stay
 in <code>.env</code> on this computer and are sent only to their own service.</div>
+<p><b>When a new version comes out,</b> put its file in the same folder and double-click that one: your keys, settings
+and recordings are there already. A shortcut on the desktop still opens the old version, and the Windows firewall
+knows only the old one (this matters if another computer shows the captions). To keep both working, delete the old file
+and give the new one its name: you may call Áron's file what you like.</p>
 <p class="muted"><b>Running from the source folder instead?</b> (for developers, or a copy of the whole Áron
 folder rather than the .exe) Install <b>Python 3.12</b> from python.org with “Add python.exe to PATH” ticked, then
 double-click <b>Start Church Translate.bat</b>. The first time, it asks for your keys and writes <code>.env</code>
@@ -191,30 +196,29 @@ for you, and spends about a minute installing what it needs.</p>
 <!-- ============================================================ -->
 <h2><span class="part">2</span>Your first service</h2>
 <ol class="steps">
-  <li><b>Pick up to five target languages.</b> Use <b>+</b> under the EN tag (<span class="n">2</span>) to add
-      one. Click a tag to read its column or choose <b>Remove</b> in its settings. <b>Source</b> always
-      follows the speaker. With English and Spanish selected, Romanian gets both translations. If the
-      speaker switches to English, Áron translates into Spanish. The first remaining target supplies
-      the room voice when supported.</li>
-  <li><b>Check the microphone.</b> Click <b>Settings</b> (<span class="n">7</span>) and, under <b>1 Listen</b>, choose
+  <li><b>Pick the languages people will read.</b> Click <b>+</b> under the EN tag (<span class="n">2</span>) for another one,
+      up to five. The language being spoken need not be among them: Áron hears it by itself. With English and Spanish picked,
+      Romanian is translated into both, and when the speaker turns to English, into Spanish. Where each language goes is at
+      the end of Part 3.</li>
+  <li><b>Check the microphone.</b> Click <b>Settings</b> (<span class="n">7</span>) and, on its first tab, <b>Mic</b>, choose
       your microphone or sound-desk feed. When someone speaks, the small level bar under the buttons should move well
       into the middle; if it barely moves, raise <b>Gain</b>. Close Settings with <kbd>Esc</kbd> or a click outside it.</li>
-  <li><b>Press Start listening</b> (or the <kbd>Space</kbd> bar) and speak. The <b>Original</b> column fills with
-      what was said, and a moment later the column beside it fills with the translation.</li>
+  <li><b>Press Start</b> and speak. The <b>Original</b> column fills with
+      what was said, and a moment later the column beside it fills with the translation, a sentence to a row.</li>
   <li><b>Press Stop to finish.</b> If nobody speaks for three hours, Áron stops by itself so it cannot run up a
       bill overnight.</li>
 </ol>
 <p>That is the core pipeline — speech in, translation out. To also hear it spoken aloud, go to
 <b>Part 4</b>; for noticeably better translation, <b>Part 5</b>.</p>
 <div class="tip">With just the Soniox key, Áron uses Soniox's own translation (shown as <b>none, fast</b> in the
-Model menu, under Settings → 2 Translate). It is quick and fine for plain preaching, but it translates idioms word for word. Part 5 shows how to
+Model menu, under Settings → Translator). It is quick and fine for plain preaching, but it translates idioms word for word. Part 5 shows how to
 get much better translations.</div>
 
 <!-- ============================================================ -->
 <h2><span class="part">3</span>Captions on the big screen</h2>
 <ol class="steps">
-  <li>Click <b>Project</b> (<span class="n">5</span>). A plain black caption window opens, and the
-      <b>Projector</b> light turns green.</li>
+  <li>Click <b>Project</b> (<span class="n">5</span>). A plain black caption window opens, and the screen on
+      the language's tag is filled in.</li>
   <li>Drag it onto the projector or TV, click inside it, and press <kbd>F11</kbd> to fill the screen.</li>
   <li>New translations type themselves onto the bottom of the screen as they arrive, and older lines scroll up.</li>
 </ol>
@@ -223,18 +227,29 @@ get much better translations.</div>
   <figcaption>The projector window. It only ever shows the translation.</figcaption>
 </figure>
 <div class="side">
-  <figure><div class="frame"><img src="wall.png" alt="The Wall settings"></div></figure>
-  <p style="margin-top:0"><b>Clear wall</b> (<span class="n">6</span>, or <kbd>W</kbd>) wipes what the room is reading — for a
+  <figure><div class="frame"><img src="wall.png" alt="The Projector settings"></div></figure>
+  <p style="margin-top:0"><b>Clear wall</b> (<span class="n">6</span>) wipes what the room is reading — for a
   wrong line, or between parts of the service — without touching your transcript. The bin above the Original
-  column empties the two columns in the main window. Under <b>Settings → 3 Wall</b> you set how fast the words type
-  out, how long each line holds, and whether the screen keeps 2 or 3 lines (2 are a little larger). <b>Wallpaper</b>
-  puts a picture behind the captions, and <b>Dark strip</b> a band behind the words so they read over it.</p>
+  column empties the two columns in the main window. Under <b>Settings → Projector</b> you set how fast the words type
+  out, how long each line holds, and whether the screen keeps 2 or 3 lines (2 are a little larger).
+  A picture behind the captions, and a dark strip so they read over it, are set in <code>.env</code>
+  (<code>CT_PROJECTOR_WALLPAPER</code>, <code>CT_PROJECTOR_STRIP</code>).</p>
 </div>
-<p class="muted">Also possible, set up once in <code>.env</code>: captions on your church website for phones
-(<code>CT_PUBLISH_URL</code>; then <b>Website</b> above a language's column turns them on), or inside ProPresenter (<code>CT_PROPRESENTER_URL</code>). The comments in
-<code>.env.example</code> walk through both; once set up, each gets a switch under <b>Settings → 3 Wall</b>, and the
-website a <b>Web</b> light that turns red if captions stop reaching it. A projector page or ProPresenter web object on
-another computer needs <code>CT_LAN=1</code> in <code>.env</code>: Áron answers only its own computer otherwise.</p>
+<h3>More than one language</h3>
+<p>Click <b>+</b> under the language tags for another language, up to five. Click a tag to see its column. Three tables in
+Settings say where each language goes:</p>
+<ul>
+  <li><b>Projector</b> (the picture above): each row is a projector, a window with a port of its own. The <b>+</b> beside it adds a
+      language: one, or two that take turns, so whichever is spoken, the other shows. The last row adds a projector.</li>
+  <li><b>Online</b>: its text, and its speech, for phones on your church website.</li>
+  <li><b>Voice</b>: the loudspeaker or headphone output it is spoken on.</li>
+</ul>
+<p>The three glyphs on a tag light up while its language gets there. A <b>⚠</b> means that it is translated, and paid for, and
+nobody gets it: open its projector, or take the language away.</p>
+<p class="muted">Set up once in <code>.env</code>: the website (<code>CT_PUBLISH_URL</code>) and ProPresenter
+(<code>CT_PROPRESENTER_URL</code>), which is then a row under the projectors. The comments in <code>.env.example</code> walk
+through both. If captions stop reaching the website, a light beside Áron's name says so. A projector page or ProPresenter
+web object on another computer needs <code>CT_LAN=1</code> in <code>.env</code>: Áron answers only its own computer otherwise.</p>
 
 <!-- ============================================================ -->
 <h2><span class="part">4</span>Spoken translation</h2>
@@ -243,15 +258,15 @@ another computer needs <code>CT_LAN=1</code> in <code>.env</code>: Áron answers
   <div>
     <p>Press <b>Speak</b> (<span class="n">4</span>): every translation is also read aloud, a second or two after it
     appears (the captions never wait for it). With your Soniox key this works straight away — no extra account to
-    open. The voice is chosen under <b>Settings → 4 Voice</b>.</p>
+    open. The voice is chosen under <b>Settings → Voice</b>.</p>
     <ul>
       <li><b>Speech</b> picks the voice service. <b>Soniox v2</b> needs no extra key (it rides on the key you already
           have) and costs about $0.70 an hour of speech. <b>ElevenLabs v4</b> and <b>v4 Turbo</b> have more natural
           voices; they need their own key.</li>
-      <li><b>Output</b> sends the voice to a particular device — for example a USB sound card feeding an
-          assistive-listening transmitter, so listeners hear the translation on headphones.</li>
-      <li><b>Capture</b>, beside <b>Speaker's own voice</b>, records the speaker for 30 seconds at soundcheck, so the translation is spoken in
-          their own voice. Only with their consent.</li>
+      <li><b>Output</b> sends each language to a device of its own — for example a USB sound card feeding an
+          assistive-listening transmitter, so listeners hear it on headphones. <b>▶</b> plays two notes there.</li>
+      <li><b>Voice cloning</b> speaks the translation in the speaker's own voice: <b>Capture</b> records them for 30 seconds at
+          soundcheck. Only with their consent.</li>
     </ul>
   </div>
 </div>
@@ -276,11 +291,11 @@ and Claude Haiku 16. Any one provider is enough.</p>
   <li>Close the black console window to stop Áron.</li>
   <li>In the Áron folder, open <code>.env</code> with Notepad. Add the line from the table with your key after the
       <code>=</code>, and save.</li>
-  <li>Start Áron again. The provider's models are now available in the <b>Model</b> menu (Settings → 2 Translate).</li>
+  <li>Start Áron again. The provider's models are now available in the <b>Model</b> menu (Settings → Translator).</li>
 </ol>
 
 <div class="side">
-  <figure><div class="frame"><img src="translate.png" alt="The Translate settings: Model and the Decision Router"></div></figure>
+  <figure><div class="frame"><img src="translate.png" alt="The Translator settings: Model and the Decision Router"></div></figure>
   <div>
     <h3 style="margin-top:0">Which model?</h3>
     <ul>
@@ -294,26 +309,25 @@ and Claude Haiku 16. Any one provider is enough.</p>
   </div>
 </div>
 <p>You can switch model in the middle of a service; the next line uses the new one. Models whose key is missing are
-greyed out. The model's light at the top turns green as it answers; its hollow second light shows whether the
-provider's prompt cache is saving you money.</p>
+greyed out. Its provider is among the chips at the top, and turns green as the model answers.</p>
 
 <!-- ============================================================ -->
 <h2 class="newpage"><span class="part">6</span>Fewer mistakes: the Decision Router and extra ears</h2>
 <p>Both need an <b>OpenAI</b> key.</p>
 <h3>The Decision Router</h3>
-<p>Turn it on under <b>Settings → 2 Translate</b>, right under <b>Model</b> (picture in Part 5). Soniox's quick
+<p>Turn it on under <b>Settings → Translator</b>, right under <b>Model</b> (picture in Part 5). Soniox's quick
 translation of each phrase goes on screen straight away — the fastest captions Áron can give — but a small, fast AI
 (gpt-6-luna) checks every phrase first, in about a fifth of a second. When it doubts one — a clumsy or wrong
 translation, an unsuitable word, or a word that was probably misheard — that phrase goes to the model chosen in
 <b>Model</b> to be redone. On two recorded services it cut the lines not fit for the screen to about a third (from 9%
-to 3%, and from 5% to 2%). Its light at the top (<b>gpt-6-luna</b>) is dimmed while it is off. How doubtful a phrase
+to 3%, and from 5% to 2%). How doubtful a phrase
 must be is <code>CT_ROUTER_THRESHOLD</code> in <code>.env</code> (default 0.3; lower sends more lines on).</p>
 <div class="side">
-  <figure><div class="frame"><img src="listen.png" alt="The Listen settings, with one extra ear picked"></div></figure>
+  <figure><div class="frame"><img src="listen.png" alt="The Speech-to-text settings, with one extra ear picked"></div></figure>
   <div>
     <h3 style="margin-top:0">Extra ears</h3>
-    <p>Speech-to-text sometimes mishears a word: a place name, a sound-alike. Extra ears (under <b>Settings → 1
-    Listen</b>) are second and third recognisers — ElevenLabs, OpenAI live, Gemini Live — listening to the same
+    <p>Speech-to-text sometimes mishears a word: a place name, a sound-alike. Extra ears (under <b>Settings →
+    Speech-to-text</b>) are second and third recognisers — ElevenLabs, OpenAI live, Gemini Live — listening to the same
     audio. Their versions appear in grey under each line, and when the Decision Router suspects a mishearing, the
     translator is shown what each ear heard. On one sermon, 26 of 27 misheard words came out right with all three
     ears, against 20 with none. A doubtful phrase waits up to 0.7 s for them (<code>CT_EAR_WAIT_MS</code>).</p>
@@ -331,29 +345,42 @@ Start with <b>Gemini Live</b> alone: it was the most helpful single ear.</div>
   <tr><td><b>Moderato</b> (default)</td><td>about 7–10</td><td>most services</td></tr>
   <tr><td><b>Lento</b></td><td>about 10–14</td><td>the best translation: the model sees more context</td></tr>
 </table>
-<p>Pace is under <b>Settings → 1 Listen</b> (picture in Part 6). If captions break sentences in odd places, move it
+<p>Pace is under <b>Settings → Speech-to-text</b> (picture in Part 6). If captions break sentences in odd places, move it
 one step right; if they lag, one step left. Under the Decision Router, Soniox's own phrases set the size and Pace is
 greyed out.</p>
 <h3>Gate music</h3>
-<p>Switch on <b>Gate music</b> (Settings → 1 Listen) and Áron mutes itself while the band plays, so worship songs cost
+<p>Switch on <b>Gate music</b> (Settings → Mic) and Áron mutes itself while the band plays, so worship songs cost
 nothing and nothing odd reaches the screen. The <b>Mic</b> button (<span class="n">3</span>) shows it: <i>Muted</i>
 in orange while the music plays. The chip beside it says who is in charge: <b>Auto</b>, the Gates move it;
-<b>Manual</b>, you do. Click the Mic (or press <kbd>2</kbd> to mute, <kbd>1</kbd> to unmute) and it is yours: the chip
-reads <i>Manual</i> and nothing moves it until you tap <b>Auto</b> (or press <kbd>3</kbd>). Unmute for a pastor talking
+<b>Manual</b>, you do. Click the Mic and it is yours: the chip
+reads <i>Manual</i> and nothing moves it until you tap <b>Auto</b>. Unmute for a pastor talking
 over the music and it stays on; tap Auto when the song is over, so the next one mutes by itself. If you forget, the
 chip pulses when music plays while it is still Manual.</p>
 <p>Under Gate music, <b>Talk over music</b> decides what happens when someone speaks while music plays.
 <b>Tight</b> mutes for any music. <b>Loose</b> keeps a speaker on over soft background music and still mutes for
 songs and for music with drums. While it does, the label beside the level bar reads <i>Talk</i>.
 Loose is experimental: so far it has learnt from one church's services.</p>
-<p class="muted">Every control and light explains itself when you hold the mouse over it. The readouts under the
+<h3>Keyboard shortcuts</h3>
+<p>They are off unless you turn them on (<b>Settings → Mic</b>): Áron shares its keyboard
+with whatever else runs the service, and a key meant for that (a KVM switch's hotkey, a presenter remote, a control
+deck) would otherwise stop the listening, clear the wall or take the Mic by hand. With them on:</p>
+<table>
+  <tr><th>Key</th><th>Does</th><th>Key</th><th>Does</th></tr>
+  <tr><td><kbd>Space</kbd></td><td>start / stop listening</td><td><kbd>W</kbd></td><td>clear the projector</td></tr>
+  <tr><td><kbd>H</kbd></td><td>download the transcript</td><td><kbd>A</kbd></td><td>download the spoken audio</td></tr>
+  <tr><td><kbd>1</kbd> / <kbd>2</kbd></td><td>Mic on / muted</td><td><kbd>3</kbd></td><td>Mic back to Auto</td></tr>
+</table>
+<p class="muted">A <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> that comes just after Scroll Lock, Ctrl, Shift or Alt
+pressed alone is taken for a KVM switch's and ignored. <kbd>F11</kbd> in the projector window (full screen) and
+<kbd>Esc</kbd> (close a panel) always work.</p>
+<p class="muted">Hold the mouse over a chip or a button to see more about it. The readouts under the
 buttons (Pace, Voice, Wall) open Settings at the right place when clicked.</p>
 
 <!-- ============================================================ -->
 <h2 class="newpage"><span class="part">8</span>What it costs</h2>
 <div class="side" style="grid-template-columns: 90px 1fr">
   <figure><div class="frame"><img src="cost.png" alt="The cost box"></div></figure>
-  <p style="margin-top:0">The <b>$</b> at the end of the lights shows what this run has cost so far, across every service.
+  <p style="margin-top:0">The <b>$</b> beside the chips shows what this run has cost so far, across every service.
   Hold the mouse over it to see the split by service. It is an estimate at each provider's list price
   (stored in <code>config/prices.json</code>); your provider's own dashboard has the exact bill.</p>
 </div>
@@ -374,36 +401,30 @@ $0.002. Gate music and the idle stop keep you from paying for silence or songs.<
 <!-- ============================================================ -->
 <h2><span class="part">9</span>Keeping the service</h2>
 <ul>
-  <li>The <b>download</b> button at the top right, beside the lights, offers two files. <b>Session record</b> (or
-      <kbd>H</kbd>) downloads the session as a web page: original beside translation, what the
+  <li>The <b>download</b> button at the top right offers two files. <b>Session record</b> downloads the session as a web page: original beside translation, what the
       extra ears heard, which model translated each line and why, and every setting with the time it changed.
       The same page is saved to the <code>recordings</code> folder as the service goes.</li>
-  <li>With <b>Speak</b> on and <b>Record speech</b> on (Settings → 4 Voice), the spoken translation is recorded.
-      <b>Spoken audio</b> (or <kbd>A</kbd>) downloads it as one
+  <li>With <b>Speak</b> on and <b>Record speech</b> on (Settings → Voice), the spoken translation is recorded.
+      <b>Spoken audio</b> downloads it as one
       mp3 with matching subtitles and a transcript. <b>Auto-save on exit</b> writes it to the <code>recordings</code>
       folder when you close Áron.</li>
 </ul>
 
 <!-- ============================================================ -->
-<h2><span class="part">10</span>Troubleshooting and shortcuts</h2>
+<h2><span class="part">10</span>Troubleshooting</h2>
 <table>
   <tr><th>Problem</th><th>What to do</th></tr>
   <tr><td>“SETUP REQUIRED: missing API key”</td><td>The <code>.env</code> file is missing, misnamed (Notepad may have saved it as <code>.env.txt</code>) or not beside the program (Part 1).</td></tr>
-  <tr><td>Nothing is transcribed</td><td>Check <b>Microphone</b> (Settings → 1 Listen), that the level bar moves, and that the <b>Mic</b> button is not on <i>Muted</i>. Make sure the page address is <code>localhost</code>: browsers only allow the microphone there.</td></tr>
+  <tr><td>Nothing is transcribed</td><td>Check <b>Input</b> (Settings → Mic), that the level bar moves, and that the <b>Mic</b> button is not on <i>Muted</i>. Make sure the page address is <code>localhost</code>: browsers only allow the microphone there.</td></tr>
   <tr><td>“Soniox key not configured”</td><td>Open <code>.env</code> and check the <code>SONIOX_API_KEY=</code> line, then restart.</td></tr>
   <tr><td>A model is greyed out</td><td>Its provider's key is missing from <code>.env</code> (Part 5), or it cannot write one of the languages you picked.</td></tr>
-  <tr><td>Speak does nothing</td><td>Check its light at the top. With only a Soniox key it speaks straight away. If it is silent, an <b>ElevenLabs</b> choice is selected under <b>Speech</b> without its key — switch <b>Speech</b> to <b>Soniox v2</b>, or add the ElevenLabs key.</td></tr>
+  <tr><td>Speak does nothing</td><td>With only a Soniox key it speaks straight away. If it is silent, an <b>ElevenLabs</b> choice is selected under <b>Speech</b> without its key — switch <b>Speech</b> to <b>Soniox v2</b>, or add the ElevenLabs key.</td></tr>
   <tr><td>Captions split sentences oddly / lag</td><td>Move <b>Pace</b> right / left (Part 7).</td></tr>
   <tr><td>The Áron page was reloaded or closed mid-service</td><td>Reloading is safe: what was on its way still reaches the screen, and the page takes the service up again by itself and listens on. Closed, nothing is heard until a page is open again (this page is the microphone); the black window keeps running. Open <code>http://localhost:5000</code> again: while Áron is still listening it carries on by itself, else press <b>Start</b>. Within 20 minutes the transcript comes back (click <b>Start fresh</b> to begin anew instead); your settings, the recording and, within 5 minutes, the translator's thread carry on.</td></tr>
   <tr><td>The projector or ProPresenter on another computer shows nothing</td><td>Áron answers only the computer it runs on. Add <code>CT_LAN=1</code> to <code>.env</code> and restart Áron: other computers may then show the projector page and its captions, nothing else.</td></tr>
+  <tr><td>Áron stops listening, mutes the Mic or clears the wall by itself</td><td>A key reached its page from other software or hardware on the same keyboard. Turn <b>Settings → Mic → Keyboard shortcuts</b> off (it is off unless someone turned it on).</td></tr>
   <tr><td>“Address already in use”</td><td>Áron is already running in another console window. Close it, or use that one.</td></tr>
   <tr><td>Something else</td><td>A red light says where. Click <b>Diagnostics</b> (the pulse button at the top right) for the event log, and <b>Copy</b> it to whoever helps you.</td></tr>
-</table>
-<table>
-  <tr><th>Key</th><th>Does</th><th>Key</th><th>Does</th></tr>
-  <tr><td><kbd>Space</kbd></td><td>start / stop listening</td><td><kbd>W</kbd></td><td>clear the projector</td></tr>
-  <tr><td><kbd>H</kbd></td><td>download the transcript</td><td><kbd>A</kbd></td><td>download the spoken audio</td></tr>
-  <tr><td><kbd>1</kbd> / <kbd>2</kbd></td><td>Mic on / muted</td><td><kbd>F11</kbd></td><td>projector full screen</td></tr>
 </table>
 <p class="muted">More detail: <code>QUICKSTART.md</code> (operator notes) and <code>README.md</code> (how it works)
 in the Áron folder.</p>

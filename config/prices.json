@@ -8,6 +8,8 @@
     "claude-sonnet-5-5":     {"in": 2.00, "write": 2.50,  "cached": 0.10,  "out": 10.00},
     "gpt-6-sol-fast":        {"in": 4.00, "cached": 0.40, "out": 20.00},
     "gpt-6-sol":             {"in": 2.00, "cached": 0.20, "out": 10.00},
+    "gpt-6.2-sol-fast":      {"in": 4.00, "cached": 0.20, "out": 20.00},
+    "gpt-6.2-sol":           {"in": 2.00, "cached": 0.10, "out": 10.00},
     "gpt-6.1-terra-fast":    {"in": 2.00, "cached": 0.10, "out": 10.00},
     "gpt-6.1-terra":         {"in": 1.00, "cached": 0.05, "out": 5.00},
     "gpt-6-luna-fast":       {"in": 0.20, "cached": 0.02, "out": 1.00},

@@ -3,20 +3,20 @@ import {test, before, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B, tick as wait, settle} from './browser.js';
 import {langBtn, langMenu, modelSel} from '../../app/static/operator/dom.js';
-import {caps} from '../../app/static/operator/caps.js';
+import {caps, LANG_NAMES} from '../../app/static/operator/caps.js';
 import * as L from '../../app/static/operator/languages.js';
 import * as N from '../../app/static/operator/lanes.js';
 import * as listen from '../../app/static/operator/listen.js';
 import * as S from '../../app/static/operator/settings.js';
+import {webAsked} from '../../app/static/operator/places.js';
 import {chan} from '../../app/static/operator/chan.js';
-
 
 before(()=>{
   Object.assign(caps,{target_languages:['hu','en'],heard_languages:['hu','en'],initial_settings:{values:{langs:'hu,en'}}});
   S.takeSettings({values:{langs:'hu,en',model:'none-fast'},
                   menu:{models:[{id:'none-fast',label:'native',provider:'Soniox'},{id:'other',label:'Other',provider:'Vendor'}],
                         voices:[],max_targets:5},
-                  plan:{voice:{languages:['hu','ro','en']},models:['none-fast','other']}});
+                  plan:{voice:{languages:['hu','ro','en']},models:['none-fast','other'],room:{screens:{0:['hu','en']},speakers:{}}}});
   L.buildLangMenus();
 });
 function routes(text=[],speech=[]){
@@ -34,7 +34,8 @@ test('the source is reported even outside the targets. It cannot be overridden',
   assert.equal(L.activeSrc,'ro');
   assert.deepEqual(tags(),[['hu','',false],['en','',true]]);
   L.takeDirection({listening:true,direction:'en',bands:['hu']});
-  assert.deepEqual(tags(),[['hu','',false],['en','source',true]]);
+  assert.deepEqual(tags(),[['hu','',false],['en','',true]]);
+  assert.deepEqual([$('tags').childNodes.map(w=>w.firstChild.classList.contains('source')), $('laneNow').textContent], [[false,true],'source']);
   assert.deepEqual(L.langs,['hu','en']);
   assert.equal(L.setAutoFlip,undefined);
 });
@@ -62,68 +63,51 @@ test('three to five languages, a language added shows, and a sixth is refused', 
   assert.deepEqual(L.langs, ['hu','en','ro','de','fr']);
 }));
 
-test("Remove, in a language's settings, takes it and its website away", ()=>several(()=>{
-  Object.assign(caps,{publish:true});
-  try{
-    L.setLangs(['hu','en','ro']);
-    N.setView('ro');
-    $('laneWeb').click(); $('laneSet').click();
-    assert.deepEqual([N.webText, $('laneSettings').hidden, $('lsetTitle').textContent, $('lsetRemove').textContent],
-                     [['ro'], false, 'For ro only', 'Remove ro']);
-    $('lsetRemove').click();
-    assert.deepEqual(L.langs,['hu','en']);
-    routes(); // the engine removes the retired target from the accepted routes
-    assert.deepEqual([L.langs, N.webText, N.viewed(), $('laneSettings').hidden], [['hu','en'], [], 'hu', true]);
-  }finally{ delete caps.publish; }
-}));
+// The menu's languages as they show, best first; and what is offered above them.
+const listed=()=>langMenu.querySelectorAll('label').filter(l=>l.style.display!=='none')
+  .sort((a,b)=>(+a.style.order||0)-(+b.style.order||0)).map(l=>l.dataset.code);
+const chips=()=>{ const row=langMenu.querySelector('.used'); return row.hidden ? [] : row.querySelectorAll('button').map(b=>b.dataset.code); };
+const find=q=>{ const f=langMenu.querySelector('.find'); f.value=q; f.dispatchEvent(new Event('input')); return f; };
 
-test("each language's website: captions and speech, only where the website and a voice are", ()=>several(()=>{
-  L.setLangs(['hu','en','ro']);
-  Object.assign(caps,{publish:false, tts:true});
+test('the menu opens ready to type, and finds a language by its own name, without its accents, the nearest first', ()=>{
+  const was={...LANG_NAMES};
+  Object.assign(LANG_NAMES,{ro:'Romanian', om:'Oromo', es:'Spanish', uk:'Ukrainian', en:'English', hu:'Hungarian', ht:'Haitian Creole'});
+  Object.assign(caps,{target_languages:['en','es','ht','hu','om','ro','uk'], heard_languages:['en','es','hu','ro','uk']}); L.buildLangMenu();
   try{
-    N.setView('en'); $('laneWeb').click();
-    assert.deepEqual([N.webText, N.laneOut(), $('laneWeb').classList.contains('hide')], [[], {text:[], speech:[],web:false}, true]);   // no website: nothing
-    caps.publish=true; N.renderLanes();
-    $('laneWeb').click();
-    assert.deepEqual(N.webText,['en']);
-    assert.equal(N.webOn(),false,'until accepted');
-    routes(['en']);
-    $('laneSpeech').click();
-    assert.deepEqual(N.webSpeech,['en']);
-    N.setView('hu'); $('lsetWeb').checked=true; $('lsetWeb').dispatchEvent(new Event('change'));
-    assert.deepEqual(N.webText,['en','hu']);
-    routes(['hu','en'],['en']);
-    assert.deepEqual([N.laneOut(), $('laneWeb').getAttribute('aria-pressed'), N.webOn()],
-                     [{text:['hu','en'], speech:['en'],web:true}, 'true', true]);
-    caps.tts=false; routes(['hu','en']);
-    assert.deepEqual(N.laneOut().speech, []);                                       // speech needs a voice
-  }finally{ Object.assign(caps,{publish:false, tts:false}); N.takeLanes('webText',[]); N.takeLanes('webSpeech',[]); }
-}));
+    langBtn.click();
+    assert.equal(document.activeElement, langMenu.querySelector('.find'));
+    assert.deepEqual(listed(), ['en','ht','hu','om','ro','es','uk']);          // by their names in English
+    assert.equal(langMenu.querySelector('.starnote').hidden, false);           // two of them Soniox does not know
+    for(const [q,want] of [['rom',['ro','om']],['espanol',['es']],['Україн',['uk']],['ROMANA',['ro']],['creole',['ht']],['uk',['uk']]]){
+      find(q); assert.deepEqual(listed(), want, q);
+    }
+    assert.equal(langMenu.querySelector('.starnote').hidden, true);            // none of them in what is found
+    find('xyzzy'); assert.deepEqual([listed(), langMenu.querySelector('.none').hidden], [[], false]);
+    find('espan').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    assert.deepEqual([L.langs, N.viewed(), langMenu.hidden], [['hu','en','es'], 'es', true]);
+    langBtn.click();
+    assert.deepEqual([langMenu.querySelector('.find').value, listed().length], ['', 7]);       // as new
+    find('hung').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));    // it is here: it is shown, never taken away
+    assert.deepEqual([L.langs, N.viewed(), langMenu.hidden], [['hu','en','es'], 'hu', true]);
+  }finally{
+    L.setLangs(['hu','en']); Object.assign(caps,{target_languages:['hu','en'], heard_languages:['hu','en']});
+    for(const k of Object.keys(LANG_NAMES)) delete LANG_NAMES[k]; Object.assign(LANG_NAMES,was);
+    L.buildLangMenu();
+  }
+});
 
-// A phone plays a clip from its caption's line (2026-12-15: with the captions off the speech was
-// still made, paid for and heard by no one).
-test("a language's speech goes with its captions: off, it rests and says why", ()=>several(()=>{
-  L.setLangs(['hu','en','ro']);
-  Object.assign(caps,{publish:true, tts:true});
-  try{
-    N.setView('en');
-    assert.deepEqual([$('laneSpeech').disabled, $('lsetSpeech').disabled], [true, true]);
-    assert.match($('laneSpeech').title, /Turn on en captions first/);
-    $('laneWeb').click(); routes(['en']);
-    assert.deepEqual([$('laneSpeech').disabled, $('lsetSpeech').disabled], [false, false]);
-    $('laneSpeech').click();
-    assert.deepEqual([N.webText,N.webSpeech],[['en'],['en']]);
-    routes(['en'],['en']);
-    assert.deepEqual(N.laneOut(), {text:['en'], speech:['en'],web:true});
-    $('laneWeb').click();                                                          // the captions off: the speech with them
-    assert.deepEqual(N.webText,[]);
-    routes();
-    assert.deepEqual([N.laneOut(), N.webSpeech, $('laneSpeech').disabled], [{text:[], speech:[],web:false}, ['en'], true]);
-    $('laneWeb').click();                                                          // and on: as it was left
-    assert.deepEqual([N.webText,N.webSpeech],[['en'],['en']]);
-    routes(['en'],['en']);
-    assert.deepEqual(N.laneOut(), {text:['en'], speech:['en'],web:true});
-  }finally{ Object.assign(caps,{publish:false, tts:false}); N.takeLanes('webText',[]); N.takeLanes('webSpeech',[]); }
+test('a language used before is one click away, the last ones first', ()=>several(()=>{
+  S.takeSettings({values:{langsUsed:['hu','en','es','ro','xx','fr']}, plan:S.plan});       // the server's to keep; xx: no longer written
+  langBtn.click();
+  assert.deepEqual(chips(), ['es','ro','fr']);               // not those that are here
+  find('sp'); assert.deepEqual(chips(), []);                 // out of the way of a search
+  find(''); assert.equal(chips().length, 3);
+  langMenu.querySelector('.used').querySelectorAll('button')[0].click();
+  assert.deepEqual([L.langs, langMenu.hidden], [['hu','en','es'], true]);
+  langBtn.click();
+  assert.deepEqual(chips(), ['ro','fr']);
+  langBtn.click();
+  S.takeSettings({values:{langsUsed:[]}, plan:S.plan});
 }));
 
 test('multiple model-only translation targets are allowed together',()=>several(()=>{
@@ -205,14 +189,14 @@ test('a language asked for on the website waits under the tags: a click adds it,
     assert.deepEqual(cmds().map(m=>[m.name,m.args]), [['asks.accept',{lang:'es'}]]);
     // the server's answer: the language, marked as one that came on request, then the ack
     say(8002,{webAsked:['es'], langs:'hu,en,es', webText:['es']},{out:{text:['es'],speech:[],web:true}});
-    assert.deepEqual([L.langs, N.webAsked, N.viewed()], [['hu','en','es'], ['es'], 'en'], 'it does not take the view by itself');
+    assert.deepEqual([L.langs, webAsked, N.viewed()], [['hu','en','es'], ['es'], 'en'], 'it does not take the view by itself');
     w().say({type:'ack', cid:cmds()[0].cid, ok:true}); await settle();
     assert.equal(N.viewed(),'es','the one who clicked looks at it');
     N.takeAsks({on:true, old:false, asks:[{lang:'fr',n:1}], reading:{es:2}});
     assert.deepEqual(tags().at(-1).slice(0,2), ['es','2']);                        // the phones reading it
-    assert.match($('tags').childNodes.at(-1).querySelector('.tag').title, /It came on request\. 2 phones read it now/);
+    assert.match($('tags').childNodes.at(-1).querySelector('.tag').title, /a phone asked for it · 2 phones read it now/);
     N.takeAsks({on:true, old:false, asks:[{lang:'fr',n:1}], reading:{}});
-    assert.deepEqual(tags().at(-1).slice(0,2), ['es','asked']);
+    assert.deepEqual(tags().at(-1).slice(0,2), ['es','']);
     $('asks').childNodes[0].querySelector('.tagx').click();
     assert.deepEqual(cmds().at(-1).args, {lang:'fr'});
     assert.equal(cmds().at(-1).name, 'asks.dismiss');

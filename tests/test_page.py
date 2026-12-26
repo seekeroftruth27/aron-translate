@@ -44,6 +44,12 @@ class PagesParse(unittest.TestCase):
         for name in ("index.html", "projector.html"):
             self.assertEqual(scripts(read(name)), [], name)
 
+    def test_a_full_transcript_keeps_its_rows_as_high_as_their_text(self):
+        """The panel has the window's height: rows left at `auto` shrink to .line's min-height
+        once they overflow it, and lie on one another (2026-12-24)."""
+        rule = re.search(r"#transcript \{(.*?)\}", read("index.html"), re.S).group(1)
+        self.assertIn("grid-auto-rows:max-content", rule)
+
     @need_js
     def test_session_page(self):
         """The record's own page carries its script: it is opened from a saved file."""

@@ -45,7 +45,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(m["names"]["hy"], "Armenian")
         self.s.set({"model": "none-fast"})                              # Soniox alone writes fewer
         self.assertEqual(set(self.a.menu["offer"]), {"ro", "es", "hu", "fr", "it"})
-        self.s.set({"langs": "en,ro,es,hu,fr"})                         # five: no room for another
+        self.s.set({"langs": "en,ro,es,hu,fr", "webText": ["en"]})      # five: no room for another
         self.assertEqual(self.a.menu["offer"], ["ro", "es", "hu", "fr"])
 
     def test_a_request_shows_and_a_click_adds_it_with_its_captions(self):
@@ -79,7 +79,7 @@ class Requests(unittest.TestCase):
         self.a._accept("es")
         self.assertEqual(self.s.values["webSpeech"], ["en", "es"])
         self.a._accept("hy")                                            # the voice cannot say it: captions only
-        self.assertEqual((self.s.values["webText"], self.s.values["webSpeech"]), (["en", "es", "hy"], ["en", "es"]))
+        self.assertEqual((self.s.plan["out"]["text"], self.s.plan["out"]["speech"]), (["en", "es", "hy"], ["en", "es"]))
 
     def test_turned_down_it_is_not_offered_until_clear(self):
         self.a.heard({"es": 2})
@@ -96,11 +96,11 @@ class Requests(unittest.TestCase):
     def test_removed_by_the_operator_it_is_no_longer_one_that_came_on_request(self):
         self.a._accept("es")
         self.s.set({"langs": "en,ro"})
-        self.assertEqual((self.s.values["webAsked"], self.s.values["webText"]), ([], ["en"]))
+        self.assertEqual((self.s.values["webAsked"], self.s.plan["out"]["text"]), ([], ["en"]))
         self.assertIn("es", self.a.menu["offer"])
 
     def test_without_asking_they_join_and_leave_when_nobody_reads(self):
-        self.s.set({"webAskAuto": True, "langs": "en,ro,hu"})
+        self.s.set({"webAskAuto": True, "langs": "en,ro,hu", "webText": ["en"]})
         self.a.heard({"es": 1, "fr": 5, "it": 2})                       # room for two: the most asked for
         self.assertEqual(self.s.values["langs"], "en,ro,hu,fr,it")
         self.assertEqual(self.s.values["webAsked"], ["fr", "it"])
@@ -117,7 +117,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.s.values["langs"], "en,ro,hu,fr,it")
         self.clock.advance(5)
         self.a.heard({"fr": 5})
-        self.assertEqual((self.s.values["langs"], self.s.values["webAsked"], self.s.values["webText"]),
+        self.assertEqual((self.s.values["langs"], self.s.values["webAsked"], self.s.plan["out"]["text"]),
                          ("en,ro,hu,fr", ["fr"], ["en", "fr"]))
         self.assertIn("website: Italian left the service: no phone has read it for 10 minutes", self.said)
         self.s.set({"webAskAuto": False})                               # by hand again: nothing leaves by itself

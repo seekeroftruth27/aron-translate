@@ -5,6 +5,7 @@ stream: the audio tap (a caption's own audio, for a translator that hears) and t
 import io
 import json
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -23,11 +24,33 @@ from witness_align import (packet_state as witness_state, reaches_end as witness
 # language needs no extra model. The server runs on just Flask + requests +
 # soundfile -- nothing loads locally, and the live TTS path decodes nothing: the
 # provider's own mp3 bytes are relayed straight to the browser as they arrive.
-SONIOX_RT_MODEL = os.environ.get("CT_SONIOX_MODEL", "stt-rt-v5")
+# Soniox's realtime model: stt-rt-v6. stt-rt-v5 is deprecated: from 2027-02-01 Soniox answers its
+# requests with v6 (docs.soniox.com/stt/models, read 2026-12-24), which mis-hears less and shows each
+# word about 0.35 s later (validation/results/2026-11-03-soniox-v6/). CT_SONIOX_MODEL may name another
+# realtime model to try, which becomes the default and the Recognizer menu's second entry. A name
+# that is not one (2026-11-29's .env read "stt-vt-6") or v5 is set aside: the stream uses v6, and the
+# health light names the line to fix.
+SONIOX_RT_DEFAULT = "stt-rt-v6"
+SONIOX_RT_OLD = ("stt-rt-v5",)
+
+
+def soniox_rt_model(name):
+    """CT_SONIOX_MODEL as Aron uses it: (model, the name set aside, or "")."""
+    name = (name or "").strip()
+    if not name:
+        return SONIOX_RT_DEFAULT, ""
+    if re.fullmatch(r"stt-rt-[a-z0-9][a-z0-9.-]*", name) and name not in SONIOX_RT_OLD:
+        return name, ""
+    return SONIOX_RT_DEFAULT, name
+
+
+SONIOX_RT_MODEL, SONIOX_RT_SET_ASIDE = soniox_rt_model(os.environ.get("CT_SONIOX_MODEL"))
+SONIOX_RT_SET_ASIDE_WHY = (("is going (Soniox drops it in February 2027)" if SONIOX_RT_SET_ASIDE in SONIOX_RT_OLD else "is not a Soniox model")
+                           if SONIOX_RT_SET_ASIDE else "")       # for the health light and the console
 # The page's Recognizer menu: the stream opens on whichever of these the operator
-# picked (hello's sx_model), the default otherwise. v6 (2026-11) mis-hears less
-# and puts words on screen later; validation/results/2026-11-03-soniox-v6/.
-SONIOX_RT_CHOICES = list(dict.fromkeys(["stt-rt-v5", "stt-rt-v6", SONIOX_RT_MODEL]))
+# picked (hello's sx_model), the default otherwise; a saved pick of v5 opens as v6.
+# One choice: the page shows no menu.
+SONIOX_RT_CHOICES = list(dict.fromkeys([SONIOX_RT_DEFAULT, SONIOX_RT_MODEL]))
 SONIOX_WS_URL = "wss://stt-rt.soniox.com/transcribe-websocket"
 # Extra ears: streaming recognizers beside Soniox (scripts/ears.py), whose
 # readings of each caption can ride to the translator as text
@@ -104,7 +127,7 @@ def _soniox_lang_config(hints):
 # is exactly the regime endpoint_sensitivity exists for and the regime this clip
 # cannot reproduce. The knobs are on the panel to be settled on a Sunday rather
 # than guessed at from a lab clip.
-ENDPOINT_ADJUST_MAX = 3          # stt-rt-v5: endpoint_latency_adjustment_max_level
+ENDPOINT_ADJUST_MAX = 3          # endpoint_latency_adjustment_level's maximum (Soniox's docs: 0-3)
 
 
 def _endpoint_tuning(hello):

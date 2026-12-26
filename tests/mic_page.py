@@ -26,12 +26,13 @@ STUBS = """
 var NOW=1000, OUT=[], ticks=[];
 var performance={now:()=>NOW};
 var listening=false, caps={}, lastSpeechAt=0, diagOpen=false, yamState='ready', ppStream={checked:false};
-var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voiceprint (sensors.js)
+var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voiceprint
 function el(){ const c=new Set(), on={};
   return {on, checked:false, dataset:{}, style:{}, textContent:'', hidden:false,
     classList:{add:x=>c.add(x), remove:x=>c.delete(x), contains:x=>c.has(x), toggle:(x,v)=>{ v?c.add(x):c.delete(x); }},
     addEventListener(t,f){ on[t]=f; }, setAttribute(){}, querySelector(){ return {}; }, querySelectorAll(){ return []; }, blur(){}}; }
 var modeInd=el(), micAutoBtn=el(), autoModeBox=el(), autoPrayerBox=el(), hearChip=el(), musicGateSel=el(), els={};
+function keyHint(){ return ''; }                 // Keyboard shortcuts off, as the page starts
 musicGateSel.value='tight';
 function $(id){ return els[id]||(els[id]=el()); }
 function jEvent(kind,data){ OUT.push([kind,data||{}]); }

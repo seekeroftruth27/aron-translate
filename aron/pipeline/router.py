@@ -20,8 +20,8 @@ HEAR_MODEL = "gemini-3.6-flash"    # the one translator that takes the segment's
 
 
 class _Segment:
-    def __init__(self, at, ro, en, row, said, span, lang, conf, src_lang=None):
-        self.at, self.ro, self.en, self.row = at, ro, en, row
+    def __init__(self, at, ro, en, row, said, span, lang, conf, src_lang=None, begun=()):
+        self.at, self.ro, self.en, self.row, self.begun = at, ro, en, row, begun
         self.said, self.span, self.lang, self.conf = said, span, lang, conf
         self.src_lang = src_lang                         # a language's own stream: what its words were in
         self.ctx = {"ro": ro, "en": en}                  # as later checks see it: in step with what was shown
@@ -46,10 +46,14 @@ class Router:
         """What was said before is not the next check's context. Segments in line still go up."""
         self._ctx = []
 
+    def idle(self):
+        """No segment is on its way up."""
+        return not self._line
+
     # ---- a segment comes ------------------------------------------------------------------
-    def commit(self, ro, en, row, said, span, lang, conf, src_lang=None):
+    def commit(self, ro, en, row, said, span, lang, conf, src_lang=None, begun=()):
         p = self._p
-        s = _Segment(p.now, ro, en, row, said, span, lang, conf, src_lang)
+        s = _Segment(p.now, ro, en, row, said, span, lang, conf, src_lang, begun)
         ctx = [dict(c) for c in self._ctx]
         self._ctx = [*self._ctx, s.ctx][-CTX:]
         self._line.append(s)
@@ -169,7 +173,7 @@ class Router:
             text, why, by = s.en, "soniox", "Soniox"
             p.log("warn", f"{self._tag}Router: {exc}")
             self._h.entry(s.row, s.lang, s.src_lang)["route"] = {"error": str(exc)}
-        self._h.show(text, s.row, s.said, s.lang, why, by, s.src_lang)
+        self._h.show(text, s.row, s.said, s.lang, why, by, s.src_lang, s.ro, s.begun)
 
     def _note(self, s, why):
         d, j = s.verdict, self._h.entry(s.row, s.lang, s.src_lang)   # where the caption is kept

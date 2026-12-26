@@ -39,6 +39,8 @@ import re
 import threading
 import time
 
+import languages
+
 COMMA_WORDS = 5         # a comma cut needs at least this many words waiting...
 COMMA_LAG_S = 1.5       # ...and less than this until the voice needs them: the room's voice
                         # queued, or the page's hold on the clip (its due), whichever is longer
@@ -59,8 +61,9 @@ TAG_WAIT_S = 2.5        # without styling: the page holds every clip until CT_VO
                         # his first word, so a short sentence cut at once can wait for its tag
 SAID_KEEP = 6           # clips remembered as what was said before the next (voice_shorten's context)
 
-_END = re.compile(r"[.!?…。！？][\"'’”“»」)\]]*\s*$")
-_COMMA = re.compile(r"[,;:—–][\"'’”»)\]]*\s*$")
+# A closing quotation mark or bracket may follow; French has a space before it.
+SENT_END = re.compile(rf"[{languages.SENTENCE_ENDS}]\s?[\"'’”“»」)\]]*\s*$")
+_COMMA = re.compile(rf"[{languages.CLAUSE_ENDS}]\s?[\"'’”»」)\]]*\s*$")
 
 
 class Part:
@@ -68,8 +71,10 @@ class Part:
     speaks (with .tag_key set when the clip starts a sentence), or None when
     the words were spoken in an earlier part's clip."""
 
-    def __init__(self, text, tags=False):
+    def __init__(self, text, tags=False, voice=None, of=None):
         self.text = text
+        self.voice = voice          # the ClauseVoice it waits in
+        self.of = of                # (the caption it is from, at which of its characters), where told
         self.tags = tags
         self.clip = None
         self.tag_key = None
@@ -98,11 +103,13 @@ class Part:
 
 
 class ClauseVoice:
-    """The service's clause buffer, one at a time (like VoiceStream): a new
-    voice, model or language finishes what is waiting and starts again."""
+    """The clause buffer of one output (aron/tts.py OutVoice), one at a time (like
+    VoiceStream): a new voice, model or language finishes what is waiting and starts again."""
 
-    def __init__(self, director=None, clock=time.monotonic, ticker=True):
-        self.director = director
+    def __init__(self, director=None, clock=time.monotonic, ticker=True, on_cut=None):
+        """on_cut([(caption, at, how many characters)]): a clip was cut, from these parts of captions
+        (Part.of). Called with the buffer locked: it must not wait."""
+        self.director, self.on_cut = director, on_cut
         self.clock = clock
         self._lock = threading.Lock()
         self._pending = []          # parts not yet in a clip, oldest first
@@ -120,15 +127,16 @@ class ClauseVoice:
         if ticker:
             threading.Thread(target=self._tick, daemon=True).start()
 
-    def push(self, text, key, lag, tags=False, due=None):
+    def push(self, text, key, lag, tags=False, due=None, of=None):
         """Add one caption's words (a complete sentence, or the open tail of
         one). `key` is (voice, model, language); `lag` is how many seconds of
         speech the room's voice still has queued (the page's voice_lag);
         `tags` asks the director for the tag of a sentence these words begin
         (the page's Expression tags setting, off by default); `due` is how
-        many seconds until the page would play this caption (voice_due_s)."""
+        many seconds until the page would play this caption (voice_due_s); `of`:
+        the caption they are from, and at which of its characters."""
         text = (text or "").strip()
-        part = Part(text, tags)
+        part = Part(text, tags, self, of)
         if due is not None:
             part.due_at = self.clock() + due
         if not text:
@@ -150,7 +158,7 @@ class ClauseVoice:
             self._last = self.clock()
             self._lag = (lag, self._last)
             self._reckon(lag)
-            ends = bool(_END.search(text))
+            ends = bool(SENT_END.search(text))
             self._open = not ends
             words = sum(len(p.text.split()) for p in self._pending)
             if ends:
@@ -275,6 +283,8 @@ class ClauseVoice:
         head._resolve(clip, tag_key, style_key)
         for p in parts[1:]:
             p._resolve(None)
+        if self.on_cut is not None and all(p.of for p in parts):
+            self.on_cut([(*p.of, len(p.text)) for p in parts])
 
     def spoke_less(self, part, words):
         """The voice says `words` words of this part's clip, not all of it (said

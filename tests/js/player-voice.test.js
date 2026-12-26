@@ -4,7 +4,6 @@
 import {test, before, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {B} from './browser.js';
-import {caps} from '../../app/static/operator/caps.js';
 import {chan} from '../../app/static/operator/chan.js';
 import {J} from '../../app/static/operator/record.js';
 import * as P from '../../app/static/operator/player.js';
@@ -14,13 +13,12 @@ const sock=()=>B.sockets[B.sockets.length-1];
 const say=(type,data)=>sock().say({type, seq:++seq, at:1, data});
 before(()=>{ chan.open(); sock().up(); sock().say({type:'welcome',protocol:1,epoch:'e1',seq:0,role:'operator'}); });
 beforeEach(()=>{
-  caps.el_voice_mode='';                       // a caption at a time: its slices go straight on
   Object.assign(P.AU,{el:null,ms:null,sb:null,q:[],started:false,broken:false,clipStart:true,tail:false,frame:null});
   sock().say({type:'snapshot',topic:'voice',seq:++seq,data:{open:[]}});     // what an earlier test left open ends
   P.resetAudioTickets(); ended=[]; J.log.length=0;
 });
 /** A caption's voice, on a ticket of its own. */
-function open(){ const t=P.openAudioTicket(null,0), cap='p.'+(++capN); P.capOpen(cap,t,(clips,err)=>ended.push([t,clips.length,err])); return [cap,t]; }
+function open(){ const t=P.openAudioTicket(null), cap='p.'+(++capN); P.capOpen(cap,t,(clips,err)=>ended.push([t,clips.length,err])); return [cap,t]; }
 const au=(cap,i,text,last=false)=>say('voice.audio',{cap,i,data:Buffer.from(text).toString('base64'),last,text:i===0?'t':null});
 const played=()=>P.AU.q.map(x=>Buffer.from(x.buf).toString());
 const closed=t=>!P.AUQ.held.has(t) && P.AUQ.serving>t;
@@ -33,21 +31,12 @@ test('audio, then done', ()=>{
   assert.deepEqual(ended, [[t,1,'']]);          // one clip kept for Replay
 });
 
-test('a caption the server left out ends unspoken, and the log and record say why', ()=>{
-  const [c,t]=open(); J.events.length=0;
+test('a caption the server left out ends unspoken', ()=>{
+  const [c,t]=open();
   say('voice.done',{cap:c, spoke:false, notes:[{chars:17, behind:14.2, imp:0.9, left:true}]});
   assert.deepEqual(played(), []);
   assert.ok(closed(t));
   assert.deepEqual(ended, [[t,0,'']]);
-  assert.ok(J.log.some(e=>e.msg.includes('left out a sentence that mattered little, 14 s behind')));
-  assert.deepEqual(J.events.map(e=>[e.kind,e.behind,e.imp]), [['voice_left',14.2,0.9]]);
-});
-
-test("a clip's note that is not a left-out says nothing in the log", ()=>{
-  const [c]=open(); J.events.length=0;
-  au(c,0,'A',true); say('voice.done',{cap:c, spoke:true, notes:[{chars:90, behind:8, imp:2.1, now:50, said:'Shorter.'}]});
-  assert.equal(J.log.some(e=>e.msg.includes('left out')), false);
-  assert.deepEqual(J.events, []);
 });
 
 test('a missed slice leaves out the rest of that caption only', ()=>{
@@ -94,8 +83,8 @@ test('ended once', ()=>{
 });
 
 test('audio from before Stop never lands in the next session', ()=>{
-  const old=P.openAudioTicket(null,0); P.resetAudioTickets(); const now=P.openAudioTicket(null,0);
-  P.audioSlice(old,Buffer.from('OLD').toString('base64'),true,'x'); P.closeAudioTicket(old);
-  P.audioSlice(now,Buffer.from('NEW').toString('base64'),true,'y');
+  const old=P.openAudioTicket(null); P.resetAudioTickets(); const now=P.openAudioTicket(null);
+  P.audioSlice(old,Buffer.from('OLD').toString('base64'),true); P.closeAudioTicket(old);
+  P.audioSlice(now,Buffer.from('NEW').toString('base64'),true);
   assert.deepEqual(played(), ['NEW']);
 });

@@ -8,17 +8,19 @@ A caption is put as
              whose Message only ever takes new lines
     edit     the operator's own correction
 
-The wall keeps each caption's language, so a projector can show one language alone
-(/projector?lang=es: each language's own, under its tag on the page). With multiple targets
-each caption has a band too (aron/pipeline/direction.py): a projector shows the bands it is
-set to, one above the other; ProPresenter takes the first band alone.
+Each caption says which projectors it is `on` (aron/transcript.py _place): a projector page shows
+those of its own window, the one at its port (aron/ports.py), and never two languages at once. A page
+opened at /projector?lang=es shows Spanish alone instead, wherever that is, also as it was said.
+ProPresenter takes those that are on "pp". The website offers its readers the languages that come
+with a `band` (aron/pipeline/direction.py), so with several languages it gets that too.
 """
 import collections
 import threading
 
 import os
 
-from aron.config import _pp_int_env
+from aron import wallpaper
+from aron.config import _env_on, _pp_int_env, ENV_FOLDERS
 
 # Networked projector strip: with CT_LAN=1 a SECOND computer -- e.g. the one running
 # ProPresenter -- can open http://<operator-ip>:PORT/projector in a browser or a
@@ -64,11 +66,21 @@ CT_PROJECTOR_STALE_S = _pp_int_env("CT_PROJECTOR_STALE_S", 60, 0, 3600)
 # nothing dims, so the strip reads as one calm colour. Lower it (1/2/3) to keep only
 # the last N sentences bright and dim the rest, for emphasis on the newest line(s).
 CT_PROJECTOR_HIGHLIGHT = _pp_int_env("CT_PROJECTOR_HIGHLIGHT", 12, 1, 12)
+# A picture behind the captions, and a dark strip under the words so they read over it. The picture
+# is a path, or the name of one beside the .env. PICTURE is its id, "" when there is none, or none that
+# can be shown (PICTURE_WHY).
+PICTURE = PICTURE_PATH = PICTURE_WHY = ""
+if (os.environ.get("CT_PROJECTOR_WALLPAPER") or "").strip():
+    try:
+        PICTURE_PATH, PICTURE = wallpaper.named(os.environ["CT_PROJECTOR_WALLPAPER"].strip(), ENV_FOLDERS)
+    except ValueError as _exc:
+        PICTURE_WHY = str(_exc)
+STRIP = _env_on("CT_PROJECTOR_STRIP", "0")
 
 
 KINDS = {"partial", "final", "fix", "edit"}
-SEGS, REMEMBER = 40, 500           # captions kept for the projectors, of each band; their languages and times
-BANDS = 5                          # bands a projector may show one above the other
+SEGS, REMEMBER = 40, 500           # captions kept for the projectors, of each language; their languages and times
+BANDS = 5                          # a band no caption for the room has: the website's, for one shown as it was said
 
 
 def _seg(cap):
@@ -87,7 +99,7 @@ class Wall:
         self._on_store, self._lines = on_store, lines
         self._lock = threading.Lock()
         self.segs, self.rev, self.epoch, self.pace = [], 0, engine.clock.wall_ms() // 1000, None
-        self.cleared_upto = 0
+        self.cleared_upto, self._screens = 0, None     # the table of projectors: {window: its languages}
         self._meta = collections.OrderedDict()         # cap -> {lang, src, t}
         engine.command("caption.put", self.put)
         engine.command("wall.clear", lambda a: self.clear(a.get("upto")))
@@ -109,9 +121,7 @@ class Wall:
             return
         text = text[:2000]
         m = self._remember(a)
-        # its language, for a projector showing one alone (/projector?lang=es), and with three or
-        # more its band
-        where = {k: m[k] for k in ("band", "lang") if k in m}
+        where = {"on": m.get("on", ["0"]), **({"lang": m["lang"]} if "lang" in m else {})}
         self._store(a["cap"], text, kind != "partial", where)
         self._engine.hub.publish("wall", "wall.caption", {"cap": a["cap"], "text": text, "final": kind != "partial", **where})
         if kind != "partial":
@@ -119,12 +129,27 @@ class Wall:
             for out in self._outputs:
                 out.caption(c, a)
 
+    def as_said(self, cap, lang, text, t=None, web=False, several=True):
+        """What was said in one of the service's languages, for those who read that one: on the website, and on a
+        page of that language alone (/projector?lang=xx). No projector of the room has it, nor ProPresenter:
+        there it is translated. cap: an id of its own, "r…", for the caption that is put again with its words
+        set right. several: the website is told of a band only where it has a choice of languages to offer by it."""
+        lang, text = lang.lower()[:12], text[:2000]
+        where = {"on": [], "lang": lang}
+        self._store(cap, text, True, where, watch=False)
+        self._engine.hub.publish("wall", "wall.caption", {"cap": cap, "text": text, "final": True, **where})
+        c = {"cap": cap, "text": text, "kind": "final", "lang": lang, **({"band": BANDS} if several else {}), **({"t": t} if t else {})}
+        for out in self._outputs:
+            out.caption(c, {"web": web})
+
     def _remember(self, a):
         m = self._meta.setdefault(a["cap"], {})
-        lang, src, t, band = a.get("lang"), a.get("src"), a.get("t"), a.get("band")
+        lang, src, t, band, on = a.get("lang"), a.get("src"), a.get("t"), a.get("band"), a.get("on")
         if isinstance(lang, str) and lang.strip():
             m["lang"] = lang.strip().lower()[:12]
-        if a.get("kind") in ("partial", "final"):        # the band it last said: they move as a language comes or goes
+        if isinstance(on, list):                         # as last said: the table may change while it is coming
+            m["on"] = self._has([k for k in on if isinstance(k, str)][:8], m.get("lang"))
+        if a.get("kind") in ("partial", "final"):
             m.pop("band", None)
         if isinstance(band, int) and not isinstance(band, bool) and 0 <= band < 16:
             m["band"] = band
@@ -136,23 +161,41 @@ class Wall:
             self._meta.popitem(last=False)
         return m
 
-    def _store(self, cap, text, done, where=None):
+    def _has(self, on, lang):
+        """Of these windows, those that have the language."""
+        return on if self._screens is None or lang is None else [k for k in on if lang in self._screens.get(k, ())]
+
+    def lay(self, screens):
+        """The table of projectors is another one (Settings › Projector). A window that has lost a language
+        loses its lines at once: they would stay until the next one came, and where that language's turn was
+        the longer one, for a minute."""
+        moved, self._screens = [], {k: [x.lower() for x in langs] for k, langs in screens.items()}
+        with self._lock:
+            for s in self.segs:
+                on = self._has(s["on"], s.get("lang"))
+                if on != s["on"]:
+                    s["on"] = on
+                    moved.append({"cap": s["id"], "text": s["text"], "final": s["done"], "on": on, "lang": s["lang"]})
+            self.rev += bool(moved)
+        for m in moved:
+            self._engine.hub.publish("wall", "wall.caption", m)
+
+    def _store(self, cap, text, done, where=None, watch=True):
         with self._lock:
             now = self._engine.clock.mono()
             seg = next((s for s in self.segs if s["id"] == cap), None)
             if seg is not None:
                 if seg["done"] and not done:
                     return                              # never back to a partial
-                seg.pop("band", None)
                 seg.update(text=text, done=done, at=now, **(where or {}))
             else:
-                band = (where or {}).get("band", 0)
+                lang = (where or {}).get("lang")
                 self.segs.append({"id": cap, "text": text, "done": done, "at": now, **(where or {})})
-                mine = [x for x in self.segs if x.get("band", 0) == band]
+                mine = [x for x in self.segs if x.get("lang") == lang]
                 if len(mine) > SEGS:
-                    self.segs.remove(mine[0])            # the oldest of its band
+                    self.segs.remove(mine[0])            # the oldest in its language
             self.rev += 1
-        if text:
+        if text and watch:
             self._on_store()                             # a caption reached the wall (an empty one is none)
 
     def clear(self, upto=None):
@@ -178,7 +221,7 @@ class Wall:
             return int(max(lo, min(hi, v)))
         p = {"wps": num("wps", 0, 1000, 0), "dwell": num("dwell", 0, 10000, 0),
              "highlight": num("highlight", 1, 12, 12), "lines": num("lines", 1, 12, self._lines),
-             "font": num("font", 30, 300, 100), **({"bands": num("bands", 1, BANDS, 1)} if a.get("bands") is not None else {})}
+             "font": num("font", 30, 300, 100)}
         pic = a.get("wallpaper")
         if pic is not None:          # the picture behind the captions (aron/wallpaper.py): its id, "" for none
             if not isinstance(pic, str) or len(pic) > 16 or not all(c in "0123456789abcdef" for c in pic):
@@ -224,15 +267,15 @@ class Wall:
                     return
             except ValueError:
                 pass                                    # a tool's own id
-            self._store(cap, text, bool(data.get("done")))
-            self._engine.hub.publish("wall", "wall.caption", {"cap": cap, "text": text, "final": bool(data.get("done"))})
+            self._store(cap, text, bool(data.get("done")), {"on": ["0"]})
+            self._engine.hub.publish("wall", "wall.caption", {"cap": cap, "text": text, "final": bool(data.get("done")), "on": ["0"]})
 
     # ---- any thread ----------------------------------------------------------------
     def snapshot(self):
         with self._lock:
             self._prune()
             return {"rev": self.rev, "epoch": self.epoch, "pace": self.pace,
-                    "segs": [{"id": s["id"], "text": s["text"], "done": s["done"], **{k: s[k] for k in ("band", "lang") if k in s}}
+                    "segs": [{"id": s["id"], "text": s["text"], "done": s["done"], **{k: s[k] for k in ("on", "lang") if k in s}}
                              for s in self.segs]}
 
     def feed(self, since):

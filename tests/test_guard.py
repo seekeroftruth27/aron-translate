@@ -66,7 +66,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.ask(shut, path="/projector", **host), "remote")
         for p in guard.LAN_PATHS:
             self.assertIsNone(self.ask(lan, path=p, **host), p)
-        self.assertEqual(self.ask(lan, path="/", **host), "remote")
+        self.assertEqual(self.ask(lan, path="/help", **host), "remote")
         self.assertEqual(self.ask(lan, path="/caption-feed", method="POST", **host), "remote")
         self.assertEqual(self.ask(lan, path="/projector", websocket=True, **host), "remote")
         self.assertEqual(self.ask(lan, path="/stt-stream", websocket=True, **host), "remote")
@@ -150,7 +150,7 @@ class Served(unittest.TestCase):
         """Windows may map .js to text/plain, and a browser refuses a module served so."""
         mimetypes.add_type("text/plain", ".js")
         c = load_server().app.test_client()
-        for path in ("/static/operator/main.js", "/static/operator/pcm-tap.js", "/static/projector/main.js",
+        for path in ("/static/operator/main.js", "/static/shared/pcm-tap.js", "/static/projector/main.js",
                      "/static/shared/channel.js"):
             r = c.get(path)
             self.assertEqual((r.status_code, r.mimetype), (200, "text/javascript"), path)
@@ -195,7 +195,7 @@ class Served(unittest.TestCase):
         for path in ("/", "/projector"):
             r = c.get(path)
             script = next(x for x in r.headers["Content-Security-Policy"].split("; ") if x.startswith("script-src"))
-            self.assertEqual(script, "script-src 'self' 'wasm-unsafe-eval'", path)
+            self.assertEqual(script, "script-src 'self'", path)
             html = r.get_data(as_text=True)
             self.assertNotRegex(html, r"<script(?![^>]*\bsrc=)[^>]*>\s*\S", path)     # a script with no src
             self.assertNotRegex(html, r"\son[a-z]+=", path)                           # onclick= and the like

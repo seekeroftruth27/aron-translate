@@ -31,6 +31,7 @@
   td.t, td.n { white-space:nowrap; color:var(--faint); font-variant-numeric:tabular-nums; width:1%; font-size:.85rem; }
   td.src { width:38%; }
   td.tgt { width:38%; }
+  td.src, td.tgt, .ear, .was, .band { unicode-bidi:plaintext; text-align:start; }   /* Arabic and Hebrew from the right */
   .ear { display:block; color:var(--faint); font-size:.85rem; margin-top:.25rem; }
   .ear i { font-style:normal; font-size:.72rem; border:1px solid var(--line); border-radius:4px;
            padding:0 .3rem; margin-left:.35rem; white-space:nowrap; }
@@ -83,6 +84,7 @@
     <option value="routed">sent on by the Router</option>
     <option value="llm">translated by a model</option>
     <option value="ears">with an extra ear's reading</option>
+    <option value="joins">whose join with the line before was mended</option>
     <option value="edited">edited by hand</option>
     <option value="voice">said shorter or left out by the voice</option>
     <option value="err">errors</option>
@@ -113,6 +115,14 @@ function quant(xs,q){ if(!xs.length) return null; const s=[...xs].sort((a,b)=>a-
 const rows=(S.rows||[]).filter(r=>r.src||r.tgt||r.error), events=S.events||[], srv=S.server||{};
 // A row's captions in the bands after the first (three languages or more), in band order.
 const bandsOf=r=>Object.entries(r.more||{}).filter(([,m])=>m&&(m.tgt||m.error||m.joined)).sort((a,b)=>(a[1].band||0)-(b[1].band||0));
+// With three languages or more a caption can be made of words that the row before has the beginning of: those rows
+// are read as one, or it would stand beside words that are not its own (aron/pipeline/packets.py: at, packets).
+const lines=[], begun=h=>(h.packets||[]).filter(p=>p.of).map(p=>p.of[0]);
+for(const r of rows){
+  const from=Math.min(...begun(r),...Object.values(r.more||{}).flatMap(begun)), upto=x=>(x.at||[]).at(-1);      // where its last word began
+  let k=lines.length; while(k>Math.max(0,lines.length-3) && from<=upto(lines[k-1].at(-1))+60) k--;
+  lines.push([...lines.splice(k).flat(),r]);
+}
 const last=Math.max(S.saved||0,...rows.map(r=>r.shown||r.heard||0));
 document.title='Áron · Session '+new Date(S.started).toLocaleString();
 $('sub').textContent=new Date(S.started).toLocaleString()+' – '+hms(last)+' · '+dur(last-S.started)
@@ -185,6 +195,9 @@ $('changes').innerHTML=sets.length
   : '<p class="none">No settings changed after listening started.</p>';
 
 // ---- transcript ----------------------------------------------------------------
+const MENDED={'comma':'comma before it', 'no mark':'no mark before it', 'goes on':'the quotation goes on', 'mark on':'closing quotation mark here',
+  'mark back':'closing quotation mark put back', 'question mark on':'question mark here', 'comma in the quotation':'comma inside the quotation'};
+const JUDGED={1:'a comma', 2:'no mark', 3:'the mark stays'}, QUOTED={1:'they go on', 2:'they had ended'};
 function tags(r){
   const out=[];
   if(r.error) out.push('<span class="chip err">error: '+esc(r.error)+'</span>');
@@ -199,6 +212,13 @@ function tags(r){
   }
   if(r.quote) out.push('<span class="chip'+(r.quote.act?' why':'')+'">quote judge: still quoted '+(+r.quote.qin).toFixed(2)
     +(r.quote.act?(r.quote.done?' · closed on the line before':r.quote.late?' · too late to close':' · would close on the line before'):'')+'</span>');
+  // Where a caption of this row meets the one before it (aron/pipeline/joins.py): shown once it was judged or changed.
+  for(const x of [...(r.joins||[]), ...bandsOf(r).flatMap(([,m])=>m.joins||[])]){
+    const did=x.did||x.would;
+    if(did) out.push('<span class="chip why">'+(x.did?'join mended: ':'join, would mend: ')+esc(did.map(d=>MENDED[d]||d).join(', '))+'</span>');
+    if(did||x.judge||x.quote) out.push('<div class="meta">'+[x.quote&&'quoted words: '+(QUOTED[x.quote]||x.quote), x.doubt!=null&&'join doubt '+(+x.doubt).toFixed(2),
+      x.judge&&'judge: '+(JUDGED[x.judge]||x.judge), x.changed&&'changed meanwhile', x.ms+' ms'].filter(Boolean).map(esc).join(' · ')+'</div>');
+  }
   if(r.tag) out.push('<span class="chip">voice tag: '+esc(r.tag)+'</span>');
   // The voice's clips of this row (aron/tts.py _fit): said shorter or left out when far behind him,
   // and Luna's score of each (Settings › Voice › When behind, but "30 s late").
@@ -220,48 +240,55 @@ function tags(r){
   if(t.length) out.push('<div class="meta">'+t.join(' · ')+'</div>');
   return out.join('');
 }
-function rowHtml(r){
+function heardHtml(r){
   let src=esc(r.src||'');
   const sent=r.ears_sent||{};
   for(const [label,text] of Object.entries(r.ears||{}))
     src+='<span class="ear'+(sent[label]!=null?' sent':'')+'">'+esc(sent[label]!=null?sent[label]:text)+'<i>'+esc(label)+(sent[label]!=null?' · sent':'')+'</i></span>';
   for(const [label,text] of Object.entries(sent)) if(!(r.ears||{})[label])
     src+='<span class="ear sent">'+esc(text)+'<i>'+esc(label)+' · sent</i></span>';
-  const withRow=x=>x.joined?'<span class="none">translated with row '+x.joined+'</span>':'';
-  let tgt=esc(r.tgt||'')+withRow(r);
-  if(r.edits&&r.edits.length) tgt+='<span class="was">'+esc(r.edits[0].from)+'</span>';
-  if(r.soniox_en) tgt+='<span class="was sx">Soniox: '+esc(r.soniox_en)+'</span>';
-  // Three languages or more: the row's caption is the first band's; the others are its `more`.
-  const more=bandsOf(r);
-  if(more.length){
-    tgt='<span class="band"><i>'+esc(r.lang||'')+'</i>'+tgt+'</span>';
-    for(const [lang,m] of more)
-      tgt+='<span class="band'+(m.error?' err':'')+'"><i>'+esc(lang)+'</i>'
-        +esc(m.tgt||(m.joined?'':m.error)||'')+withRow(m)
-        +(m.edits&&m.edits.length?'<span class="was">'+esc(m.edits[0].from)+'</span>':'')+'</span>';
+  return src;
+}
+/** What a row has in a language. own: its own caption, with what became of Soniox's. */
+function capHtml(m,own){
+  return esc(m.tgt||(m.joined||own?'':m.error)||'')+(m.joined?'<span class="none">translated with row '+m.joined+'</span>':'')
+    +(m.went_up?'<span class="was sx">went up as: '+esc(m.went_up)+'</span>':'')    // before a join was mended
+    +(m.edits&&m.edits.length?'<span class="was">'+esc(m.edits[0].from)+'</span>':'')
+    +(own&&m.soniox_en?'<span class="was sx">Soniox: '+esc(m.soniox_en)+'</span>':'');
+}
+function lineHtml(rs){
+  const r=rs[0], z=rs.at(-1), by=new Map();                 // a language -> what these rows have in it
+  // Three languages or more: a row's caption is the first band's; the others are its `more`.
+  const several=rs.some(r=>bandsOf(r).length);
+  for(const x of rs) for(const [lang,m] of [[x.lang||'',x],...bandsOf(x)]){
+    if(x===m && several && !x.tgt && !x.joined) continue;
+    by.set(lang,[...by.get(lang)||[],capHtml(m,m===x)]); if(m.error && m!==x) by.get(lang).err=true;
   }
-  const into=[r.lang,...more.map(([lang])=>lang)].filter(Boolean).join(', ');
-  return '<tr class="'+(r.error?'err':'')+'"><td class="n">'+r.n+'</td><td class="t">'+hms(r.heard||r.opened)
+  const tgt=[...by].map(([lang,texts])=>several?'<span class="band'+(texts.err?' err':'')+'"><i>'+esc(lang)+'</i>'+texts.join(' ')+'</span>':texts.join(' ')).join('');
+  const into=[...by.keys()].filter(Boolean).join(', ');
+  return '<tr class="'+(rs.some(r=>r.error)?'err':'')+'"><td class="n">'+(z===r?r.n:r.n+'–'+z.n)+'</td><td class="t">'+hms(r.heard||r.opened)
     +(r.src_lang?'<div class="meta">'+esc(r.src_lang)+(into?' → '+esc(into):'')+'</div>':'')
-    +'</td><td class="src">'+src+'</td><td class="tgt">'+tgt+'</td><td>'+tags(r)+'</td></tr>';
+    +'</td><td class="src">'+rs.map(heardHtml).join(' ')+'</td><td class="tgt">'+tgt+'</td><td>'+rs.map(tags).join('')+'</td></tr>';
 }
 const keep={
   all:()=>true,
   routed:r=>r.route&&r.route.sent,
   llm:r=>r.by&&r.by!=='Soniox',
   ears:r=>(r.ears&&Object.keys(r.ears).length)||(r.ears_sent&&Object.keys(r.ears_sent).length),
+  joins:r=>[r,...bandsOf(r).map(([,m])=>m)].some(x=>(x.joins||[]).some(j=>j.did||j.would)),
   edited:r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length),
   voice:r=>((r.voice&&r.voice.clips)||[]).some(c=>c.left||c.now),
   err:r=>r.error||r.src_kind==='err'||bandsOf(r).some(([,m])=>m.error),
 };
 function render(){
   const f=keep[$('filter').value], q=$('q').value.trim().toLowerCase(), withEv=$('showEv').checked;
-  const list=rows.filter(r=>f(r) && (!q || ((r.src||'')+' '+(r.tgt||'')+' '+bandsOf(r).map(([,m])=>m.tgt||'').join(' ')).toLowerCase().includes(q)));
-  const items=list.map(r=>({at:r.heard||r.opened,html:rowHtml(r)}));
+  const all=rs=>rs.map(r=>r.src||'').join(' ')+' '+rs.map(r=>[r.tgt||'',...bandsOf(r).map(([,m])=>m.tgt||'')].join(' ')).join(' ');
+  const list=lines.filter(rs=>rs.some(f) && (!q || all(rs).toLowerCase().includes(q)));
+  const items=list.map(rs=>({at:rs[0].heard||rs[0].opened,html:lineHtml(rs)}));
   if(withEv && !q) for(const e of events) items.push({at:e.at,ev:true,html:'<tr class="ev"><td></td><td class="t">'+hms(e.at)+'</td><td colspan="3">'+evText(e)+'</td></tr>'});
   items.sort((a,b)=>a.at-b.at);
   document.querySelector('#tx tbody').innerHTML=items.map(i=>i.html).join('');
-  $('count').textContent=list.length+' of '+rows.length+' rows';
+  $('count').textContent=list.length+' of '+lines.length+' rows';
 }
 ['filter','showEv','q'].forEach(id=>$(id).addEventListener('input',render));
 render();

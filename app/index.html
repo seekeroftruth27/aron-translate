@@ -15,6 +15,8 @@
   :root {
     color-scheme: dark;
     --m: 100px;   /* the side margins: empty space either side of the page */
+    --rail: 162px;   /* the languages' tags, left of the transcript, */
+    --railpad: 10px;   /* ...and the room beside them: Start stands over them, as wide */
     --bg:#0d0f14; --bg-panel:#141922; --bg-stage:#141922; --bg-input:#0a0c11; --bg-diag:#0a0c11; --bg-raised:#1a202c;
     --border:#262d3b; --border-soft:#1c222d;
     --text:#eef0f5; --text-soft:#c9cfdb; --text-2:#9aa3b5; --text-3:#7a8498;
@@ -48,15 +50,13 @@
           display:flex; flex-direction:column; gap:14px; }
   svg.i { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8;
           stroke-linecap:round; stroke-linejoin:round; flex:none; }
-  svg.i.f { fill:currentColor; stroke:none; }
+  svg.i.f { fill:currentColor; stroke:none; color:inherit; min-height:0; }      /* filled; .f alone is a row of the settings */
   button:focus-visible, select:focus-visible, input:focus-visible {
     outline:2px solid var(--gold-bg); outline-offset:2px; }
 
-  /* The header: the name, how long the service has run, and one light per link
-     in the pipe -- Mic, Soniox, the Decision Router, the translator (its second,
-     hollow light is the prompt cache), the voice, the projector and, while it is
-     on, the web relay -- then the spend. Dimmed = that link is off; amber wants
-     a look; red is broken. Each light's tooltip carries its stage's averages. */
+  /* The header: the name, how long the service has run, and a chip for each service whose
+     key is in use (lights.js), then the spend. Grey is idle, green works, amber wants a look,
+     red is broken; a chip's tooltip says what its key is for, and how long that takes. */
   .top { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; min-height:48px; }
   .brand { display:flex; align-items:center; gap:16px; margin-right:auto; }
   h1 { margin:0; font-family:Fraunces, Georgia, "Times New Roman", serif; font-size:30px; font-weight:600;
@@ -65,7 +65,7 @@
   .onair { display:inline-flex; align-items:center; gap:9px; font-size:14px; font-weight:600;
            color:var(--text-soft); font-variant-numeric:tabular-nums; }
   .ready { font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--text-2); }
-  /* In a window too narrow for one row, the lights wrap inside their own block
+  /* In a window too narrow for one row, the chips wrap inside their own block
      (right-aligned) rather than pushing the buttons after them onto a new line. */
   .lights { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px;
             flex:1 1 360px; min-width:0; }
@@ -80,16 +80,12 @@
   .top.lrow .pill { height:28px; padding:0 9px; gap:6px; font-size:11.5px; }
   .top.lsm .lights { gap:4px; }
   .top.lsm .pill { height:26px; padding:0 7px; gap:5px; font-size:11px; }
-  #mtHealth { display:contents; }
   .pill { display:inline-flex; align-items:center; gap:8px; height:34px; padding:0 13px; border-radius:999px;
           border:1px solid var(--border); background:var(--bg-panel); font-size:13px; font-weight:500;
           color:var(--text-soft); white-space:nowrap; cursor:default; }
-  .pill.off { opacity:.55; }
-  .pill.warn { border-color:var(--warn); color:var(--warn); }
-  .pill .lq { color:var(--text-2); font-variant-numeric:tabular-nums; }
-  .pill .lq.warn { color:var(--warn); font-weight:600; }
+  .pill .lq { color:var(--warn); font-weight:600; font-variant-numeric:tabular-nums; }      /* captions waiting for the translator */
   .pill .lq:empty { display:none; }
-  #costBox { font-variant-numeric:tabular-nums; }
+  #costBox { padding:0 4px; font-size:13px; font-weight:500; color:var(--text-2); font-variant-numeric:tabular-nums; white-space:nowrap; cursor:default; }
   /* Scripture pill (the attendant topic): the passage the speaker seems to cite or read.
      Weak (amber, dashed): mentioned or alluded to -- there if a human wants it.
      Strong (green, solid): he is reading it or about to. Click copies the reference. */
@@ -135,9 +131,8 @@
   .hpanel .hid:hover { color:var(--text); border-color:var(--text-2); }
   .utils { display:flex; gap:6px; }
   .vsep { width:1px; height:28px; background:var(--border); flex:none; }
-  /* idle (grey) / live (green) / held (amber: muted, or a stage worth a look) /
-     reconnecting (pulsing amber) / fallback (orange: Soniox per segment) /
-     error (red). The hollow one is the prompt cache: hit / write / off. */
+  /* idle (grey) / live (green) / held (amber: worth a look) / reconnecting (pulsing amber) /
+     fallback (orange: Soniox per segment) / error (red) */
   .dot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%;
          background:var(--text-2); opacity:.6; vertical-align:middle; }
   .dot.live { background:var(--ok); opacity:1; box-shadow:0 0 0 3px var(--ok-soft); }
@@ -146,11 +141,6 @@
   .dot.fallback { background:var(--fallback); opacity:1; }
   .dot.error { background:var(--danger-bg); opacity:1; box-shadow:0 0 0 3px var(--danger-soft); }
   @keyframes dotpulse { 0%,100% { opacity:1; } 50% { opacity:.3; } }
-  .dot.cache { width:10px; height:10px; margin-left:-2px; background:transparent; opacity:1;
-               box-shadow:inset 0 0 0 2px var(--text-3); }
-  .dot.cache.hit { box-shadow:inset 0 0 0 2px var(--ok); }
-  .dot.cache.write { box-shadow:inset 0 0 0 2px var(--warn); }
-  .dot.cache.off { box-shadow:inset 0 0 0 2px var(--danger-bg); animation:dotpulse 1.6s ease-in-out infinite; }
 
   .btn, .minibtn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:44px; padding:0 12px;
          border-radius:11px; border:1px solid var(--border); background:var(--bg-raised); color:var(--text-soft);
@@ -162,30 +152,29 @@
   .btn.ico.sm { width:36px; }
   .btn.on, .minibtn.on, #speakBtn[aria-pressed="true"] { background:var(--gold-soft); border-color:var(--gold-bg); color:var(--text); }
   .btn[disabled], .minibtn[disabled] { opacity:.4; cursor:default; }
+  .btn[hidden] { display:none; }
   .btn[disabled]:hover { border-color:var(--border); color:var(--text-soft); }
 
-  /* The ribbon: what an operator reaches for during a service. Start keeps one
-     width in both states, so nothing beside it moves; Mic and Speak sit together,
-     the way in and the way out, two buttons away from Stop. */
-  .ribbon { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:12px 14px;
+  /* The ribbon: what an operator reaches for during a service. Start and Stop stand over the
+     languages' tags, exactly as wide, and the line beside them over the rail's; Mic and Speak
+     sit together, the way in and the way out, two buttons away from Stop. */
+  .ribbon { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:12px 14px 12px var(--railpad);
             background:var(--bg-panel); border:1px solid var(--border); border-radius:18px; }
   .ribbon .end { margin-left:auto; display:flex; align-items:center; gap:8px; }
   /* A narrow window folds the ribbon instead of spilling it onto a second row.
      fitRibbon() adds the steps one at a time, only as far as the row needs:
        f1  Speak, Project, Clear wall, Settings show only their glyph
-       f2  the Mic too (its glyph shows on / muted); Start listening -> Start
+       f2  the Mic too (its glyph shows on / muted)
        f3  Auto -> A
      and only with all three in and still no room do the groups wrap, whole.
      A folded label stays in the button for screen readers. */
   .ribbon.measuring { flex-wrap:nowrap; }
   .ribbon.measuring > * { flex-shrink:0; }
   .au .a { display:none; }
-  .ribbon.f1 .vsep { display:none; }
+  .ribbon.f1 .end .vsep { display:none; }
   .ribbon.f1 .fold1 .lbl, .ribbon.f2 .fold2 .lbl, .ribbon.f3 .au .w {
     position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
   .ribbon.f1 .fold1, .ribbon.f2 .fold2 { width:44px; min-width:0; padding:0; }
-  .ribbon.f2 #listen { width:112px; }
-  .ribbon.f2 #listen .long { display:none; }
   .ribbon.f3 .au .a { display:inline; }
   .ribbon.f3 .split > .au { width:40px; padding:0; }
   /* Manual and Auto as one split button: the left half mutes by hand, the right half hands it to Áron. Doing it by hand turns Auto off, and
@@ -200,8 +189,9 @@
   .split.solo > .btn:first-child { border-radius:11px; }
   .split > .au.on { z-index:1; background:var(--gold-soft); border-color:var(--gold-bg); color:var(--text);
                     box-shadow:var(--glow); }
-  #listen { display:inline-flex; align-items:center; justify-content:center; gap:10px; width:172px; height:50px;
-            padding:0; border:0; border-radius:13px; background:var(--gold-bg); color:var(--gold-ink);
+  #listen { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:50px;
+            width:calc(var(--rail) - 2*var(--railpad) - 1px);      /* a tag's: the rail without its padding and its line */
+            padding:0; border:0; border-radius:12px; background:var(--gold-bg); color:var(--gold-ink);
             font-size:16px; font-weight:700; cursor:pointer; white-space:nowrap; transition:background .15s, color .15s; }
   #listen.on { background:var(--danger-soft); color:var(--danger-text); box-shadow:inset 0 0 0 1px var(--danger-line); }
   #listen .g-stop, #listen.on .g-play { display:none; }
@@ -224,10 +214,8 @@
   #speakBtn[aria-pressed="false"] { color:var(--text-2); }
   #themeToggle .g-moon, :root[data-theme="light"] #themeToggle .g-sun { display:none; }
   :root[data-theme="light"] #themeToggle .g-moon { display:block; }
-  .langctl { display:flex; gap:6px; align-items:center; color:var(--text-2); font-size:12px; white-space:nowrap; }
-  #pendingTargets { color:var(--warn); }
-  .langmenu { position:absolute; top:12px; left:92px; z-index:40; background:var(--bg-panel);
-              border:1px solid var(--border); border-radius:14px; padding:8px; width:21rem; max-width:calc(100% - 104px);
+  .langmenu { position:absolute; top:12px; left:calc(var(--rail) + 8px); z-index:40; background:var(--bg-panel);
+              border:1px solid var(--border); border-radius:14px; padding:8px; width:21rem; max-width:calc(100% - var(--rail) - 20px);
               max-height:calc(100% - 24px); overflow-y:auto; overflow-x:hidden; box-shadow:var(--shadow);
               scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
   .langmenu .hint { font-size:12.5px; line-height:1.45; color:var(--text-2); padding:6px 10px 10px;
@@ -243,6 +231,11 @@
                          border:1px solid var(--border-soft); border-radius:4px; padding:0 .25rem; white-space:nowrap; }
   .langmenu label .star { color:var(--text-3); margin-left:-.35rem; }
   .langmenu .starnote { border-bottom:0; margin-bottom:0; }
+  .langmenu .list { display:flex; flex-direction:column; }      /* a search puts the nearest first (style.order) */
+  .langmenu .hint[hidden], .langmenu .used[hidden] { display:none; }
+  .langmenu .used { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:2px 4px 8px 10px;
+                    border-bottom:1px solid var(--border-soft); margin-bottom:6px; }
+  .langmenu .used span { font-size:12.5px; color:var(--text-2); margin-right:2px; }
   .langmenu input.find { width:100%; height:38px; margin:0 0 6px; padding:0 10px; border-radius:9px;
                          border:1px solid var(--border); background:var(--bg-input); color:var(--text); font-size:14px; }
   .dlwrap { position:relative; }
@@ -305,39 +298,63 @@
 
   /* Settings: the last button in the ribbon, bold with a gold glyph so it is
      found first; it opens a drawer over the page from the left. Set before a
-     service, closed during one. */
+     service, closed during one. Its tabs are down its left side, in the order the
+     sound goes: in, to text, translated, spoken, shown, sent out. */
   #setBtn { font-weight:700; color:var(--text); }
   #setBtn svg.i { color:var(--gold); }
   @media (max-width:1099px) { :root { --m:24px; } }
-  @media (max-width:760px) { :root { --m:16px; } .vsep, .sdiv { display:none; } }
+  @media (max-width:760px) {
+    :root { --m:16px; --rail:92px; --railpad:8px; }
+    .vsep, .sdiv { display:none; }
+    #listen { gap:5px; font-size:15px; }
+    #listen svg.i { width:16px; height:16px; }
+  }
   .scrim { position:fixed; inset:0; z-index:60; background:var(--scrim); }
-  .drawer { position:fixed; top:16px; left:16px; bottom:16px; z-index:61; width:min(560px, calc(100vw - 32px));
-            overflow-y:auto; background:var(--bg-panel); border:1px solid var(--border); border-radius:18px;
-            box-shadow:var(--shadow); scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
-  .scrim[hidden], .drawer[hidden] { display:none; }
-  .dhead { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:12px; padding:20px 20px 20px 32px;
-           background:var(--bg-panel); border-bottom:1px solid var(--border); }
+  .drawer { position:fixed; top:16px; left:16px; bottom:16px; z-index:61; width:min(768px, calc(100vw - 32px));
+            display:flex; flex-direction:column; overflow:hidden; background:var(--bg-panel);
+            border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow); }
+  .scrim[hidden], .drawer[hidden], .dsec[hidden] { display:none; }
+  .dhead { flex:none; display:flex; align-items:center; gap:12px; padding:16px 20px 16px 28px;
+           border-bottom:1px solid var(--border); }
   .dhead h2 { margin:0 auto 0 0; font-family:Fraunces, Georgia, "Times New Roman", serif; font-size:24px; font-weight:600; }
-  .dsec { padding:26px 32px 30px; border-bottom:1px solid var(--border-soft); display:flex; flex-direction:column;
-          gap:18px; scroll-margin-top:80px; }
-  .dsec:last-child { border-bottom:0; }
-  .dsec h3 { display:flex; align-items:center; gap:10px; margin:0; font-size:15px; font-weight:700; }
-  .num { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; flex:none;
-         background:var(--gold-soft); color:var(--gold); font-size:12px; font-weight:700; }
+  .dbody { flex:1 1 auto; min-height:0; display:flex; }
+  .dtabs { flex:none; width:196px; display:flex; flex-direction:column; gap:4px; padding:14px 12px; overflow-y:auto;
+           background:var(--bg-input); border-right:1px solid var(--border-soft); scrollbar-width:none; }
+  .dtab { flex:none; display:flex; align-items:center; gap:11px; height:44px; padding:0 12px; border:1px solid transparent;
+          border-radius:11px; background:transparent; color:var(--text-2); font:inherit; font-size:14px; font-weight:600;
+          text-align:left; white-space:nowrap; cursor:pointer; transition:background .15s, color .15s; }
+  .dtab svg.i { width:18px; height:18px; flex:none; }
+  .dtab:hover { color:var(--text); background:var(--bg-raised); }
+  .dtab[aria-selected="true"] { color:var(--text); background:var(--gold-soft); border-color:var(--gold-bg); }
+  .dtab[aria-selected="true"] svg.i { color:var(--gold); }
+  .dtab[data-tab="diag"] { margin-top:auto; }                     /* no setting: apart, at the foot */
+  .dpane { flex:1 1 auto; min-width:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
+  .dsec { padding:24px 28px 30px; display:flex; flex-direction:column; gap:18px; }
+  .dsec h3 { margin:0 0 2px; font-size:17px; font-weight:700; }
+  /* Voice: what is about the speaker, and the recording, each under a line of its own. */
+  #cloneWrap, #printWrap, #recWrap { margin-top:6px; padding-top:20px; border-top:1px solid var(--border-soft); }
+  @media (max-width:640px) {                                       /* the tabs in a row, over their settings */
+    .dbody { flex-direction:column; }
+    .dtabs { width:auto; flex-direction:row; overflow-x:auto; padding:10px 12px; border-right:0; border-bottom:1px solid var(--border-soft); }
+    .dtab { gap:8px; height:40px; }
+    .dtab[data-tab="diag"] { margin-top:0; }
+    .dsec { padding:20px 18px 26px; }
+  }
   .f { display:flex; align-items:center; justify-content:space-between; gap:14px; min-height:40px;
        font-size:14px; font-weight:500; color:var(--text-soft); }
   .f.col { flex-direction:column; align-items:stretch; gap:8px; }
   .f > select, .f > input[type=range] { width:260px; max-width:58%; min-width:0; }
-  .f b.v { font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
+  .f b { font-weight:600; color:var(--text); }
+  .f b.v { font-variant-numeric:tabular-nums; }
   select { height:40px; padding:0 10px; border-radius:9px; border:1px solid var(--border); background:var(--bg-input);
            color:var(--text); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   input[type=range] { accent-color:var(--gold-bg); }
   .ytrow { display:flex; gap:6px; align-items:center; flex:none; }
-  #paperThumb { width:64px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
   .ytrow input[type=time] { height:36px; padding:0 8px; border-radius:9px; border:1px solid var(--border);
            background:var(--bg-input); color:var(--text); font-size:14px; font-variant-numeric:tabular-nums; }
   .help { margin:3px 0 0; font-size:12.5px; line-height:1.45; color:var(--text-2); font-weight:400; }
   .help:empty { display:none; }
+  #ytHelp { white-space:pre-line; }
   .exp { margin-left:8px; font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--gold);
          border:1px solid var(--gold-bg); border-radius:99px; padding:1px 8px; }
   /* A reopened page that picked the service up again (resumeService): one quiet
@@ -399,6 +416,47 @@
   .vptable .meta { margin-top:4px; font-size:11.5px; line-height:1.35; color:var(--text-2); }
   .vptable td.none { padding:10px 0 4px; color:var(--text-2); font-size:12.5px; }
   .vptable .btn.ico.sm { width:36px; height:36px; font-size:18px; line-height:1; }
+  /* Where each language goes (places.js): the projectors by their ports, one a row; the website and the outputs, a language a row. */
+  .places { border-collapse:collapse; font-size:14px; }
+  .places.wide { width:100%; table-layout:fixed; }
+  .places th { text-align:left; white-space:nowrap; }
+  .places thead th { position:relative; height:46px; padding:6px 8px 8px 0; font-size:12.5px; font-weight:600; color:var(--text-2); vertical-align:middle; }
+  .places tbody tr { border-top:1px solid var(--border-soft); }
+  .places tbody th { min-width:104px; padding:0 14px 0 0; font-weight:500; color:var(--text-soft); overflow:hidden; text-overflow:ellipsis; }
+  .places.wide thead th:first-child { width:28%; }
+  .places tbody th small { display:block; font-size:11.5px; font-weight:400; color:var(--text-2); }
+  .places td { height:50px; padding:0 8px 0 0; white-space:nowrap; }
+  .places.wide td { padding:0; }
+  .places .pick { display:flex; align-items:center; gap:8px; }
+  .places .pick select { flex:1 1 0; min-width:0; }
+  .places input.sw { display:block; margin-right:26px; }
+  .places .btn.ico.sm { width:36px; height:36px; vertical-align:middle; }
+  .places thead .btn { margin-left:6px; }
+  .places .port { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:72px; height:32px; padding:0 8px; border:1px solid var(--border); border-radius:9px;
+                  background:var(--bg-input); color:var(--text); font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; vertical-align:middle; }
+  .places button.port { cursor:pointer; }
+  .places button.port:hover { border-color:var(--text-2); }
+  .places .port svg.i, .places .port .dot { flex:none; width:13px; height:13px; }
+  .places .port svg.i { color:var(--text-2); }
+  .places .port .dot { width:7px; height:7px; margin:0 3px; }
+  .places span.port { min-width:0; padding:0; border-color:transparent; background:transparent; }
+  /* A projector's languages: a tag each, its × takes it off, + and a menu for another. */
+  .places .set { display:flex; align-items:center; gap:6px; }
+  .places .lang { display:inline-flex; align-items:center; gap:3px; height:36px; padding:0 5px 0 12px; border:1px solid var(--gold-bg); border-radius:10px;
+                  background:var(--gold-soft); color:var(--text); font-size:14px; font-weight:700; letter-spacing:.03em; }
+  .places .lang > button { display:flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:0; border-radius:50%;
+                  background:transparent; color:var(--text-2); cursor:pointer; }
+  .places .lang > button:hover { background:var(--danger-soft); color:var(--danger-text); }
+  .places .lang > button svg.i { width:13px; height:13px; stroke-width:2.4; }
+  .places .add { border:1px dashed var(--border); background:transparent; color:var(--gold); cursor:pointer; }
+  .places .add:hover { border-color:var(--text-2); }
+  .places .lang.add { justify-content:center; width:44px; padding:0; }
+  .places .port.add svg.i, .places .lang.add svg.i { width:16px; height:16px; color:var(--gold); }
+  .places .menu { left:0; right:auto; width:210px; }
+  .places .btn.bin { border-color:transparent; background:transparent; color:var(--text-2); }
+  .places .btn.bin:hover { background:var(--danger-soft); color:var(--danger-text); }
+  #wallTable th:first-child { width:112px; }
+  #wallTable th:last-child, #wallTable td:last-child { width:36px; padding-right:0; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
   @media (max-width:540px) {
     .vptable, .vptable tbody { display:block; }
@@ -417,40 +475,52 @@
   }
   .stat { margin-right:auto; font-size:13px; color:var(--text-2); }
 
-  /* Single scrolling transcript: a 2-column grid whose cells are appended in
-     (source, translation) pairs, so each translation sits in the SAME grid row
-     as the source it came from -- they line up instead of drifting in two
-     independently-scrolling columns. The panel fills what the page leaves and is
-     the only thing that scrolls, so captions never grow the page. */
-  .panels { position:relative; flex:1 1 auto; min-height:480px; display:flex; background:var(--bg-panel);
+  /* Single scrolling transcript: a 2-column grid. A row is a packet of the voice, and its two
+     cells hold exactly each other's words (operator/rows.js, shared/pairs.js). The panel fills what the page leaves and is
+     the only thing that scrolls, so captions never grow the page: its basis is 0, for with
+     `auto` it asked for the height of every caption there was (until 2026-12-24). */
+  .panels { position:relative; flex:1 1 0; min-height:480px; display:flex; background:var(--bg-panel);
             border:1px solid var(--border); border-radius:18px; overflow:hidden; }
   /* A tag for each language of the service, on the left. The one picked shows its column
-     beside the original, and the header above it says where that language goes. */
-  .rail { flex:none; width:84px; display:flex; flex-direction:column; align-items:center; gap:8px; padding:12px 8px;
+     beside the original. Its glyphs say where the language goes, filled where it gets there; from
+     tag to tag they stand in columns, so one look down says who has what. */
+  .rail { flex:none; width:var(--rail); display:flex; flex-direction:column; gap:8px; padding:12px var(--railpad);
           background:var(--bg-input); border-right:1px solid var(--border); overflow-y:auto; scrollbar-width:none; }
   .rail .tags { display:flex; flex-direction:column; gap:8px; }
-  .rail .tag { width:68px; min-height:64px; display:flex; flex-direction:column; align-items:center; justify-content:center;
-               gap:4px; padding:6px 2px; border-radius:12px; border:1px solid var(--border); background:var(--bg-raised);
-               color:var(--text); font-size:19px; font-weight:700; letter-spacing:.03em; cursor:pointer;
+  .rail .tag { width:100%; min-height:50px; display:flex; align-items:center; justify-content:space-between;
+               padding:0 11px 0 13px; border-radius:12px; border:1px solid var(--border); background:var(--bg-raised);
+               color:var(--text); font-size:18px; font-weight:700; line-height:1.15; letter-spacing:.02em; text-align:left; cursor:pointer;
                transition:border-color .15s, background .15s, color .15s; }
   .rail .tag:hover { border-color:var(--text-2); }
   .rail .tag[aria-selected="true"] { background:var(--gold-soft); border-color:var(--gold-bg); }
-  .rail .tag small { display:flex; align-items:center; gap:3px; font-size:10.5px; font-weight:500; letter-spacing:0;
+  .rail .tag small { flex:none; display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; letter-spacing:0;
                      color:var(--text-2); white-space:nowrap; }
-  .rail .tag small:empty { display:none; }
-  .rail .tag small svg.i { width:11px; height:11px; stroke-width:2.2; }
-  .rail .tag[aria-selected="true"] small { color:var(--gold); }
+  .rail .tag small span { position:relative; display:flex; }
+  .rail .tag small svg.i { width:20px; height:20px; stroke-width:1.9; }
+  .rail .tag small .no { opacity:.3; }
+  .rail .tag small .on { color:var(--gold); }
+  .rail .tag small .on .b { fill:currentColor; }
+  .rail .tag small .on .k { stroke:var(--bg-raised); }
+  .rail .tag small b { position:absolute; top:100%; left:50%; transform:translateX(-50%); font-size:10px; line-height:1; }      /* how many phones */
+  .rail .tag .warn { display:none; position:absolute; top:-8px; left:-8px; width:24px; height:24px; align-items:center; justify-content:center;
+                     border-radius:50%; background:var(--bg-input); color:var(--warn); }
+  .rail .tag .warn svg.i { width:19px; height:19px; }
+  .rail .tag .warn .b { fill:currentColor; }
+  .rail .tag .warn .k { stroke:var(--bg-input); stroke-width:2.2; }
+  .rail .tagw.vain .warn { display:flex; }
+  .rail .tagw.vain .tag { border-color:var(--warn); }
   .rail .tag.source { border-style:dashed; background:transparent; color:var(--text-2); }
   .rail .tag.source[aria-selected="true"] { background:var(--gold-soft); color:var(--text); }
-  .rail .tag.add { min-height:46px; border-style:dashed; background:transparent; color:var(--gold); }
+  .rail .tag.add { min-height:42px; justify-content:center; border-style:dashed; background:transparent; color:var(--gold); }
   .rail .tag.add[disabled] { opacity:.4; cursor:default; }
   .rail .tagn { font-size:11px; color:var(--text-3); text-align:center; }
   /* A language a phone on the website asks for (lanes.js): a click adds it, the × says no. */
   .rail .tagn.askn { margin-top:6px; color:var(--gold); }
   .rail .tagn[hidden] { display:none; }
-  .rail .tag.ask { min-height:56px; border-style:dashed; border-color:var(--gold-bg); background:transparent; color:var(--gold); }
+  #pendingTargets { color:var(--warn); }
+  .rail .tag.ask { border-style:dashed; border-color:var(--gold-bg); background:transparent; color:var(--gold); }
   .rail .tag.ask:hover { background:var(--gold-soft); }
-  .rail .tag.ask small { color:var(--gold); }
+  .rail .tag.ask small { gap:3px; color:var(--gold); }
   /* The × in a tag's corner takes its language away: shown while the pointer is over the tag (or
      the keyboard is on it: Delete does the same). While listening the first click asks. */
   .rail .tagw { position:relative; }
@@ -464,52 +534,30 @@
   .rail .tagw.arm .tag { border-color:var(--danger-line); }
   .rail .tagw.arm .tag small { color:var(--danger-text); }
   .rail .tagw.arm .tagx { color:var(--danger-text); border-color:var(--danger-line); background:var(--danger-soft); }
+  @media (max-width:760px) {                                       /* the glyphs under the letters: the columns need the room */
+    .rail .tag { flex-direction:column; justify-content:center; gap:5px; min-height:70px; padding:4px 2px 8px; }
+    .rail .tag.add { padding:0; }
+    .rail .tag small { gap:5px; }
+    .rail .tag small svg.i { width:18px; height:18px; }
+  }
   .lane { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
-  /* The language's own settings: over the transcript's right side, beside its tag's column. */
-  .lset { position:absolute; top:0; right:0; bottom:0; z-index:30; width:min(380px, calc(100% - 84px)); overflow-y:auto;
-          padding:16px 18px 18px; background:var(--bg-raised); border-left:1px solid var(--border); box-shadow:var(--shadow);
-          display:flex; flex-direction:column; gap:14px; }
-  .lset[hidden] { display:none; }
-  .lset .lsh { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .lset h3 { margin:0; font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); }
-  .lset h4 { margin:0 0 4px; font-size:14px; font-weight:600; color:var(--text); }
-  .lset section { padding-bottom:12px; border-bottom:1px solid var(--border-soft); }
-  .lset .addr { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
-  .lset .addr code { flex:1 1 100%; padding:7px 9px; border-radius:8px; background:var(--bg-input); border:1px solid var(--border);
-                     font-size:12.5px; color:var(--text-soft); overflow-wrap:anywhere; user-select:all; }
-  .lset .btn.danger { align-self:flex-start; color:var(--danger-text); border-color:var(--danger-line); background:transparent; }
-  .lset .btn.danger:hover { background:var(--danger-soft); }
   /* One row over the two columns (2026-12-14: it was two). Over the original: what is being
-     spoken, and Clear. Over the language picked: its name, and where it goes. */
+     spoken, and Clear. Over the language picked: its name. */
   .phead { display:grid; grid-template-columns:repeat(var(--cols,2),1fr); flex:0 0 auto; border-bottom:1px solid var(--border); }
   .phead .ph { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; min-width:0; min-height:54px; padding:8px 14px 8px 22px; }
   .phead .ph + .ph { border-left:1px solid var(--border); }
   .phead h2 { margin:0; font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--text-2); }
-  /* Its language is the one being spoken: its captions come when another is. Under its name, so
-     where it goes stays on one line. */
-  /* The language shown, in the Original's own letters (2026-12-14: it was large), and what its tag
-     says beside it: source or voice. */
+  /* The language shown, in the Original's own letters (2026-12-14: it was large), and beside it that it is
+     the one being spoken, or why nobody gets it. */
   .phead .nm { display:flex; align-items:center; gap:10px; min-width:0; }
   .phead .now { display:inline-flex; align-items:center; gap:3px; font-size:11.5px; color:var(--text-3); }
   .phead .now svg.i { width:12px; height:12px; stroke-width:2.2; }
   .phead .now:empty { display:none; }
-  .phead .outs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-left:auto; }
-  .phead .out { height:32px; font-size:12.5px; font-weight:500; border-radius:10px; padding:0 10px; gap:6px; }
-  .phead .out .dot { width:8px; height:8px; border-radius:50%; background:var(--meter-off); }
-  .phead .out[aria-pressed="true"] .dot { background:var(--ok); }
-  .phead .out[aria-pressed="false"] { color:var(--text-2); }
-  .phead .out.set { width:32px; padding:0; justify-content:center; color:var(--gold); }
-  .phead .out svg.i { width:16px; height:16px; }
-  /* A narrow window (a laptop at 150%): the projector is its icon, the phones' speech "Phones". */
-  .phead .ph { container-type:inline-size; }
+  .phead .now.vain { color:var(--warn); }
   .phead #clear { margin-left:auto; }
-  .phead .out .ts { display:none; }
-  @container (max-width:540px) {
-    .phead .out .t { display:none; }
-    .phead .out .ts { display:inline; }
-    .phead #laneProj { width:32px; padding:0; justify-content:center; }
-  }
-  #transcript { flex:1 1 auto; min-height:0; overflow-y:auto; display:grid;
+  /* A row takes the height of its text (max-content). With `auto`, once there are more captions than the
+     panel shows, every row went back to .line's min-height, and the second line of one lay on the next. */
+  #transcript { flex:1 1 auto; min-height:0; overflow-y:auto; display:grid; grid-auto-rows:max-content;
                 grid-template-columns:repeat(var(--cols,2),1fr); align-content:start; padding:.4rem 0;
                 scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
   /* Two lines are reserved on EVERY row, always. The live row's height would
@@ -520,6 +568,7 @@
      still grow past two lines, but it never shrinks. */
   .line { font-size:1.15rem; line-height:1.55; padding:.65rem 1.35rem; min-height:3.1em;
           border-bottom:1px solid var(--border-soft); overflow-wrap:anywhere; }
+  .line.src, .line.tgt, .line .ear, .line .edit { unicode-bidi:plaintext; }   /* Arabic and Hebrew from the right */
   .line.src { color:var(--text-soft); border-left:3px solid transparent; }
   .line.tgt { color:var(--text); border-left:1px solid var(--border); }   /* centre column divider */
   .line.pending { opacity:.45; }
@@ -534,29 +583,27 @@
                      vertical-align:.12em; white-space:nowrap; }
   .line.err { color:var(--danger-text); font-size:.92rem; }
   .line.empty { color:var(--text-3); font-style:italic; font-size:.9rem; }
-  /* Soniox streaming: provisional (non-final) tokens render dim and "lock" to the
-     panel's normal colour once Soniox marks them is_final -- the grey->solid effect. */
+  /* Dim: heard, and its translation still to come (or the words may still change). What is solid here
+     is what stands on the right. */
   .line .prov { color:var(--text-2); }
-  .line .lat { color:var(--text-3); font-size:.72rem; float:right; margin-left:.5rem; }
   .line.tgt.hasby { position:relative; padding-bottom:1rem; }
   .line .by { position:absolute; right:.6rem; bottom:.2rem; color:var(--text-3); opacity:.6;
               font-size:.6rem; line-height:1; letter-spacing:.02em; pointer-events:none; }   /* Router: who translated */
-  .line .bn { color:var(--gold); font-size:.72rem; float:right; margin-left:.5rem;
-              font-variant-numeric:tabular-nums; } /* coalesced N phrases (catching up) */
   .line .langtag { color:var(--text-2); font-size:.7rem; float:right; margin-left:.5rem;
                     background:var(--bg-input); border:1px solid var(--border); border-radius:5px;
                     padding:0 .4em; } /* detected source language, display-only */
+  @media (max-width:760px) { .line .langtag { float:none; display:block; width:max-content; margin:0 0 .3rem; } }      /* over the words: they need the width */
   .line .replay { float:right; margin-left:.5rem; cursor:pointer; font-size:.7rem;
                   background:var(--bg-input); color:var(--accent-text); border:1px solid var(--border);
                   border-radius:5px; padding:0 .4em; line-height:1.6; } /* replay spoken audio */
   .line .replay:hover { background:var(--border); }
-  /* Click-to-edit a finalized translation (fix a mistranslation before it goes
-     to the projector/export). Only settled target cells get `.editable`; the
-     live/streaming ones never do, so an edit can't race the stream. */
-  .line.tgt.editable { cursor:text; }
-  .line.tgt.editable:hover { background:var(--border-soft); }
+  /* A caption in its row: the words of one can be corrected by a click, a translator's alone. */
+  .line .cap.editable { cursor:text; border-radius:4px; }
+  .line .cap.editable:hover { background:var(--border-soft); }
+  .line .cap.err { color:var(--danger-text); font-size:.92rem; }
+  .line .vmark { margin:0 .3em; color:var(--gold); font-size:.8em; }      /* the voice begins again inside a caption that the original does not divide */
   .line.tgt.edited { border-left-color:var(--gold); }   /* corrected by hand */
-  /* Which line the loudspeaker is on RIGHT NOW. Captions run ahead of the voice
+  /* Which row the loudspeaker is on RIGHT NOW. Captions run ahead of the voice
      by design, so this is the only thing in the window that says how far back the
      room actually is: the drift readout gives it in seconds, this gives it in
      sentences. GREEN + tinted row = these words are coming out of the speaker
@@ -580,11 +627,12 @@
   .line.tgt.skip { color:var(--text-3); font-style:italic; font-size:.9rem; }
   /* A row's cell for a language that was the one spoken: nothing comes for it. */
   .line.tgt.rest { opacity:.5; }
+  #transcript .line.tgt.rest::before { content:"already in this language"; color:var(--text-3); font-style:italic; font-size:.85rem; }
+  #transcript.said .line.tgt.rest::before { content:"phones show it as it was said"; }
 
   #diag { background:var(--bg-diag); border:1px solid var(--border); border-radius:14px; }
   .diaghdr { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; padding:.5rem .7rem;
              border-bottom:1px solid var(--border); color:var(--text-2); font-size:.78rem; }
-  .diaghdr span { font-weight:600; letter-spacing:.05em; text-transform:uppercase; margin-right:auto; }
   #diagStatus, #diagUsage, #diagLat { margin:0; padding:.5rem .7rem; white-space:pre-wrap;
                 font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.74rem;
                 border-bottom:1px solid var(--border-soft); }
@@ -593,7 +641,7 @@
      scrolls sideways rather than folding each average under its own last value. */
   #diagLat { color:var(--text-soft); white-space:pre; overflow-x:auto; }
   /* The same stage averages as #diagLat, drawn to scale. Pure view of data the
-     pipeline already collects; it is built only while Debug is open (renderLatency
+     pipeline already collects; it is built only while Diagnostics is open (renderLatency
      is diagOpen-gated and throttled), so it costs the live path nothing. */
   #diagChart { padding:.45rem .7rem .55rem; border-bottom:1px solid var(--border-soft); font-size:.72rem; }
   #diagChart .lcrow { display:flex; align-items:center; gap:.5rem; margin:.18rem 0; }
@@ -617,7 +665,7 @@
   #diagNetOut .lcnote { color:var(--text-soft); font-size:.66rem; margin-top:.3rem; opacity:.85; }
   #diagMusic, #diagPrayer { margin:0; padding:.5rem .7rem; white-space:pre-wrap; font-family:ui-monospace,Menlo,Consolas,monospace;
                font-size:.74rem; color:var(--text-soft); border-bottom:1px solid var(--border-soft); }
-  #diagLog { max-height:30vh; overflow-y:auto; padding:.4rem .7rem; gap:.05rem;
+  #diagLog { max-height:44vh; overflow-y:auto; padding:.4rem .7rem; gap:.05rem;
              font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.72rem;
              display:flex; flex-direction:column;
              scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
@@ -637,18 +685,14 @@
         <div id="healthPanel" class="hpanel" role="dialog" aria-label="What is wrong" hidden></div></span>
       <button class="verse hide" id="versePill" type="button" aria-live="polite" aria-label="Attendant: Scripture spotted"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5c-1.8-1.4-4.6-2-7.5-1.8v13c2.9-.2 5.7.4 7.5 1.8 1.8-1.4 4.6-2 7.5-1.8v-13c-2.9-.2-5.7.4-7.5 1.8zM12 6.5v13"/></svg><span class="vref" id="verseRef"></span><span class="vwhy" id="verseWhy"></span></button>
     </div>
-    <div class="lights" role="list" aria-label="What is running">
-      <span class="pill" id="lpMic" role="listitem" data-base="Microphone"><span class="dot" id="micDot"></span>Mic</span>
-      <span class="pill" id="lpStt" role="listitem" data-base="Speech-to-text: Soniox"><span class="dot" id="streamDot" title="Not listening"></span>Soniox</span>
-      <span class="pill off" id="lpRouter" role="listitem" title="Decision Router is off"><span class="dot" id="routerDot"></span><span id="routerName">gpt-6-luna</span></span>
-      <span class="pill" id="lpMt" role="listitem"><span class="dot" id="mtDot" title="Idle"></span><span class="dot cache" id="cacheDot" title="Prompt cache: no translation yet"></span><span id="mtName">claude-haiku-4-5</span><span class="lq" id="mtQueue"></span></span>
-      <span id="mtHealth"></span>
-      <span class="pill hide" id="lpTts" role="listitem"><span class="dot" id="ttsDot" title="Idle"></span><span id="ttsName">Voice</span></span>
-      <span class="pill hide" id="lpWho" role="listitem" data-base="Speaking, by voiceprint (Settings › Voice › Voiceprint match)"><span class="dot" id="whoDot"></span><span id="whoName"></span></span>
-      <span class="pill off" id="lpProj" role="listitem" data-base="Projector"><span class="dot" id="projDot"></span>Projector</span>
-      <span class="pill hide" id="lpWeb" role="listitem" data-base="Web captions"><span class="dot" id="webDot"></span>Web</span>
-      <span class="pill hide" id="lpLink" role="listitem" data-base="Server link"><span class="dot" id="linkDot"></span>Server</span>
-      <span id="costBox" class="pill" role="listitem" title="Estimated spend since the server started">≈ $0.00</span>
+    <div class="lights" role="list" aria-label="Services in use">
+      <span class="pill hide" role="listitem" data-service="soniox"><span class="dot"></span>Soniox<span class="lq"></span></span>
+      <span class="pill hide" role="listitem" data-service="openai"><span class="dot"></span>OpenAI<span class="lq"></span></span>
+      <span class="pill hide" role="listitem" data-service="anthropic"><span class="dot"></span>Anthropic<span class="lq"></span></span>
+      <span class="pill hide" role="listitem" data-service="gemini"><span class="dot"></span>Google<span class="lq"></span></span>
+      <span class="pill hide" role="listitem" data-service="xai"><span class="dot"></span>xAI<span class="lq"></span></span>
+      <span class="pill hide" role="listitem" data-service="elevenlabs"><span class="dot"></span>ElevenLabs<span class="lq"></span></span>
+      <span id="costBox" role="listitem" title="Estimated spend since the server started">≈ $0.00</span>
     </div>
     <span class="vsep"></span>
     <div class="utils">
@@ -657,11 +701,11 @@
                 aria-label="Download" title="Download"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg></button>
         <div id="dlMenu" class="menu" role="menu" hidden>
           <button id="dlHtml" class="opt" type="button" role="menuitem"
-                  title="The session: transcript with models, ears and router tags, and every setting change (H)."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h5"/></svg>Session record<span class="k">.html</span></button>
+                  title="The session: transcript with models, ears and router tags, and every setting change." data-key="H"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h5"/></svg>Session record<span class="k">.html</span></button>
           <button id="dlAudio" class="opt hide" type="button" role="menuitem" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/></svg>Spoken audio<span class="k">.zip</span></button>
         </div>
       </div>
-      <button id="debug" class="btn ico sm" type="button" aria-pressed="false" aria-label="Diagnostics"
+      <button id="debug" class="btn ico sm" type="button" aria-controls="settings" aria-label="Diagnostics"
               title="Diagnostics: status, latency, credits and the event log"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg></button>
       <button id="helpBtn" class="btn ico sm" type="button" aria-label="Help" title="Open the quick start guide"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.6 2.3c-.7.3-1.2.9-1.2 1.7v.4"/><path d="M12 17.2h.01"/></svg></button>
       <button id="themeToggle" class="btn ico sm" type="button" title="Switch to light mode"
@@ -670,29 +714,27 @@
   </header>
 
   <section class="ribbon" aria-label="Service controls">
-    <button id="listen" type="button" title="Start listening (Space)"><svg class="i f g-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.9-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z"/></svg><svg class="i f g-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg><span id="listenTxt">Start</span><span class="long" id="listenLong"> listening</span></button>
-    <div class="langctl">
-      <span id="pendingTargets" hidden title="The engine will apply this change at the next pause">Pending</span>
-    </div>
+    <button id="listen" type="button" title="Start listening"><svg class="i f g-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.9-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z"/></svg><svg class="i f g-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg><span id="listenTxt">Start</span></button>
     <span class="vsep"></span>
     <div class="split solo" id="micSplit" role="group" aria-label="Microphone"><button id="modeInd" class="btn tgl fold2" type="button" aria-pressed="false"><svg class="i g-on" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="i g-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 9.4V6a3 3 0 0 0-5.7-1.3M9 9v2.5a3 3 0 0 0 4.9 2.3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 10.8 4.9M18.4 13.2c.1-.6.1-1.1.1-1.7M12 18v3M4 4l16 16"/></svg><span class="mt lbl">Mic on</span></button><button id="micAuto" class="btn au" type="button" aria-pressed="true" aria-label="Auto-mute" hidden><span class="w">Auto</span><span class="a" aria-hidden="true">A</span></button></div>
     <button id="speakBtn" class="btn tgl fold1 hide" type="button" aria-pressed="false"><svg class="i g-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/></svg><svg class="i g-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg><span class="mt lbl">Speak off</span></button>
     <input type="checkbox" id="tts" hidden>
     <div class="end">
-      <button id="project" class="btn fold1" type="button" aria-label="Project" title="Open the projector caption window (F11 for full screen)."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg><span class="lbl">Project</span></button>
-      <button id="clearWall" class="btn fold1" type="button" aria-label="Clear wall" title="Wipe the projector, web wall and ProPresenter; the transcript stays (W)."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 19.5 4.3 15.2a1.6 1.6 0 0 1 0-2.3l8.6-8.6a1.6 1.6 0 0 1 2.3 0l4.3 4.3a1.6 1.6 0 0 1 0 2.3l-7.9 7.9"/><path d="M8.6 19.5H20M9 8.3l6.7 6.7"/></svg><span class="lbl">Clear wall</span></button>
+      <div class="dlwrap"><button id="project" class="btn fold1" type="button" aria-label="Project" aria-expanded="false" title="Open the projector caption window (F11 for full screen)."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg><span class="lbl">Project</span></button>
+        <div id="projMenu" class="menu" role="menu" aria-label="Projectors" hidden></div></div>
+      <button id="clearWall" class="btn fold1" type="button" aria-label="Clear wall" title="Wipe the projector, web wall and ProPresenter; the transcript stays." data-key="W"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 19.5 4.3 15.2a1.6 1.6 0 0 1 0-2.3l8.6-8.6a1.6 1.6 0 0 1 2.3 0l4.3 4.3a1.6 1.6 0 0 1 0 2.3l-7.9 7.9"/><path d="M8.6 19.5H20M9 8.3l6.7 6.7"/></svg><span class="lbl">Clear wall</span></button>
       <span class="vsep"></span>
       <button id="setBtn" class="btn fold1" type="button" aria-label="Settings" aria-controls="settings" aria-expanded="false"
-              title="Settings: microphone, translator, wall and voice"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="lbl">Settings</span></button>
+              title="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="lbl">Settings</span></button>
     </div>
   </section>
 
   <div class="strip">
-    <span class="meta" title="Input device"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="devName">Default device</span></span>
+    <span class="meta" id="inputTip" title="Input device"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="devName">Default device</span></span>
     <div class="meter" title="Input level, −60 to 0 dB"><div id="level"></div></div>
     <span id="hearChip" role="status" aria-live="polite" hidden></span>
     <span class="sdiv"></span>
-    <button class="info" type="button" data-sec="listen" title="Change in Settings">Pace <b id="paceV">Moderato</b></button>
+    <button class="info" type="button" data-sec="stt" title="Change in Settings">Pace <b id="paceV">Moderato</b></button>
     <button class="info" type="button" data-sec="voice" title="Change in Settings">Voice <b id="voiceInfo">off</b></button>
     <span id="drift" title="Spoken audio behind live speech. ×N = sped-up playback."></span>
     <button class="info" type="button" data-sec="wall" title="Change in Settings">Wall <b id="wallInfo">3 lines</b></button>
@@ -701,11 +743,12 @@
   <div id="status" aria-live="polite"></div>
 
   <div class="panels">
-    <nav class="rail" aria-label="Translation targets">
-      <div class="tags" id="tags" role="tablist" aria-label="Translation targets" aria-orientation="vertical"></div>
+    <nav class="rail" aria-label="Languages">
+      <div class="tags" id="tags" role="tablist" aria-label="Languages" aria-orientation="vertical"></div>
       <button id="langBtn" class="tag add" type="button" aria-haspopup="true" aria-expanded="false"
-              aria-label="Add a target language"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px"><path d="M12 5v14M5 12h14"/></svg></button>
+              aria-label="Add a language"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px"><path d="M12 5v14M5 12h14"/></svg></button>
       <span class="tagn" id="tagCount"></span>
+      <span class="tagn" id="pendingTargets" hidden title="The engine will apply this change at the next pause">Pending</span>
       <span class="tagn askn" id="asksHead" hidden>asked</span>
       <div class="tags" id="asks" role="group" aria-label="Languages asked for on the website"></div>
     </nav>
@@ -719,42 +762,174 @@
         </div>
         <div class="ph lh">
           <div class="nm"><h2 id="laneName"></h2><span id="laneNow" class="now"></span></div>
-          <span class="outs">
-            <button class="btn out" id="laneProj" type="button" aria-label="Projector"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg><span class="t">Projector</span></button>
-            <button class="btn out" id="laneWeb" type="button" aria-pressed="false"><span class="dot"></span>Website</button>
-            <button class="btn out" id="laneSpeech" type="button" aria-pressed="false"><span class="dot"></span><span class="t">Speech on phones</span><span class="ts">Phones</span></button>
-            <button class="btn out set" id="laneSet" type="button" aria-expanded="false" aria-controls="laneSettings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span id="laneSetTxt" class="sr"></span></button>
-          </span>
         </div>
       </div>
-      <div id="transcript"></div>
+      <div id="transcript" class="notranslate" translate="no"></div>
     </div>
-    <aside class="lset" id="laneSettings" aria-labelledby="lsetTitle" hidden>
-      <div class="lsh"><h3 id="lsetTitle"></h3>
-        <button id="lsetClose" class="btn ico sm" type="button" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-      <section>
-        <h4>Projector</h4>
-        <p class="help" id="lsetProjHelp"></p>
-        <div class="addr"><code id="lsetProjUrl"></code>
-          <button id="lsetCopy" class="btn sm" type="button">Copy address</button>
-          <button id="lsetOpen" class="btn sm" type="button">Open</button></div>
-      </section>
-      <section id="lsetWebSec">
-        <h4>Website</h4>
-        <label class="f"><div>Captions<p class="help" id="lsetWebHelp"></p></div>
-          <input type="checkbox" class="sw" id="lsetWeb"></label>
-        <label class="f"><div>Speech on phones<p class="help" id="lsetSpeechHelp"></p></div>
-          <input type="checkbox" class="sw" id="lsetSpeech"></label>
-      </section>
-      <p class="help hide" id="lsetNoWeb">The website is not set up on this computer: it needs CT_PUBLISH_URL and
-        CT_PUBLISH_TOKEN in the .env file (web/captions/README.md).</p>
-      <p class="help">The same for every language, in Settings: the translator, Soniox, the pace, the wall, the voice
-        in the room, ProPresenter, YouTube and the Gates.</p>
-      <button id="lsetRemove" class="btn sm danger" type="button"></button>
-    </aside>
   </div>
-  <div id="diag" hidden>
-    <div class="diaghdr"><span>Diagnostics</span>
+</div>
+
+<div id="scrim" class="scrim" hidden></div>
+<aside id="settings" class="drawer" aria-label="Settings" hidden>
+  <div class="dhead"><h2>Settings</h2>
+    <button id="setClose" class="btn ico" type="button" aria-label="Close settings" title="Close (Esc)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="dbody">
+  <div class="dtabs" id="setTabs" role="tablist" aria-label="Settings" aria-orientation="vertical">
+    <button id="tab-mic" class="dtab" type="button" role="tab" data-tab="mic" aria-controls="sec-mic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>Mic</button>
+    <button id="tab-stt" class="dtab" type="button" role="tab" data-tab="stt" aria-controls="sec-stt"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h1.5l2-5 3 10 2-5H13M16 8h5M16 12h5M16 16h3"/></svg>Speech-to-text</button>
+    <button id="tab-llm" class="dtab" type="button" role="tab" data-tab="llm" aria-controls="sec-llm"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h12.5M13 5l3.5 3.5L13 12M20 16H7.5M11 12.5 7.5 16l3.5 3.5"/></svg>Translator</button>
+    <button id="tab-voice" class="dtab" type="button" role="tab" data-tab="voice" aria-controls="sec-voice"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/></svg>Voice</button>
+    <button id="tab-wall" class="dtab" type="button" role="tab" data-tab="wall" aria-controls="sec-wall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg>Projector</button>
+    <button id="tab-online" class="dtab" type="button" role="tab" data-tab="online" aria-controls="sec-online"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.4 3.8 5.2 3.8 8.5s-1.3 6.1-3.8 8.5c-2.5-2.4-3.8-5.2-3.8-8.5s1.3-6.1 3.8-8.5z"/></svg>Online</button>
+    <button id="tab-diag" class="dtab" type="button" role="tab" data-tab="diag" aria-controls="sec-diag"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>Diagnostics</button>
+  </div>
+  <div class="dpane" id="setPane">
+
+  <section class="dsec" id="sec-mic" role="tabpanel" aria-labelledby="tab-mic" hidden>
+    <h3>Microphone</h3>
+    <label class="f"><span>Input</span>
+      <select id="device"><option value="">Default device</option></select></label>
+    <div class="f" title="Boosts a quiet input"><span>Gain <b class="v" id="gainV">0 dB</b></span>
+      <input type="range" id="gain" min="-6" max="30" step="1" value="0" aria-label="Gain"></div>
+    <label class="f"><div>Gate music<p class="help">Mutes the mic while music plays</p></div>
+      <input type="checkbox" class="sw" id="autoMode"></label>
+    <div class="f col"><span>Talk over music<span class="exp">Experimental</span></span>
+      <select id="musicGate" hidden><option value="tight" selected>Tight</option><option value="loose">Loose</option></select>
+      <div class="seg two" id="musicGateSeg" role="group" aria-label="Talk over music">
+        <button type="button" data-v="loose">Loose</button><button type="button" data-v="tight">Tight</button></div>
+      <p class="help" id="musicGateHelp"></p></div>
+    <label class="f"><div>Gate prayer<span class="exp">Experimental</span><p class="help">Mutes the mic while everyone prays aloud</p></div>
+      <input type="checkbox" class="sw" id="autoPrayer"></label>
+    <label class="f"><div>Keyboard shortcuts<p class="help" id="keysHelp"></p></div>
+      <input type="checkbox" class="sw" id="keys"></label>
+  </section>
+
+  <section class="dsec" id="sec-stt" role="tabpanel" aria-labelledby="tab-stt" hidden>
+    <h3>Speech-to-text</h3>
+    <!-- What runs is named, also where there is nothing to choose. A note says what a setting gains, what it
+         costs or when to use it, in a few words; how it works is in the README (Settings, in detail). -->
+    <label class="f"><div>Recognizer<p class="help" id="sxModelHelp"></p></div>
+      <b id="sxModelV"></b><select id="sxModel" class="hide"></select></label>
+    <div class="f"><span>Spoken language</span><b>Auto-detect</b></div>
+    <div class="f col"><span>Pace</span>
+      <input type="hidden" id="pace" value="2">
+      <div class="seg three" id="paceSeg" role="group" aria-label="Pace">
+        <button type="button" data-v="1">Pronto</button><button type="button" data-v="2">Moderato</button><button type="button" data-v="3">Lento</button></div>
+      <p class="help" id="paceHelp"></p></div>
+    <div class="f col hide" id="earsRow">
+      <span>Extra ears<span class="exp">Experimental</span></span>
+      <div id="earsBox" class="chips"></div>
+      <p class="help">Catches misheard words, adds cost</p></div>
+  </section>
+
+  <section class="dsec" id="sec-llm" role="tabpanel" aria-labelledby="tab-llm" hidden>
+    <h3>Translator</h3>
+    <label class="f"><span>Model</span>
+      <select id="model"></select>
+    </label>
+    <label class="f hide" id="routerWrap"><div>Decision Router<p class="help" id="routerHelp"></p></div>
+      <input type="checkbox" class="sw" id="routerBox"></label>
+  </section>
+
+  <section class="dsec" id="sec-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+    <h3>Voice</h3>
+    <p class="help hide" id="speakNote" style="margin-top:-6px">Speak is off, its button is at the top of the page</p>
+    <div id="elWrap" class="vrows">
+      <div><table class="places wide" id="outTable"></table><p class="help" id="outHelp"></p></div>
+      <label class="f" id="ttsProvWrap"><span>Speech</span>
+        <select id="ttsProv"></select></label>
+      <label class="f" id="elVoiceWrap"><span>Voice</span>
+        <select id="elVoice"><option value="">Default</option></select></label>
+      <label class="f" id="sxVoiceWrap"><span>Voice</span>
+        <select id="sxVoice"></select></label>
+      <div class="f" id="speedWrap"><span>Speed <b class="v" id="speedV">1.00×</b></span>
+        <input type="range" id="speed" min="70" max="120" step="5" value="100" aria-label="Speed"></div>
+      <div class="f" id="delayWrap" title="The longest the voice waits for the end of a sentence. After that it starts at a comma."><div>Sentence wait <b class="v" id="delayV">12 s</b><p class="help" id="delayHelp"></p></div>
+        <input type="range" id="voiceDelay" min="6" max="12" step="1" value="12" aria-label="Sentence wait"></div>
+      <label class="f" id="steadyWrap" title="On: every sentence starts one Sentence wait behind the speaker. Off: short ones are read as soon as they end."><div>Steady delay<p class="help">Fewer long silences, slightly more latency</p></div>
+        <input type="checkbox" class="sw" id="voiceSteady"></label>
+      <label class="f" id="fitWrap" title="Summarize starts 6 s over the Sentence wait and drops filler 12 s over. Captions keep every word."><div>When behind<p class="help" id="fitHelp"></p></div>
+        <select id="voiceFit"><option value="condense">Summarize</option><option value="luna">Drop filler</option><option value="late">Drop at 30 s late</option></select></label>
+      <label class="f" id="exprWrap"><div>Expression tags<p class="help">More expressive voice</p></div>
+        <input type="checkbox" class="sw" id="exprTags"></label>
+      <div id="cloneWrap" class="vrows">
+        <div class="f">
+          <div>Voice cloning<p class="help">Needs 30 s of clean speech and the speaker’s consent</p></div>
+          <button type="button" id="cloneCapture" class="btn sm"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px;color:var(--gold)"><path d="M7 3c0 4.5 10 4.5 10 9s-10 4.5-10 9"/><path d="M17 3c0 4.5-10 4.5-10 9s10 4.5 10 9"/><path d="M8.5 5.5h7M8.5 18.5h7M10.5 12h3"/></svg><span>Capture</span></button></div>
+        <div class="nest" id="cloneNest" hidden>
+          <label class="f" id="cloneAccentWrap"><div>Neutral accent<p class="help">Less accent, but also less like the speaker</p></div>
+            <input type="checkbox" class="sw" id="cloneAccent" checked></label>
+          <label class="f" id="cloneStrengthWrap"><span>Strength</span>
+            <select id="cloneStrength"><option value="light">light</option><option value="medium" selected>medium</option><option value="strong">strong</option></select></label>
+          <div class="btnrow"><span id="cloneMsgBox" class="stat"></span>
+            <button type="button" id="cloneTest" class="btn sm" title="Hear it say a line">Test</button>
+            <button type="button" id="cloneDel" class="btn sm">Delete</button></div>
+        </div>
+      </div>
+      <div id="printWrap" class="vrows" style="display:none">
+        <label class="f" id="matchWrap" title="Voiceprints stay on this computer"><div>Voiceprint match<p class="help" id="matchHelp"></p></div>
+          <input type="checkbox" class="sw" id="voiceprintMatch"></label>
+        <div class="nest" id="printNest">
+          <table class="vptable" id="printTable">
+            <colgroup><col class="n"><col><col><col class="x"></colgroup>
+            <thead><tr><th scope="col">Speaker<small>CAM++ voiceprint</small></th><th scope="col">ElevenLabs voice</th>
+              <th scope="col">Soniox voice</th><th scope="col"><span class="sr">Forget</span></th></tr></thead>
+            <tbody id="printRows"></tbody>
+          </table>
+          <div class="btnrow"><span id="printMsg" class="stat" aria-live="polite"></span>
+            <button type="button" id="printLearn" class="btn sm" title="Up to 30 s of one speaker, no music">Learn a speaker</button></div>
+        </div>
+      </div>
+      <div id="recWrap" class="vrows hide">
+        <label class="f"><div>Record speech<p class="help">Saved on this computer only</p></div>
+          <input type="checkbox" class="sw" id="rec"></label>
+        <div class="nest">
+          <label class="f" title="To the recordings folder"><span>Auto-save on exit</span>
+            <input type="checkbox" class="sw" id="recAuto"></label>
+          <div class="btnrow"><span id="recStat" class="stat" aria-live="polite"></span>
+            <button type="button" id="recSave" class="btn sm" title="Recording continues">Save now</button>
+            <button type="button" id="recClear" class="btn sm" title="Starts a new recording">Discard</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="dsec" id="sec-wall" role="tabpanel" aria-labelledby="tab-wall" hidden>
+    <h3>Projector</h3>
+    <div><table class="places wide" id="wallTable"></table>
+      <p class="help" id="wallHelp"></p><p class="help" id="wallWhere"></p></div>
+    <div class="grid2">
+      <label title="Slower is easier to read, but adds latency">Typing
+        <select id="wallWps"><option value="3">3 words/s</option><option value="5">5 words/s</option><option value="6">6 words/s</option><option value="7">7 words/s</option><option value="8" selected>8 words/s</option><option value="9">9 words/s</option><option value="10">10 words/s</option><option value="20">20 words/s</option><option value="40">40 words/s</option><option value="0">sentence at once</option></select></label>
+      <label title="How long a line stays before it scrolls">Hold
+        <select id="wallDwell"><option value="1000">1 s a line</option><option value="500">½ s a line</option><option value="0">no hold</option></select></label>
+      <div title="2 lines are slightly larger">Lines
+        <select id="wallLines" hidden><option value="2">2 lines</option><option value="3" selected>3 lines</option></select>
+        <div class="seg two" id="linesSeg" role="group" aria-label="Lines on the wall">
+          <button type="button" data-v="2">2 lines</button><button type="button" data-v="3">3 lines</button></div></div>
+      <label title="Older sentences dim">Bright
+        <select id="wallHighlight"><option value="12">all bright</option><option value="1">1 sentence</option><option value="2">2 sentences</option><option value="3">3 sentences</option></select></label>
+    </div>
+    <label class="f" id="attWrap"><div>Attendant<span class="exp">Experimental</span><p class="help" id="attHelp"></p></div>
+      <input type="checkbox" class="sw" id="attendant"></label>
+  </section>
+
+  <section class="dsec" id="sec-online" role="tabpanel" aria-labelledby="tab-online" hidden>
+    <h3>Online</h3>
+    <div><table class="places" id="webTable"></table>
+      <p class="help hide" id="noWeb">No website set up (CT_PUBLISH_URL in .env)</p></div>
+    <label class="f hide" id="askWrap"><div>Languages on request<p class="help" id="askHelp"></p></div>
+      <input type="checkbox" class="sw" id="webAsk"></label>
+    <label class="f hide" id="askAutoWrap"><div>Add them without asking<p class="help">Each language adds cost</p></div>
+      <input type="checkbox" class="sw" id="webAskAuto"></label>
+    <div class="f" id="ytWrap"><div>YouTube captions<p class="help" id="ytHelp">Enter when the stream started</p></div>
+      <span class="ytrow"><input type="time" id="ytStart" step="1" aria-label="When the stream started" title="When the stream started"><button type="button" id="ytDl" class="btn sm" title="Captions, to upload in YouTube Studio">.srt</button><button type="button" id="ytVoice" class="btn sm" title="The spoken translation, to add in YouTube Studio as an audio language">.mp3</button></span></div>
+  </section>
+
+  <section class="dsec" id="sec-diag" role="tabpanel" aria-labelledby="tab-diag" hidden>
+    <h3>Diagnostics</h3>
+    <div id="diag">
+    <div class="diaghdr">
       <button id="diagRefresh" class="btn sm" type="button">Refresh status</button>
       <button id="diagNet" class="btn sm" type="button" title="Measure network time to each provider.">Network check</button>
       <button id="diagCopy" class="btn sm" type="button">Copy</button>
@@ -768,156 +943,13 @@
     <pre id="diagMusic" title="Live music-detector readings.">music detector  (idle)</pre>
     <pre id="diagPrayer" title="Live prayer-detector readings (experimental).">prayer detector  (idle)</pre>
     <div id="diagLog"></div>
+    </div>
+  </section>
   </div>
-</div>
-
-<div id="scrim" class="scrim" hidden></div>
-<aside id="settings" class="drawer" aria-label="Settings" hidden>
-  <div class="dhead"><h2>Settings</h2>
-    <button id="setClose" class="btn ico" type="button" aria-label="Close settings" title="Close (Esc)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-
-  <section class="dsec" id="sec-listen">
-    <h3><span class="num">1</span>Listen</h3>
-    <label class="f" title="The microphone or mixer feed Áron listens to."><span>Microphone</span>
-      <select id="device"><option value="">Default device</option></select></label>
-    <label class="f hide" id="sxModelWrap" title="Soniox's speech recognition model. Takes effect at once: a running service restarts its stream."><div>Recognizer<p class="help" id="sxModelHelp"></p></div>
-      <select id="sxModel"></select></label>
-    <div class="f" title="Boost a quiet feed before recognition."><span>Gain <b class="v" id="gainV">0 dB</b></span>
-      <input type="range" id="gain" min="-6" max="30" step="1" value="0" aria-label="Gain"></div>
-    <div class="f col" title="Packet size: smaller reaches the wall sooner, bigger gives the translator more context."><span>Pace</span>
-      <input type="hidden" id="pace" value="2">
-      <div class="seg three" id="paceSeg" role="group" aria-label="Pace">
-        <button type="button" data-v="1">Pronto</button><button type="button" data-v="2">Moderato</button><button type="button" data-v="3">Lento</button></div>
-      <p class="help" id="paceHelp"></p></div>
-    <label class="f" title="A click on the Mic (or keys 1 and 2) pins it until the detector hears the same thing."><div>Gate music<p class="help">Mutes the mic while music plays.</p></div>
-      <input type="checkbox" class="sw" id="autoMode"></label>
-    <div class="f col" title="What Gate music does when someone talks over music. Loose is learnt from one church's services so far."><span>Talk over music<span class="exp">Experimental</span></span>
-      <select id="musicGate" hidden><option value="tight" selected>Tight</option><option value="loose">Loose</option></select>
-      <div class="seg two" id="musicGateSeg" role="group" aria-label="Talk over music">
-        <button type="button" data-v="loose">Loose</button><button type="button" data-v="tight">Tight</button></div>
-      <p class="help" id="musicGateHelp"></p></div>
-    <label class="f" title="Mutes the mic while the congregation prays aloud together (many voices at once), measured from the sound itself. Experimental: tuned on one service so far."><div>Gate prayer<span class="exp">Experimental</span><p class="help">Mutes the mic during communal prayer.</p></div>
-      <input type="checkbox" class="sw" id="autoPrayer"></label>
-    <div class="f col hide" id="earsRow" title="Extra recognizers on the same audio. On lines the Decision Router sends on, their readings go to the translator as clues. Each ticked ear is billed for the whole service.">
-      <span>Extra ears<span class="exp">Experimental</span></span>
-      <div id="earsBox" class="chips"></div>
-      <p class="help">Clues for the translator. Each ear is billed for the whole service.</p></div>
-  </section>
-
-  <section class="dsec" id="sec-translate">
-    <h3><span class="num">2</span>Translate</h3>
-    <label class="f" title="The translator. claude-haiku-4-5 is the default; gpt-6-sol repairs mis-hears best; none, fast = Soniox's own translation, no LLM."><span>Model</span>
-      <select id="model"></select>
-    </label>
-    <p class="help" id="modelHelp" style="margin-top:-10px"></p>
-    <label class="f hide" id="routerWrap" title="Needs an OpenAI key."><div>Decision Router<p class="help" id="routerHelp">Shows Soniox’s translation at once; gpt-6-luna sends doubtful lines to the model.</p></div>
-      <input type="checkbox" class="sw" id="routerBox"></label>
-  </section>
-
-  <section class="dsec" id="sec-wall">
-    <h3><span class="num">3</span>Wall</h3>
-    <div class="grid2">
-      <label title="How fast the wall types each sentence. Slower typing adds latency.">Typing
-        <select id="wallWps"><option value="3">3 words/s</option><option value="5">5 words/s</option><option value="6">6 words/s</option><option value="7">7 words/s</option><option value="8" selected>8 words/s</option><option value="9">9 words/s</option><option value="10">10 words/s</option><option value="20">20 words/s</option><option value="40">40 words/s</option><option value="0">sentence at once</option></select></label>
-      <label title="Hold each line this long before the text scrolls.">Hold
-        <select id="wallDwell"><option value="1000">1 s a line</option><option value="500">½ s a line</option><option value="0">no hold</option></select></label>
-      <div title="Lines on the wall before the top one scrolls off. 2 lines show a little larger.">Lines
-        <select id="wallLines" hidden><option value="2">2 lines</option><option value="3" selected>3 lines</option></select>
-        <div class="seg two" id="linesSeg" role="group" aria-label="Lines on the wall">
-          <button type="button" data-v="2">2 lines</button><button type="button" data-v="3">3 lines</button></div></div>
-      <label title="How many recent sentences stay bright; older ones dim.">Bright
-        <select id="wallHighlight"><option value="12">all bright</option><option value="1">1 sentence</option><option value="2">2 sentences</option><option value="3">3 sentences</option></select></label>
-      <label class="hide" id="bandsWrap" title="How many translations the wall shows, one band above the other, the first at the bottom. Another screen can show the others: /projector?band=2, or one language alone: its address is in its tag's settings (/projector?lang=hu).">Bands
-        <select id="wallBands"><option value="5" selected>all</option><option value="1">1 band</option><option value="2">2 bands</option><option value="3">3 bands</option><option value="4">4 bands</option></select></label>
-    </div>
-    <div class="f" id="paperWrap" title="A picture behind the captions on every projector, filling the screen. A dark strip behind the words keeps them readable, and fades with them after a silence. PNG, JPEG, WebP or GIF, up to 25 MB."><div>Wallpaper<p class="help" id="paperHelp">None: the captions on black.</p></div>
-      <span class="ytrow"><img id="paperThumb" alt="" hidden><button type="button" id="paperPick" class="btn sm">Choose…</button><button type="button" id="paperDel" class="btn sm" hidden>Remove</button>
-        <input type="file" id="paperFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></span></div>
-    <label class="f" id="stripWrap" title="A dark band behind the caption lines on every projector, so the words read over a picture. It fades with the captions after a silence. Leave it off if other software draws one."><div>Dark strip<p class="help">Behind the captions, for reading over a picture.</p></div>
-      <input type="checkbox" class="sw" id="wallStrip"></label>
-    <div class="f hide" id="webWrap"><div>Website<p class="help">Each language's tag says whether its captions and its speech go to the website: its settings, beside the transcript.</p></div></div>
-    <label class="f hide" id="askWrap" title="The website's page gets a More languages menu. A reader picks a language this service does not have, and the request shows beside the language tags: a click adds it, with its captions on the website, and its speech where the other languages have theirs. The × turns it down until Clear. Needs this version's files on the website (web/captions)."><div>Languages on request<p class="help" id="askHelp">A phone on the website may ask for a language. The request shows beside the tags.</p></div>
-      <input type="checkbox" class="sw" id="webAsk"></label>
-    <label class="f hide" id="askAutoWrap" title="For a service nobody watches. A language asked for joins by itself, five languages at most, and leaves when no phone has read it for ten minutes. Each one adds to the cost: its captions, and its speech where phones get speech."><div>Add them without asking<p class="help">A language asked for joins by itself, and leaves when no phone reads it.</p></div>
-      <input type="checkbox" class="sw" id="webAskAuto"></label>
-    <div class="f" id="ytWrap" title="YouTube: with CT_YOUTUBE_CAPTION_URL set, each finished line is posted live as the stream's captions (Normal latency, with a 30-60 s broadcast delay). For the replay, download the lines as an .srt timed from when the stream started and upload it in YouTube Studio as an extra caption track."><div>YouTube captions<p class="help" id="ytHelp">Live captions and a replay .srt.</p></div>
-      <span class="ytrow"><input type="time" id="ytStart" step="1" aria-label="When the stream started"><button type="button" id="ytDl" class="btn sm" title="The captions for the replay, timed from when the stream started">.srt</button><button type="button" id="ytVoice" class="btn sm" title="The spoken translation for the replay, as one mp3 timed from when the stream started: an extra audio language in YouTube Studio">.mp3</button></span></div>
-    <label class="f hide" id="ppWrap" title="Needs CT_PROPRESENTER_URL and CT_PROPRESENTER_MESSAGE."><div>ProPresenter<p class="help">Show captions in a ProPresenter message.</p></div>
-      <input type="checkbox" class="sw" id="ppStream"></label>
-    <label class="f" id="attWrap" title="The Attendant (Luke 4:20) names the Bible verse in focus: cited, alluded to, or being read. It shows it in a pill next to Ready: amber when it is in view, green while he reads it. It only detects; nothing is projected. Needs an Anthropic or OpenAI key."><div>Attendant<span class="exp">Experimental</span><p class="help" id="attHelp">Names the verse cited or read.</p></div>
-      <input type="checkbox" class="sw" id="attendant"></label>
-  </section>
-
-  <section class="dsec" id="sec-voice">
-    <h3><span class="num">4</span>Voice</h3>
-    <p class="help hide" id="speakNote" style="margin-top:-6px">Speak is off. Turn it on in the ribbon.</p>
-    <div id="elWrap" class="vrows" title="Voice settings; they apply from the next line.">
-      <label class="f" id="ttsProvWrap" title="Voice service and model. Soniox uses your Soniox key; ElevenLabs needs its own."><span>Speech</span>
-        <select id="ttsProv"></select></label>
-      <label class="f" id="elVoiceWrap" title="ElevenLabs voice; it speaks any target language."><span>Voice</span>
-        <select id="elVoice"><option value="">Default</option></select></label>
-      <label class="f" id="sxVoiceWrap" title="Soniox voice; it speaks any target language."><span>Voice</span>
-        <select id="sxVoice"></select></label>
-      <label class="f" id="ttsOutWrap" title="Where the voice plays, e.g. a USB interface feeding an assistive-listening transmitter."><span>Output</span>
-        <select id="ttsOut"><option value="">This window (default)</option></select></label>
-      <div class="f" id="speedWrap" title="Soniox speaking rate."><span>Speed <b class="v" id="speedV">1.00×</b></span>
-        <input type="range" id="speed" min="70" max="120" step="5" value="100" aria-label="Speed"></div>
-      <div class="f" id="delayWrap" title="The longest the voice waits for the preacher to finish a sentence. A sentence he has finished is read straight away; one still going after this long is cut at a comma. A longer wait lets it read whole sentences instead of cutting them, at the cost of falling further behind on long ones. With Expression tags on it waits at least 8 s, so each clip has time to be styled. Applies from the next sentence."><span>Sentence wait <b class="v" id="delayV">12 s</b></span>
-        <input type="range" id="voiceDelay" min="6" max="12" step="1" value="12" aria-label="Sentence wait">
-        <p class="help" id="delayHelp"></p></div>
-      <label class="f" id="steadyWrap" title="Off: a sentence he has finished is read as soon as the voice is free, so the voice runs close behind him and then falls silent while a long sentence is still being translated. On: every sentence starts the Sentence wait after his first word, never sooner, so the voice keeps that much in hand and the waits for long sentences are spread out as his own pauses. Use it with a 12 s wait and the voice's Speed at 1.00-1.05x. Applies from the next sentence."><div>Steady delay<p class="help">Every sentence starts the Sentence wait after his first word.</p></div>
-        <input type="checkbox" class="sw" id="voiceSteady"></label>
-      <label class="f" id="fitWrap" title="What the voice gives up when a fast preacher leaves it behind. The wall keeps every word whichever you pick. Say it shorter: past 6 s behind, a long sentence is said with words cut, its meaning, Bible verses and negations kept (Claude Sonnet 5.5, or Terra without an Anthropic key); past 12 s, one that matters little is left out (Luna, with an OpenAI key). Leave out what matters least: past 12 s behind, that alone. Leave out what is 30 s late: whatever sentence would start 30 s late, whatever it says. Applies from the next sentence."><div>When behind<p class="help" id="fitHelp"></p></div>
-        <select id="voiceFit"><option value="condense">Say it shorter</option><option value="luna">Leave out what matters least</option><option value="late">Leave out what is 30 s late</option></select></label>
-      <label class="f" id="exprWrap" title="A model of its own (Claude Haiku 5.5, or Luna without an Anthropic key) reads what has been said and styles each clip for the voice: a delivery tag such as [earnestly] where a sentence begins, a word or two in capitals, a pause. It never changes a word. Off: the voice reads plainly. Applies from the next sentence."><div>Expression tags<p class="help">Tags, emphasis and pauses, from its own model.</p></div>
-        <input type="checkbox" class="sw" id="exprTags"></label>
-      <div id="cloneWrap" class="vrows">
-        <div class="f" title="Record the speaker at soundcheck so the translation speaks in their voice. One consenting speaker, quiet room.">
-          <div>Speaker’s own voice<p class="help">Record them at soundcheck so the translation speaks in their voice.</p></div>
-          <button type="button" id="cloneCapture" class="btn sm"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px;color:var(--gold)"><path d="M7 3c0 4.5 10 4.5 10 9s-10 4.5-10 9"/><path d="M17 3c0 4.5-10 4.5-10 9s10 4.5 10 9"/><path d="M8.5 5.5h7M8.5 18.5h7M10.5 12h3"/></svg><span>Capture</span></button></div>
-        <div class="nest" id="cloneNest" hidden>
-          <label class="f" id="cloneAccentWrap" title="Remove the speaker's native accent from the captured voice (ElevenLabs)."><div>Neutral accent<p class="help">On v4, try it off first.</p></div>
-            <input type="checkbox" class="sw" id="cloneAccent" checked></label>
-          <label class="f" id="cloneStrengthWrap" title="How hard to remove the accent. Stronger can sound less like the speaker."><span>Strength</span>
-            <select id="cloneStrength"><option value="light">light</option><option value="medium" selected>medium</option><option value="strong">strong</option></select></label>
-          <div class="btnrow"><span id="cloneMsgBox" class="stat"></span>
-            <button type="button" id="cloneTest" class="btn sm" title="Speak a test line in the captured voice, in the current target language.">Test</button>
-            <button type="button" id="cloneDel" class="btn sm" title="Delete this captured voice.">Delete</button></div>
-        </div>
-      </div>
-      <div id="printWrap" class="vrows" style="display:none">
-        <label class="f" id="matchWrap" title="Áron knows a speaker by his CAM++ voiceprint, made when his voice is captured, or with Learn while he speaks. It names him at the top of the page whenever he speaks. With this on, what he says is spoken in the voice chosen for him in the table below, and anyone else's in the voice picked above. It needs 12 s of his speech to be sure of him, and hands back as soon as someone else speaks, or after a song. The voiceprint model runs on this computer, and the table is kept here for the next service. Applies from the next line."><div>Voiceprint match<p class="help" id="matchHelp"></p></div>
-          <input type="checkbox" class="sw" id="voiceprintMatch"></label>
-        <div class="nest" id="printNest">
-          <table class="vptable" id="printTable">
-            <colgroup><col class="n"><col><col><col class="x"></colgroup>
-            <thead><tr><th scope="col">Speaker<small>CAM++ voiceprint</small></th><th scope="col">ElevenLabs voice</th>
-              <th scope="col">Soniox voice</th><th scope="col"><span class="sr">Forget</span></th></tr></thead>
-            <tbody id="printRows"></tbody>
-          </table>
-          <p class="help" id="printHelp">Each speaker is spoken in the voice of the Speech service in use; with none chosen, he is only named and the voice picked speaks.</p>
-          <div class="btnrow"><span id="printMsg" class="stat" aria-live="polite"></span>
-            <button type="button" id="printLearn" class="btn sm" title="Listen up to 30 s to one speaker, through the input chosen under Listen, and keep his voiceprint. It is named by the date and time until you type his name over it in the table. Áron need not be listening. One speaker at a time, no music. Stop ends it early.">Learn a speaker</button></div>
-        </div>
-      </div>
-      <div id="recWrap" class="vrows hide">
-        <label class="f" title="Keep every spoken clip so the service can be saved afterwards. Nothing leaves this machine."><div>Record speech<p class="help">Keep the spoken translation to save afterwards.</p></div>
-          <input type="checkbox" class="sw" id="rec"></label>
-        <div class="nest">
-          <label class="f" title="Save the recording to the recordings folder when the app closes."><span>Auto-save on exit</span>
-            <input type="checkbox" class="sw" id="recAuto"></label>
-          <div class="btnrow"><span id="recStat" class="stat" aria-live="polite"></span>
-            <button type="button" id="recSave" class="btn sm" title="Save what has been recorded so far; recording continues.">Save now</button>
-            <button type="button" id="recClear" class="btn sm" title="Discard the recording and start a fresh one.">Discard</button></div>
-        </div>
-      </div>
-    </div>
-  </section>
+  </div>
 </aside>
 
-<!-- onnxruntime-web, self-hosted in /vad (fully offline), runs the music detector. The page's
-     own script is ES modules under static/operator/: main.js imports the rest. -->
-<script src="/vad/ort.wasm.min.js"></script>
+<!-- The page's script is ES modules under static/operator/: main.js imports the rest. -->
 <script type="module" src="/static/operator/main.js"></script>
 </body>
 </html>

@@ -53,8 +53,8 @@ sees finalized caption text. The publish token stays server-side.
    CT_PUBLISH_URL=https://yourchurch.org/captions/publish.php
    CT_PUBLISH_TOKEN=<the same token as in config.php>
    ```
-   Restart the app. Each language's header beside the transcript then has a
-   **Website** switch (only when these are set). Turn it on to stream that
+   Restart the app. **Settings › Online** then has a table with **Text** and **Speech**
+   for each language (only when these are set). Turn Text on to stream that
    language; the choice is remembered.
 4. **Set the page heading** (optional) — `SITE_TITLE` in `config.php`, your
    church's name, say. (Editing `CHURCH_NAME` in `index.html` still works, but a
@@ -65,7 +65,7 @@ sees finalized caption text. The publish token stays server-side.
 
 ## Using it
 
-- Turn on **Website** for a language before or during a service. Each finalized
+- Turn on a language's **Text** (Settings › Online) before or during a service. Each finalized
   caption — and any hand-edit — appears on the viewer within ~1 second.
 - **Clear** in the app wipes the viewer wall too (and rolls the finished service
   into the archive — see below).
@@ -82,8 +82,8 @@ arriving, where the phone's browser allows it.
 
 ## Several languages (optional)
 
-When the website carries more than one language (each language's **Website** switch
-in Áron), every phone shows one language: the one its reader picks, remembered, at
+When the website carries more than one language (those with **Text** on in
+Settings › Online), every phone shows one language: the one its reader picks, remembered, at
 first the phone's own when the website has it. Set them in `config.php`:
 
 ```php
@@ -94,25 +94,32 @@ const SITE_SPEECH = 'en,es';      // these show Listen from the start
 
 - `SITE_LANGS` empty: the page offers the languages the service sends once it sends
   them (with three or more), and otherwise shows every caption, as it always has.
-- `SITE_SPEECH` should match the languages with **Speech on phones** on in Áron;
+- `SITE_SPEECH` should match the languages with **Speech** on in Settings › Online;
   a language left out still shows Listen once its audio comes.
-- While the reader's own language is being spoken, nothing comes for it, and the
-  page says so until another language is spoken.
+- While the reader's own language is being spoken, they read the speaker's own words, so they can
+  follow the whole service.
+- The page's own words (Listen, More languages, the notes) are in the reader's language, in 32
+  languages, and in English for the others.
+- A link opens the page in one language: `https://yourchurch.org/captions/?lang=es`. Good for a QR
+  code on the Spanish leaflet.
+- A reader may scroll back; the arrow at the bottom returns to the newest caption.
 
 ## Languages on request (optional)
 
 A visitor whose language the service does not have can ask for it from the page. Turn on
-**Settings › Wall › Languages on request** in Áron (off unless turned on). Then:
+**Settings › Online › Languages on request** in Áron (off unless turned on). Then:
 
 - The page shows **More languages** under its language buttons: every language Áron's Model
   can write (Soniox's 60 with *none, fast*; about 150 with a translation model), the phone's
-  own languages first, each named in its own language. It is there only while Áron is open
+  own languages first, each named in its own language. The phone's own language has a dashed button
+  of its own beside the others: one tap asks for it. The menu is there only while Áron is open
   and taking requests, and while the service has room (five languages at most).
 - The reader picks one. The page says it has been asked for, and goes on showing what it
   showed. In Áron the request appears under the language tags with the number of phones
   asking, within about five seconds.
-- The operator clicks it: the language joins the service with its captions on the website,
-  and its speech where the other languages have **Speech on phones**. Every phone that asked
+- The operator clicks it: the language joins the service with its captions on the website (on no
+  projector and no output, until the operator puts it there),
+  and its speech where the other languages have **Speech**. Every phone that asked
   turns to it within a few seconds; its captions begin from there. The **×** on the request
   turns it down: the page says the language is not part of this service, and it is not
   offered again until **Clear**.
@@ -159,7 +166,8 @@ captions and any clips — is rolled into `archive/<YYYY-MM-DD_HHMM>/`
 The archive is **not publicly listed**: `archive.php`/`session.php` require the
 key, and `.htaccess` denies direct access to the stored files (they're served only
 through `session.php`). The newest **`KEEP_SESSIONS`** services (default 20) are
-kept; older ones are pruned automatically on Clear. A service is archived only
+kept; older ones are pruned automatically on Clear. A service in several languages is read back one
+language at a time, or all together. A service is archived only
 when Clear is pressed, so press Clear at the end of each service.
 
 ## Notes & security
