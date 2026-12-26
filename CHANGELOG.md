@@ -1,5 +1,260 @@
 # Changelog
 
+## [v3.2.0-alpha.4] — 2026-12-25
+
+> **Development build** (pre-release). It replaces v3.2.0-alpha.3. Get `aron-3.2.0-alpha.4.exe` for Windows, or for
+> Linux `aron-3.2.0-alpha.4-linux-x86_64.tar.gz` (on a Raspberry Pi, `-arm64`).
+>
+> **New, in short**
+> - You choose where each language goes: which projectors, the phones, which audio output. Its tag shows where it
+>   gets to, and a ⚠ where it is paid for and nobody gets it.
+> - A row of the transcript is one sentence of the voice, beside exactly the words it translates.
+> - The top of the page shows only the services in use. Settings has tabs, and says less.
+> - With the Decision Router on, stray full stops are taken out of the captions.
+> - The website's page speaks 32 languages, and its readers can scroll back.
+>
+> **When you update**
+> - Put the new file in the old one's folder: keys, settings and recordings are there.
+> - The file has a new name. Make its shortcut again, allow it through the firewall again (with `CT_LAN=1`), and for
+>   a scheduled start run `aron-schedule.ps1` once more.
+> - A third and a fourth language have a projector window of their own: press **Project** for it.
+> - Keyboard shortcuts are off until you turn them on, in Settings › Mic.
+> - Upload `web/captions` again (`web-captions.zip`).
+
+### Added
+- **Three tables say where each language goes**, in Settings.
+  - **Projector.** Every projector is a window with a port of its own: `5000`, and **+ 5001** adds the next, five at
+    most. The **+** beside a port gives it a language, two at most, and two take turns: the one that is not being
+    spoken shows. Nothing is stacked on a projector any more, and there is no main one. **Project** opens the window,
+    or asks which. Another computer opens it by its address, once `CT_LAN=1` is in `.env`; Settings shows it.
+    ProPresenter has a row of its own.
+  - **Online.** Text and speech for phones, language by language.
+  - **Voice.** The output each language is spoken on, out of all that this computer has: an audio interface with
+    several outputs shows a line for each, and **▶** plays two notes there. Two languages on two outputs are spoken
+    **at the same time**, each at a pace of its own; on one output they take turns. *Default* names the device it
+    stands for.
+
+  What was set before is carried over: the first two languages of the old wall are at port 5000 and the next two at
+  5001 (**press Project for it**), and the output that the voice had is every language's, as soon as it is plugged
+  in. `/projector?band=2` is no longer known: that language has a port now. `/projector?lang=es` works as before.
+- **Every language's tag shows where it goes.** Three glyphs (a projector, the phones, an output) light up while the
+  language gets there: the window is open, the website answers, Speak is on and the output is plugged in. The tags
+  are flatter for it, a line each, so that the glyphs are large and stand in columns. **A ⚠ means that it is
+  translated or spoken, and paid for, and nobody gets it**, and says why.
+- **The recording keeps two languages apart** that were spoken at the same time: `audio-en.mp3`, `audio-es.mp3`, each
+  with its subtitles.
+- **Readers of the language being spoken see the speaker's own words**, on their phones and on a page of that
+  language alone (`/projector?lang=es`), where the others get a translation. Their page used to stand still until
+  another language was spoken. Somebody who cannot hear can follow the whole service, and it costs nothing. The
+  projectors do not show them.
+- **The website's page speaks its reader's language.** Listen, More languages and the notes are in 32
+  languages, by what the reader picked or the phone is set to. The phone's own language, when the service
+  does not have it, has a dashed button of its own: one tap asks for it. A link can open the page in one
+  language (`…/captions/?lang=es`), for a QR code on a leaflet. A reader can scroll back, which was
+  impossible, and an arrow returns to the newest caption. Upload `web/captions` again for these.
+- **The language menu opens ready to type.** It finds a language by its name in English, by its own name
+  (Español, Українська) or its code, without accents, the nearest first; Enter takes it. The languages
+  used here before are above the list, one click each.
+- **The light says when the Decision Router's checks are not answered**: a key OpenAI refuses, an account
+  with no credit left, or no answer three times in a row, with what to do about it. The captions went on
+  as Soniox translates them, and nothing showed that they were no longer checked. It says the same where
+  the translator fails on the lines the Router sends it.
+- **The voice's sound check speaks 17 languages**, in place of three.
+- **gpt-6.2-sol in the Model menu**, on the fast and the standard tier. On 40 real lines of a
+  service, in turn with the others, a caption took 0.48 s on the fast tier (gpt-6-sol 0.40,
+  gpt-6.1-terra 0.49) and cost 29% less than gpt-6-sol's, since OpenAI charges half as much
+  for the part of the prompt it remembers. It knew 118 of 136 Romanian idioms, gpt-6-sol 112
+  in the same run, and both repaired 21 of 22 planted mis-hears. It cannot be told not to
+  reason; at its lowest setting it reasoned over none of 64 captions. It offers the 29 launch
+  languages until it has been measured on the others
+  (`validation/results/2026-12-23-gpt-6.2-sol/`).
+- **Stray full stops are taken out** while the Decision Router is on. Soniox ends a sentence
+  wherever the preacher pauses, so one is often cut in two ("Let us do this. With all our
+  hearts,"). Every caption still goes up at once. Then gpt-6-luna looks at how it joins the one
+  before, and where she doubts the mark gpt-6.2-sol decides: a comma, no mark, or it stays. A
+  quotation closed at a pause is closed where the quoted words end. Only marks and first letters
+  ever change: on the wall and the website, in the transcript and the session record, and in what
+  the translator is told was said. Half of the changes come within 2 seconds of the caption,
+  nine in ten within 4. On three recordings it had not met, a blind judge (a language model that
+  saw only the two texts) preferred 94 of the 106 passages it changed and found 8 worse; real
+  mistakes in them went from 87 to 8 (`validation/results/2026-12-23-caption-joins/`). It does so in
+  every language Soniox writes, with that language's own marks («…», 。, ।, ؟), but Thai, which is
+  written without full stops. In the other languages, on three sermons, the judges preferred 802
+  of 878 passages and found 33 worse, and real mistakes went from 782 to 33
+  (`validation/results/2026-12-24-joins-every-language/`). About $0.25–0.40 an hour in English and
+  Romanian, $0.50–0.80 in the others. The voice says the clip as it was, and ProPresenter keeps the
+  text it was sent. There is no new setting: it comes with the Decision Router, whichever Model is
+  picked. `CT_JOIN_JUDGE=off` in `.env` turns it off, and `log` only notes what it would do.
+- **The wall begins a new line where the language changes**, so two languages never share one. Arabic,
+  Hebrew, Persian, Urdu and the others that are read from the right are now set from the right, on the
+  wall, in the operator's list and in the downloaded transcript. They used to begin at the left, with
+  the full stop at the wrong end.
+
+### Changed
+- **The chips at the top are the services whose keys are in use**, and nothing else: Soniox, OpenAI, Anthropic, Google,
+  xAI, ElevenLabs. A service that does two things is one chip; one that is asked only now and then is there while it is.
+  Each has its light, amber or red too when its key is refused, and its tooltip says what it does and how long that
+  takes. The spend is a plain figure beside them. The microphone, the projectors and the website have left the top: the
+  languages' tags, the line under the buttons and the light beside the name say how they are. That line also names the
+  speaker whose own voice is speaking (Voiceprint match), and the light says when a Gate's detector has gone silent.
+- **Start and Stop stand over the languages' tags**, exactly as wide.
+- **A row of the transcript is a packet of the voice**: what it says in one breath, a sentence as a rule. Captions
+  used to have a row each, two or three to a sentence. ♪ stands at the row being said, and ▶ says that row again. A
+  language that is not spoken has the same kind of rows. Words that still wait for their translation are a little dim.
+- **The program is named for its version**: `aron-3.2.0-alpha.4.exe`, where it was `church-translate.exe`, so a
+  folder, a list of downloads or a Windows warning says which one it is. For Linux it is
+  `aron-3.2.0-alpha.4-linux-x86_64.tar.gz` (or `-arm64`), which holds `aron`, and the Windows zip is
+  `aron-3.2.0-alpha.4-windows.zip`. Put the new file in the old one's folder: your keys, settings and recordings
+  are there. **Three things on a computer know the program by its file's name:** a desktop shortcut, the
+  Windows firewall's permission (needed with `CT_LAN=1` only) and a scheduled start. All three carry on if
+  the new file is given the old one's name and place, for Áron does not read its own name. Otherwise make
+  the shortcut again, allow Áron again, and run `aron-schedule.ps1` once more: the task it made before
+  looks for `church-translate*.exe` alone, and would go on starting the old version.
+- The black window calls the program Áron, no longer Church Translate.
+- **Keyboard shortcuts are off unless you turn them on** (Settings › Mic › Keyboard
+  shortcuts). Space (start and stop listening), 1, 2 and 3 (Mic on, mute, back to Auto), W
+  (clear the wall), H and A (the downloads) acted on any key that reached the page, and the
+  page shares its keyboard with whatever else runs the service: a KVM switch's hotkey
+  (Scroll Lock, Scroll Lock, 2) muted the Mic by hand and took it off Auto at every switch
+  (2026-12-20), and a presenter remote or a control deck can send the others. **If you use
+  the keys, switch them on once**; the setting is kept. While they are off no tip names a
+  key, and the session record lists the switch with the other settings. Esc still closes a
+  panel.
+- With the shortcuts on, a 1, 2 or 3 that comes within 2 s of Scroll Lock, Ctrl, Shift or Alt
+  pressed alone is taken for a KVM switch's hotkey: it is ignored, and the log says so.
+- **The projector's wallpaper and dark strip are set in `.env`**, and have left Settings:
+  `CT_PROJECTOR_WALLPAPER=wallpaper.jpg` (a picture beside `.env`, or its path) and
+  `CT_PROJECTOR_STRIP=1`. A picture that cannot be shown is named, with why, by the light beside
+  Áron's name. One chosen in Settings with an earlier 3.2.0 alpha is no longer shown. It is still in the
+  recordings folder, as `projector-wallpaper`: give `.env` its path.
+- **Settings is in tabs.** The one Settings button opens the same drawer, a little wider, with seven
+  tabs down its side: **Mic**, **Speech-to-text** (Pace, the extra ears), **Translator**
+  (the Model, the Decision Router), **Voice**, **Projector** (with ProPresenter and the Attendant),
+  **Online** (the website, languages on request, YouTube) and **Diagnostics**. Every setting is there as
+  before. It opens at the tab last used, and the readouts under the ribbon open theirs. Diagnostics used
+  to be a panel under the transcript; its button at the top right now opens its tab.
+- **Settings says less.** A setting has a few words where it needs them: what it gains, what it costs, or when to
+  use it. How each one works, with the numbers, is in the README (*Settings, in detail*). **Speech-to-text**
+  names what hears, Soniox v6 with the language detected by itself, though there is nothing to choose there.
+  *Speaker's own voice* is called **Voice cloning**, the microphone's menu **Input**, and **When behind** offers
+  *Summarize*, *Drop filler* and *Drop at 30 s late*, the same three as before.
+- **A language has no settings of its own any more.** What they held is in the three tables, always on (its readers see
+  the speaker's own words), or the × on its tag.
+- **A microphone or an output that was picked is waited for while it is unplugged.** The light turns red
+  and names it, the captions pause or the voice falls silent, and they go on by themselves once it is
+  plugged in again, at another USB port too. Nothing else takes its place, not even a second sound card
+  of the same make: the voice would come out of the wrong loudspeaker. With the default microphone
+  picked, the service goes on with whichever one the computer has now, and the light names that one.
+  Until now the menu went back to the default by itself, and an unplugged microphone was silence with no
+  word about it.
+- **A scheduled start waits for its microphone.** With the mixer not switched on yet the service starts
+  by itself once it is, for up to two hours.
+- **The music, prayer and voiceprint detectors run in the server**, not in the operator's page. A
+  slow or hidden browser window no longer holds them up, and the page has 43 MB less to load. They
+  hear the same: over three hours of recordings no reading was judged differently. They take about
+  a twentieth of one core of a Raspberry Pi 5 (twice that with a voiceprint kept) and 80 MB of
+  memory, and need nothing new installed: the two models run on numpy
+  (`validation/results/2026-12-24-detectors-on-the-server/`).
+- **The server decides when the voice says each sentence** (`aron/pace.py`): how long it waits, how
+  fast it reads, and what it leaves out when it has fallen too far behind. The operator's page asks as
+  its voice comes to a sentence, and plays what it is told. The rules are the same ones: over 900,000
+  moments of invented services the old code and the new never decided differently, and two replayed
+  services were spoken alike, piece for piece (`validation/results/2026-12-24-voice-pace-on-the-server/`).
+
+### Removed
+- **Several languages at once on one projector**, one above the other, and the *Screen*, *Website* and *Phones* switches
+  over a language's column that 3.2.0's alphas had: see the three tables.
+- **Soniox stt-rt-v5.** Soniox has deprecated it and answers its requests with stt-rt-v6 from 1 February
+  2027. v6 is now the only recognizer and the default (it was v5 for anyone who had not picked one). With
+  one choice Settings names the recognizer in place of a menu, and a saved pick of v5 opens as v6. v6 mis-hears
+  less and shows each word about 0.35 s later (`validation/results/2026-11-03-soniox-v6/`). If
+  `.env` sets `CT_SONIOX_MODEL`, delete the line.
+
+### Fixed
+- **Beside a translation stand the words it translates, and no others.** With three languages or more, one caption in
+  eight had words of the row above or below. Each language has a Soniox stream of its own that cuts the speaker's
+  sentences in its own places, and all of them were lined up with one set of rows. A caption now notes when its words
+  were said, and the rows follow the language you look at. In 303 rows of two replayed services none has a word that
+  belongs to another. A translator that took several rows in one call left the later ones empty: they are one row now.
+  The session record's page puts the rows that share a caption on one line. The wall, the phones and the voice were
+  right all along.
+- **Clear empties the transcript in every window.** A second operator's window kept the rows from before it.
+- The glyphs on Start and Stop have the button's colour. They were pale in the dark theme.
+- **A language a phone asked for no longer appears on the room's screen.** The operator's click, or *Add them
+  without asking* with nobody's, put it on the wall in front of everyone, for one reader. It goes to the
+  website alone now, until you put it on a projector. The voice in the room does not take it up either.
+- **Browsers leave the captions alone.** One that translates pages by itself put the website's captions
+  through a second translation. The phone page, the projector and the archive now ask not to be translated.
+- **The archive shows the whole service.** It had the last 200 lines, a few minutes of a service in three
+  languages, all of them mixed. It reads the full log now, one language at a time or all together.
+- **A sentence could be missing from the Original** while several languages were translated, and its words stood in the
+  row before. A caption can leave before Soniox is sure of its last words. Where the stream that supplies the
+  Original was slower to confirm them than another one was to finish the next sentence, that sentence was taken
+  for the words still owed. It was missing from the transcript, and for those who read the language being spoken.
+- **The mic → wall figure and the Music/Speech sign no longer stand still** for the rest of a service in several
+  languages. One second's reading could fail, when a projector drew the second language by a clock a little ahead
+  of Áron's, and none was taken after it. The captions, the voice and the Gates went on.
+- **A language taken away by mistake and put back is as it was.** It came back with its website captions
+  and its speech for phones off, and everyone reading it on a phone was left with nothing, without a word
+  about it on the operator's page. It is remembered now, also after Áron was closed. A language that is new
+  to the service goes to the website where another one does already, and its speech too.
+- **The operator's page no longer grows as the service goes on.** After an hour it was dozens of screens
+  long, so scrolling back through the captions took Stop, Mic and the language tags out of sight. The
+  captions scroll in their own panel now, and everything else stays where it is.
+- **Soniox's voice speaks with `.env.example` copied as it is.** The file left `CT_SX_TTS_MODEL` and
+  `CT_SX_VOICE` empty, and Áron took an empty line for a model and a voice without a name: Soniox refused
+  every sentence ("Missing required field: model"). An empty line now means the default (tts-rt-v2,
+  Adrian), in a `.env` made from the earlier file too, and the example names the model.
+- **A misspelled recognizer in `.env` became the default.** On 2026-11-29 `CT_SONIOX_MODEL` read
+  `stt-vt-6`: it was the server's default and a third Recognizer entry, and a page with no pick
+  saved would have opened Soniox on a model that does not exist. A name that is not a Soniox
+  realtime model (`stt-rt-…`), or names v5, is now set aside: Áron hears with v6, and the
+  health light and the console name the line to fix.
+- **The voice knows where a sentence ends in Hindi, Bengali, Punjabi and Urdu.** It did not take their
+  full stop for one, so it read on across it until time ran out: 6 minutes of a sermon in Hindi were cut
+  into 18 pieces of up to 118 words, and are now 63. The same for a question in Arabic, Persian or Urdu,
+  and for a sentence that ends a French quotation. The released versions have this fault too.
+- **Slovenian quotations are closed.** Soniox writes them »…«, the other way round, and the closing mark
+  went up as an opening one. Arabic, Belarusian, Kazakh and Persian keep the « » Soniox writes, instead
+  of English marks.
+- **An event no longer waits for the one before it.** What the server tells its pages (a caption, the
+  wall, the lights) goes out at once. The socket used to hold a message back until the page had
+  acknowledged the last: over two minutes of a replayed service, on one computer, one caption in
+  eleven came 40 ms late. Now none is more than 11 ms on its way.
+- **The voice is heard when its first sentence comes while Áron's window is behind another one.** A
+  browser opens no sound in a window that is covered or on a locked screen, and the voice stayed silent
+  until the window had been in front. Its sound is opened at Start now.
+- **A page loaded again in the middle of a service goes on with it**, its microphone and its voice, also
+  with a second Áron window open. That one used to take them over.
+- **A media key or a headset's button no longer silences the voice** for the rest of the service. In
+  Firefox, which plays it a sentence at a time, neither does an output unplugged in the middle of one.
+- **The voice goes back to the computer's usual output** when that is picked again after another one. It
+  stayed on the other until the page was loaded again.
+- **Stop stays Stop when it is pressed while the link to the server is down.** The service started again
+  by itself once the link was back.
+- **When another window takes the service over, the first one is silent at once.** Both used to speak,
+  for up to ten seconds.
+- **Correcting a caption whose first line has left the wall no longer moves the wall.** Every line
+  dropped by one and came back up.
+- **A guest's first line is on the wall in both languages.** Where a third language is spoken, the line
+  in the second one could come a moment before the wall had a place for it, and was lost there.
+- The wall stays as it is at Stop. With two languages, the 3.2.0 alphas took its top line away and put a
+  language tag beside the rest.
+- **Closing the terminal Áron runs in no longer loses the voice's recording** (Linux and macOS). It is
+  written first, as after Ctrl+C.
+- The server's window no longer says "no tag in 2.5 s: speaking without one" at every sentence while
+  Expression tags are off. No tag was asked for then, and nothing waited.
+- **A model's answer that runs far past what was said is cut with the Decision Router off, too.** Along
+  with a line the translator gets notes, and twice in the autumn gpt-6.1-terra copied the Router's
+  onto the wall. A line the Router sends on has been guarded since; where the Model writes every line,
+  an answer of any length still went up. Nothing was seen to do it there (0 of 336 lines), and 5,566
+  captions of real services pass the new guard untouched.
+- **Áron closed and started again at once no longer takes itself for a second one.** For up to 20 seconds
+  the light said that another Áron was running on this computer, and Start asked whether to go on.
+- The light no longer blames the network where Soniox refuses the key or the account has run out. It says
+  where to look.
+- The **Auto** button beside Mic shows only while a Gate is on. It was always there.
+
 ## [v3.2.0-alpha.3] — 2026-12-19
 
 > **Development build** (pre-release): the multi-language work before it reaches `master`,
@@ -814,8 +1069,8 @@ in the operator page.
   their full stop within 12 s of his first word, against 63% (33%) within 6 s. On two
   minutes of the 29 March sermon: 5 clips of 20 end without a full stop (11 of 26 at
   6 s), and none has to be read faster to catch up (47 s of it at 6 s). Waiting for
-  the next comma instead kept 2 more sentences whole but read 30 s faster; Jo chose
-  on time. A page that sends no due time keeps the old rule. The rest of a sentence cut
+  the next comma instead kept 2 more sentences whole but read 30 s faster, so the
+  clip goes on time. A page that sends no due time keeps the old rule. The rest of a sentence cut
   at a comma follows straight on, instead of waiting for its own moment, when it is
   ready while the voice still speaks or within 1.5 s of it falling silent: the pauses
   of 0.4-3.7 s in the middle of those sentences fell to 0-0.4 s, still 12 s behind.
@@ -1556,7 +1811,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
 - **The parser no longer cuts English after "the", "of", "my", "will"…** The
   classifier's vocabulary is Romanian, and it learned to hold off after de, la,
   pe, o, un, but not after their English counterparts. On an English sermon
-  (Francis Chan, 15 min, every cut hand-graded) Moderato and Lento cut clean
+  (15 min, every cut hand-graded) Moderato and Lento cut clean
   only 89.8% and 91.2% ("on my | face", "you will | stretch") against ~97% on
   Romanian. It now never cuts at an unmarked gap after a `NO_END` word or an
   English auxiliary, modal, subject pronoun, "that" or "this": Pronto /
@@ -1569,7 +1824,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
   alone (the Pace rule, no classifier), for a speaker Soniox punctuates well.
   English sermon, hand-graded: every cut clean, 8 words a piece, 1.86 / 4.36 s
   to the translator (classifier Pronto 99.1% with the fix above, 7 words,
-  1.74 / 3.99 s). Roman: 96.7% clean, 7 words, 1.59 / 3.37 s, the same as
+  1.74 / 3.99 s). Romanian: 96.7% clean, 7 words, 1.59 / 3.37 s, the same as
   Pronto. On a speaker Soniox leaves unpunctuated, pieces run long (up to 24
   words). A saved Pace moves one stop to the right, so it stays the same stop.
 
@@ -1909,7 +2164,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
   gets a full stop; the transcriber's false stops are still dropped, and the
   segment's end is still left open unless plainly finished. On the second sermon the
   wall's p90 sentence drops from 74 to 55 words with no rise in false stops;
-  Brie is unchanged; no added latency. Quotations are closed where the quoted
+  The first is unchanged; no added latency. Quotations are closed where the quoted
   words end. A separate LLM punctuation pass on Soniox's stream was tested
   and not used: accurate, but 3+ s later than Soniox's own periods. Details:
   `validation/results/2026-10-01-punctuation/`.
@@ -1934,7 +2189,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
 - **Cut rule: Soniox segments + classifier** (experimental). The later of
   Default's cut and a Soniox segment end, keeping a Soniox end only where the
   source shows a mark or the classifier rates the gap >= 0.3. Replayed at Pronto
-  through the page's code: Roman 1.33 / 2.67 s median / p90 at 95.7% clean
+  through the page's code: 1.33 / 2.67 s median / p90 at 95.7% clean
   (Default 1.45 / 3.07 s, 96.8%; Soniox segments 1.30 / 2.39 s, 92.2%); the second sermon,
   whom Soniox barely punctuates, 2.22 / 4.87 s (Default 3.17 / 6.53 s; Soniox
   segments 1.44 / 3.01 s at about Default's quality, hand labels +-12 pt).
@@ -2003,7 +2258,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
 
 ### Changed
 - **v4 Turbo is the default ElevenLabs model** (was v2), in the page and for
-  `CT_EL_TTS_MODEL`. Two minutes of the Roman sermon run through the whole app
+  `CT_EL_TTS_MODEL`. Two minutes of a sermon run through the whole app
   (Soniox, Haiku, ElevenLabs; 33 identical sentences per model): speech reached
   the browser a median 1.03 s after dispatch against v2's 1.90 s (p90 1.39 vs
   2.31 s; v4 1.54 / 1.98 s), at half v2's price (a seventh until 12 Oct). It
@@ -2160,7 +2415,7 @@ a release and brings the documentation (README, QUICKSTART) in line with it.
   case. On the display side one rule, nothing inferred: a caption that starts
   with a lower-case letter continues the sentence, so the previous caption's
   plain full stop is removed (its own column, the projector, the website).
-  Measured with GPT-5.2 on the Brie sermon (`validation/scripts/seam_probe.py`):
+  Measured with GPT-5.2 on a Romanian sermon (`validation/scripts/seam_probe.py`):
   a full stop followed by a lower-case start is 0.4% of seams; the commoner
   flaw is a capital after a caption left open.
 - **An experimental Cut rule menu** beside Pace (defaults to "Pace": nothing
