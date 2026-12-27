@@ -47,13 +47,11 @@ CT_PROJECTOR_LEFT_PX = _pp_int_env("CT_PROJECTOR_LEFT_PX", 0, 0, 4000)
 CT_PROJECTOR_RIGHT_PX = _pp_int_env("CT_PROJECTOR_RIGHT_PX", 0, 0, 4000)
 # Projector reveal scope + pacing. LINES is the rolling window: how many lines
 # stay on the wall, the previous ones kept above the reading line until they scroll
-# off the top. DWELL_MS holds each line a beat before it scrolls up, so a large
-# paragraph does not fly past too fast to read (0 = off). LATEST_ONLY=1 instead
-# keeps ONLY the message being read, retiring earlier sentences -- off by default
-# because retiring a short previous sentence mid-line makes the next one jump left.
+# off the top. LATEST_ONLY=1 instead keeps ONLY the message being read, retiring
+# earlier sentences -- off by default because retiring a short previous sentence
+# mid-line makes the next one jump left.
 CT_PROJECTOR_LATEST_ONLY = _pp_int_env("CT_PROJECTOR_LATEST_ONLY", 0, 0, 1)
 CT_PROJECTOR_LINES = _pp_int_env("CT_PROJECTOR_LINES", 3, 1, 12)
-CT_PROJECTOR_DWELL_MS = _pp_int_env("CT_PROJECTOR_DWELL_MS", 1000, 0, 10000)
 # How long a caption stays servable, in seconds. The store used to keep its last
 # 40 segments until Clear, so a projector switched on at the start of the service
 # opened on the sound check from twenty minutes earlier, and one opened after a
@@ -219,18 +217,18 @@ class Wall:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
                 raise ValueError(k)
             return int(max(lo, min(hi, v)))
-        p = {"wps": num("wps", 0, 1000, 0), "dwell": num("dwell", 0, 10000, 0),
-             "highlight": num("highlight", 1, 12, 12), "lines": num("lines", 1, 12, self._lines),
-             "font": num("font", 30, 300, 100)}
+        p = {"wps": num("wps", 0, 1000, 0), "highlight": num("highlight", 1, 12, 12),
+             "lines": num("lines", 1, 12, self._lines), "font": num("font", 30, 300, 100)}
         pic = a.get("wallpaper")
         if pic is not None:          # the picture behind the captions (aron/wallpaper.py): its id, "" for none
             if not isinstance(pic, str) or len(pic) > 16 or not all(c in "0123456789abcdef" for c in pic):
                 raise ValueError("wallpaper")
             p["wallpaper"] = pic
-        if a.get("strip") is not None:   # the dark band behind the captions, opt-in
-            if not isinstance(a["strip"], bool):
-                raise ValueError("strip")
-            p["strip"] = a["strip"]
+        for k in ("strip", "mark_waits"):      # the dark band behind the captions, opt-in; a caption's last mark is not
+            if a.get(k) is not None:           # seen before the next words come, which may change it (aron/pipeline/joins.py)
+                if not isinstance(a[k], bool):
+                    raise ValueError(k)
+                p[k] = a[k]
         with self._lock:
             if p == self.pace:
                 return

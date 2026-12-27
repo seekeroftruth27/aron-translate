@@ -171,7 +171,8 @@ QIN_Q = {"type": "predicate", "name": "qin", "instructions":
 QUOTE_IN_BAR = 0.3
 
 _SES = outbound.session()
-_POOL = cf.ThreadPoolExecutor(8)
+_POOL = cf.ThreadPoolExecutor(18)                       # three questions a packet, and up to five languages at once
+submit = _POOL.submit
 
 
 # `ro` and `en` are the spoken line and its caption, whatever their languages (the

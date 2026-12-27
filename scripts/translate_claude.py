@@ -194,13 +194,125 @@ FLAGGED_WHY = {
 CLUE_NOTE_HEAD = "About the next segment only (never part of a caption):\n"
 
 
+# ---- the mark before a line ------------------------------------------------------
+# With the Decision Router on, the Model writes a doubtful line AND the mark that belongs
+# before it, in one reply: ",⟫ when the circumstances in our lives". Nobody knows whether a
+# full stop is right before the next words are there, and Soniox sets one wherever the
+# preacher pauses. A model that writes the line sees how the sentence goes on, and words the
+# line to fit the mark; asked for the mark alone, after the fact, it did worse
+# (validation/results/2026-12-26-the-mark-first: 83 wrong marks of 1,884 against 102).
+#
+# The rule (MARK_RULE) takes the place of the prompt's STITCH paragraph, so it is in the part
+# that is cached. The note (MARK_NOTE) goes with each line: it says how the text on the screen
+# ends, and that the mark there is only a guess. Without it a model keeps its own last mark
+# (28 of 61 stray full stops mended, against 50 with it). The wordings are the ones measured;
+# change them and measure again (~/projects/aron-lab/marks: gold.py scores a run for nothing).
+MARK_END = "⟫"                                           # as CAPTION_MARK: the reply's two parts have it between them
+_ONE_SENTENCE = ("(a purpose, a relative clause, a comparison, one more item of a list, a phrase of place, time or manner, a "
+                 "second verb that shares the subject)")
+_ITS_OWN = ("a sentence of its own, finished here or in captions still to come (a statement, a question, a command, a prayer, "
+            "a short answer, an exclamation, words that introduce a quotation). And, But, Or, So or Because may begin one")
+MARK_RULE = (
+    "STITCH THE CAPTIONS TOGETHER, THE MARK FIRST. Your captions are shown one after another as a single running text, and the "
+    "replies above are that text so far. The mark at the end of the last one is only a guess, made before anyone knew how the "
+    "text goes on: the transcriber ends a sentence wherever the speaker pauses, now and then in the middle of one, and closes a "
+    "quotation there too. You know now. So a reply has two parts with ⟫ between them. First comes the mark that belongs between "
+    "the last word on the screen and the first word of your translation, as a careful book editor would print it, one who keeps "
+    "the speaker's own short sentences; then ⟫; then the translation:\n"
+    "- .⟫ (or ?⟫ or !⟫) when this message begins " + _ITS_OWN + ".\n"
+    "- ,⟫ when it is the rest of the same sentence, set off by a comma (or :⟫ where it is what the words on the screen announce).\n"
+    "- ⟫ with nothing before it when it runs straight on from the last word, or when nothing is on the screen yet.\n"
+    "- Where a quotation is open on the screen, or was closed at its last word: if the quoted words do end there, their closing "
+    "mark comes before ⟫ too, printed the target language's way (.”⟫ or ,”⟫ or ”⟫); if this message is still the quoted words "
+    "(the next words of the same verse or poem, or the same person still speaking), leave the closing mark out (.⟫ or ,⟫ or ⟫) "
+    "and put it where they do end.\n"
+    "It is one sentence when this message could not begin one in good prose " + _ONE_SENTENCE + ", or when the sentence on the "
+    "screen is not whole without it. Then word the translation as the rest of that sentence and start it in lower case (unless "
+    "the target language always capitalises the word — a name, God, English \"I\", a German noun). If you are not sure, leave the "
+    "mark that is there.")
+MARK_NOTE = (
+    "THE MARK BEFORE THIS SEGMENT. The text on the screen ends: {text}\n"
+    "The mark at its end{now} is only the recogniser's guess, made before anyone knew how the text goes on. You know now. Begin "
+    "with the mark that belongs there, then ⟫, then the translation of the segment.")
+MARK_QUOTE = (
+    "\nThe screen ends in a quotation. Where the quoted words end there, its closing mark comes before ⟫ too, as {T} prints it "
+    "(.”⟫ or ”.⟫ or ,”⟫ or ”⟫); where the segment is still the quoted words (the next words of the same verse or poem, or the "
+    "same person still speaking), leave the closing mark out (.⟫ or ,⟫ or ⟫) and put it where they do end.")
+# There a comma stands before a clause that hangs on another, however straight the sentence runs on. Told nothing of
+# it, Sol took 10 of 68 out in German and Hungarian; told, 2 of 69.
+MARK_CLAUSES = " {T} sets a comma before every subordinate clause, so one stands there too."
+_CLAUSES = set("de hu ru uk be pl cs sk bg mk sl hr sr bs fi et lv lt".split())
+# These close a sentence with the form of its verb, and a translation does so where the speech runs on.
+MARK_PRINTED = (" Go by the {T} text as it is printed: where the text on the screen and your line are each a whole sentence in {T}, "
+                "a full stop belongs between them, even where the speaker's sentence runs on.")
+_PRINTED = {"ja", "ko", "tr"}
+_STITCH = re.compile(r"^STITCH THE CAPTIONS TOGETHER\..*$", re.M)
+_ONLY, _ONLY_MARKED = "OUTPUT: Reply with ONLY the translation —", "OUTPUT: Reply with ONLY the mark before it, ⟫ and the translation —"
+
+
+def before_line(draft):
+    """What the Router says of the screen a line follows: {"text": the sentence on it, "mark": the marks
+    at its end, "quote": a quotation is open, or closes, there}. None: the line stands by itself."""
+    before = draft.get("before") if isinstance(draft, dict) else None
+    return before if isinstance(before, dict) and (before.get("text") or "").strip() else None
+
+
+def _named(codes):
+    return {LANGUAGES[c] for c in codes if c in LANGUAGES}
+
+
+def mark_note(before, tag):
+    """The note about the mark before the current line."""
+    mark, T = (before.get("mark") or "").strip(), tag.strip("→: ")
+    return (MARK_NOTE.format(text=before["text"].strip(), now=f" now ({mark})" if mark else " (there is none now)")
+            + (MARK_CLAUSES if T in _named(_CLAUSES) else MARK_PRINTED if T in _named(_PRINTED) else "").format(T=T)
+            + (MARK_QUOTE.format(T=T) if before.get("quote") else ""))
+
+
+class MarkBefore:
+    """Takes the mark that a model set before its line off its reply as it streams. `mark`: as the model wrote
+    it, "" for none; None where the reply does not say (it begins with words: all of it is the line)."""
+    _MARKS = re.compile(r"[\s.,;:!?…。，、！？；：؟،؛।۔”“„»«」「』『\"'’‘‹›–—-]*")
+    LONGEST = 12
+    _NOISE = {0xFFFD: None, 0xAD: None}                  # one reply in 9,000: a broken character before the ⟫, a soft hyphen before the last mark
+
+    def __init__(self):
+        self.mark, self._held, self._over, self._begun = None, "", False, False
+
+    def feed(self, chunk):
+        chunk = chunk.translate(self._NOISE)
+        if self._over:
+            return self._line(chunk)
+        self._held += chunk
+        head, found, line = self._held.partition(MARK_END)
+        if self._MARKS.fullmatch(head) and len(head) <= self.LONGEST:
+            if not found:
+                return ""                                # it may still come
+            self.mark, self._held = "".join(head.split()), line
+        return self.flush()
+
+    def flush(self):
+        """The rest of the reply, or all of it where no mark came."""
+        self._over, line, self._held = True, self._held, ""
+        return self._line(line)
+
+    def _line(self, text):
+        text = text.replace(MARK_END, "")
+        text = text if self._begun else text.lstrip()
+        self._begun = self._begun or bool(text)
+        return text
+
+
 def chat_turns(tag, text, draft=None):
-    """The chat messages that close a request: the user turn, and for a Router
-    clue a system message before it carrying the clue (see above)."""
+    """The chat messages that close a request: the user turn, and for a line of the
+    Router's a system message before it with the clue (see above), and one about the
+    mark that belongs before the line."""
     if isinstance(draft, dict) and (draft.get("en") or "").strip():
         rule = FLAGGED_RULE.format(en=draft["en"].strip(),
                                    why=FLAGGED_WHY.get(draft.get("why"), FLAGGED_WHY["translation"]))
+        before = before_line(draft)
         return [{"role": "system", "content": CLUE_NOTE_HEAD + rule},
+                *([{"role": "system", "content": mark_note(before, tag)}] if before else []),
                 {"role": "user", "content": f"{tag} {text}"}]
     return [{"role": "user", "content": anchored_turn(tag, text, draft)}]
 
@@ -209,8 +321,10 @@ def anchored_turn(tag, text, draft=None):
     """The current user turn: the tagged source, plus the draft-anchoring block
     when a draft was supplied. Shared by all three backends (Claude/OpenAI/xAI)
     so the prompt cannot drift between them. A dict draft {"en", "why"} is the
-    Router's flagged clue (FLAGGED_RULE) instead."""
-    turn = f"{tag} {text}"
+    Router's flagged clue (FLAGGED_RULE) instead; the note about the mark before
+    the line stands in front of it."""
+    before = before_line(draft)
+    turn = (mark_note(before, tag) + "\n\n" if before else "") + f"{tag} {text}"
     if isinstance(draft, dict):
         en = (draft.get("en") or "").strip()
         if en:
@@ -947,9 +1061,14 @@ def clue_tail(text, src, clue):
 SYSTEM_PROMPT = build_system_prompt()
 
 
-@functools.lru_cache(maxsize=8)
-def system_prompt_for(pair=None, expressive=False, marked=False):
+@functools.lru_cache(maxsize=16)
+def system_prompt_for(pair=None, expressive=False, marked=False, before=False):
+    """marked: the model is to open its caption with CAPTION_MARK. before: with the mark that belongs
+    before it (MARK_RULE)."""
     base = _system_prompt_for(pair, expressive)
+    if before:
+        base = base.replace(_ONLY, _ONLY_MARKED, 1)
+        base = _STITCH.sub(lambda m: MARK_RULE, base, count=1) if _STITCH.search(base) else base + "\n\n" + MARK_RULE
     return base + "\n\n" + caption_mark_note(expressive) if marked else base
 
 
@@ -1117,7 +1236,7 @@ def _build_request(text, history, model, temperature, target_lang, draft=None,
     # price. The Translation panel's cache light exists to make that visible:
     # see last_cache_stats() above.
     system = [{"type": "text",
-               "text": system_prompt_for(pair, expressive, marked=model in THINKING_MODELS),
+               "text": system_prompt_for(pair, expressive, marked=model in THINKING_MODELS, before=bool(before_line(draft))),
                "cache_control": {"type": "ephemeral"}}]
     kwargs = dict(model=FAST_MODELS.get(model, model), max_tokens=max_tokens,
                   system=system, messages=messages)

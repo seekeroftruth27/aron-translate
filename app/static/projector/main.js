@@ -27,12 +27,15 @@ import {Channel} from '../shared/channel.js';
 // than jumping. "in the house" becoming "at the house" moves one word.
 //
 // Motion, then, is limited to:
-//   - new words fading in (~450ms) exactly where they will stay, at a steady
-//     ~10 words a second with catch-up, so a burst can never leave the wall
+//   - new words coming up exactly where they will stay, on one even slope from
+//     bright to dark that moves along the line at the pace set, through the
+//     letters (light()); with catch-up, so a burst can never leave the wall
 //     trailing the speaker;
+//   - a caption's last mark fading in as the next words come: only they tell
+//     whether the sentence is over (fill());
 //   - a replaced word dissolving in place, and its neighbours easing along the
 //     line by the width that changed;
-//   - the one-line upward glide (~320ms, FLIP) when a line fills;
+//   - the one-line upward glide (GLIDE_MS, FLIP) when a line fills;
 //   - the top line fading out when it falls past MAX_LINES (it never scrolls:
 //     the paragraph is bottom-anchored, so removing it moves nothing);
 //   - after 15s of silence the whole strip fades out (3s), and the wall is
@@ -48,32 +51,37 @@ const cap  = document.getElementById('cap');
 // proportional to the backlog -- only the words beyond WPS_LEAD are hurried
 // along, with a time constant, so ordinary speech reads at the floor and only
 // a genuine pile-up speeds up.
-let WPS_MIN=10, WPS_MAX=48; const WPS_LEAD=10, WPS_DRAIN_MS=1200;
+let WPS_MIN=10, WPS_MAX=48; const WPS_LEAD=10, WPS_DRAIN_MS=1200, AT_ONCE=1e6;     // that fast: the whole sentence at once
 const SNAP_MS=500;        // frame gap this long means the tab was suspended
 const IDLE_MS=15000;      // silence before the strip fades out
 const FADE_MS=3000;       // …how long that fade takes (matches #cap.idle)
 const EXIT_MS=560;        // how long a retired line takes to fade away
 const SLIDE_MS=220;       // a settled word easing to its new spot (0 = jump)
-const FADE_WORDS=5;       // the fade-in gradient spans about this many words (min .55s, max 2s)
+const GLIDE_MS=400;       // the lines moving up as a new one begins: slower drags, faster jumps
+// The slope of the words coming up, in words from the first bright letter to the last dark one: half the
+// pace, rounded up. 4 at 8 words a second, 10 at 19, so a letter takes about half a second at any pace.
+// Both this and GLIDE_MS were picked by eye, on a page that plays a service's rhythm (2026-12-26).
+const slope = wps => Math.ceil(wps/2);
 const MORPH_MS=420;       // a replaced word dissolving into its replacement
+const WAIT_MS=6000;       // a caption's last mark waits for the next words so long at most (fill()): of 115 an hour
+                          // that those take off or change, 3 are then seen to change (2026-12-26)
+const ASKED_MS=3000;      // …a question mark: without it there is no question, and who asks one pauses
 let MAX_LINES=3;          // lines a single message may fill before its top scrolls off
 let BOXED=false;          // a fixed-height box (CT_PROJECTOR_H / CT_PROJECTOR_MAX_H_PX): it may hold fewer
                           // than MAX_LINES, so a line its top edge would cut retires too (clippedLines)
 const TOP_SLACK=.25;      // …once more than this much of the font size is cut off its top: the
                           // line box has room above the letters, so a sliver there is unseen
 let LATEST_ONLY=false;    // true = show only the message being read, retiring earlier sentences
-let DWELL_MS=1000;        // hold each line this long before it scrolls up (0 = off)
 let HIGHLIGHT=12;         // how many recent sentences stay bright; older dim (12 = all, the default)
 // The operator's Wall knobs, live: words per second (0 = the sentence at
-// once) and the per-line hold. They arrive on the channel and in the feed,
+// once), lines, brightness. They arrive on the channel and in the feed,
 // and once one has, the .env defaults from /caps no longer apply.
 let paced=false;
 function setPace(p){
   if(!p) return;
-  if(p.wps!=null){ const w=+p.wps||0; WPS_MIN = w>0 ? w : 1e6; WPS_MAX=Math.max(48, WPS_MIN*4);
-    cap.style.setProperty('--fade', Math.min(2, Math.max(.55, FADE_WORDS/WPS_MIN)).toFixed(2)+'s'); }
-  if(p.dwell!=null) DWELL_MS=Math.max(0, +p.dwell||0);
+  if(p.wps!=null){ const w=+p.wps||0; WPS_MIN = w>0 ? w : AT_ONCE; WPS_MAX=Math.max(48, WPS_MIN*4); }
   if(p.highlight!=null){ HIGHLIGHT=Math.max(1, +p.highlight||1); strip.relight(); }
+  if(p.mark_waits!=null) strip.late(!!p.mark_waits);
   // The Text knobs: a line count or size change re-wraps the wall, so lines
   // past the new MAX_LINES retire at once rather than at the next word.
   let relaid=false;
@@ -83,7 +91,7 @@ function setPace(p){
     if(cap.style.getPropertyValue('--scale')!==s){ cap.style.setProperty('--scale', s); relaid=true; }
   }
   if(relaid && strip.shown()) strip.retireLines();
-  strip.hold(0); strip.pump();
+  strip.pump();
   if(p.wallpaper!=null) showPaper(p.wallpaper);
   if(p.strip!=null) document.body.classList.toggle('striped', !!p.strip);
   layStrip();
@@ -150,6 +158,8 @@ function poke(){                  // any new text revives the strip
 // inside the span it also stops the paragraph breaking BETWEEN words.
 // Display only: the word's text and key are untouched.
 const show = t => t.replace(/[-‐‑‒–—]/g, '⁠$&⁠') + ' ';
+// The marks after a word: what the next words may change. (No lookbehind: ProPresenter's page may be an older Safari.)
+const MARKS=/[.,;:?!…"“”„«»。，、；：？！「」『』؟،؛।۔][.,;:?!…"“”„«»。，、；：？！「」『』؟،؛।۔'’‘]*$/, ASKED=/[?？؟]/, LETTER=/[\p{L}\p{N}]/u;
 // A retired line's spans stay in flow (transparent) while they fade, then
 // leave the DOM together, in ONE task. One timer per span put each removal
 // in its own task, and the browser may paint between tasks: a frame with the
@@ -204,7 +214,8 @@ function Strip(win, para){
   let shown=0;              // words[0..shown) have spans; the rest wait on the typewriter
   let reveal=0;             // fractional typewriter position, >= shown
   const retired=new Set();  // segment ids that have left the wall: late edits are ignored
-  let holdUntil=0;          // the typewriter pauses until here after a line scrolls
+  let speed=WPS_MIN;        // words a second, as they come up now
+  let late=false, waiting=[], waitTimer=0;   // the last marks wait for the words after them, and those that do now
   function runOf(id){
     let s=-1, e=-1;
     for(let i=0;i<words.length;i++) if(words[i].seg===id){ if(s<0) s=i; e=i+1; }
@@ -221,7 +232,7 @@ function Strip(win, para){
     para.style.transition='none';
     para.style.transform='translateY('+dh+'px)';
     para.getBoundingClientRect();                  // flush styles
-    para.style.transition='transform .32s ease-out';
+    para.style.transition='transform '+GLIDE_MS+'ms ease-out';
     para.style.transform='translateY(0)';
   }
   // Where the language changes a new line begins, in a paragraph of its own: read from the side that
@@ -237,16 +248,51 @@ function Strip(win, para){
     }
     p.append(span);
   }
-  function mount(rec, i){           // give words[i] its span, in document order
+  // The last mark on the wall is a guess: the server sets it right just before the next caption goes up
+  // (aron/pipeline/joins.py). Until then it is there, for its place, and not seen, so nothing that was read
+  // changes. A mark may be a word of its own, as in French.
+  const tail=()=>{ let i=words.length-1; while(i>0 && !LETTER.test(words[i].t)) i--; return Math.max(0,i); };
+  function fill(w){                 // its text into its span
+    const at=waiting.includes(w) ? w.t.search(MARKS) : -1;
+    if(at<0){ w.el.textContent=show(w.t); return; }
+    const mark=document.createElement('i'); mark.className='late'; mark.textContent=w.t.slice(at);
+    w.el.textContent=show(w.t.slice(0,at)).slice(0,-1); w.el.append(mark, ' ');
+  }
+  function told(from=Infinity){     // words come after those before words[from]
+    waiting=waiting.filter(w=>{
+      if(words.indexOf(w)>=from) return true;
+      const mark=w.el && w.el.querySelector('i'); if(mark) mark.className='';
+      return false;
+    });
+    if(!waiting.length) clearTimeout(waitTimer);
+  }
+  function put(rec, i){             // give words[i] its span, in document order
     const s=document.createElement('span'); s.className='w';
-    s.textContent=show(rec.t);
     rec.el=s;
+    if(late && i>=tail()){
+      waiting.push(rec); clearTimeout(waitTimer);
+      waitTimer=setTimeout(()=>told(), ASKED.test(rec.t) ? ASKED_MS : WAIT_MS);
+    }
+    fill(rec);
     let next=null;
     for(let j=i+1;j<words.length;j++) if(words[j].el){ next=words[j].el; break; }
     place(s, rec.lang, next);
-    // The fade-in: start transparent, flush, then let the stylesheet's opacity
-    // transition carry it to --live (or --dim, if relight() gets there first).
-    if(!calm){ s.style.opacity='0'; s.getBoundingClientRect(); s.style.opacity=''; }
+    return s;
+  }
+  // The entrance: start dark, flush, then let the stylesheet's transition carry the word to where it rests.
+  // Typed, it is lit from its first letter to its last. A mask slides over it (projector.html, .up), as many
+  // words from bright to dark as the slope has, and each word begins where the one before it has got to: so
+  // the words make one even slope that moves along the line. Put among others by a correction, or many in
+  // one go, words fade in as they stand.
+  function light(s, typed){
+    if(calm) return;
+    if(!typed){ s.style.opacity='0'; s.getBoundingClientRect(); s.style.opacity=''; return; }
+    const n=slope(speed), ms=1000*(n+1)/speed;     // its last letter begins as the next word does
+    s.classList.add('up'); s.style.setProperty('--n', n); s.style.setProperty('--up', Math.round(ms)+'ms');
+    s.style.webkitMaskPosition=s.style.maskPosition=s.parentNode.dir==='rtl' ? '0 0' : '100% 0';
+    s.getBoundingClientRect();
+    s.style.webkitMaskPosition=s.style.maskPosition='';
+    setTimeout(()=>s.classList.remove('up'), ms+100);
   }
   // The sentence being read is bright; everything before it recedes. "Being
   // read" is the LAST run on the wall, the newest segment -- so a segment dims
@@ -280,8 +326,8 @@ function Strip(win, para){
   // offsetTop -- offsetTop, which the glide transform doesn't move. The reading
   // line always stays, however small the box.
   function clippedLines(lines, out){
-    const lift=win.clientHeight-para.offsetHeight,
-          slack=TOP_SLACK*(parseFloat(getComputedStyle(win).fontSize)||0);
+    const px=v=>parseFloat(v)||0, pad=shown ? px(getComputedStyle(words[0].el).paddingTop) : 0,    // offsetTop counts from above it
+          lift=win.clientHeight-para.offsetHeight+pad, slack=TOP_SLACK*px(getComputedStyle(win).fontSize);
     let cut=0;
     for(let i=0;i<shown;i++){
       if(out[i]<cut) continue;                          // a later word on a line already judged
@@ -385,12 +431,13 @@ function Strip(win, para){
     words.splice(start, end-start, ...out);
     glide(()=>{
       for(const d of drops) if(d.el){ takeOut(d.el); d.el=null; }
-      for(const o of retext) o.el.textContent=show(o.t);
-      for(const o of morphs) o.el.textContent=show(o.t);
+      for(const o of retext) fill(o);
+      for(const o of morphs) fill(o);
       let last=-1; for(let i=words.length-1;i>=0;i--) if(words[i].el){ last=i; break; }
-      for(let i=0;i<=last;i++) if(!words[i].el) mount(words[i], i);
+      for(let i=0;i<=last;i++) if(!words[i].el) light(put(words[i], i));
       shown=last+1; reveal=Math.min(words.length, shown+frac);   // keep the typewriter's stride
     });
+    told(tail());
     relight();
     if(!calm){
       // Survivors ease along their line by however much their neighbours'
@@ -424,9 +471,7 @@ function Strip(win, para){
   // speaking, so with rAF paused the wall stayed blank for the whole utterance
   // and then dumped it at the first pause -- a dozen lines landing at once, the
   // older ones fading out over the next half second. A fallback that is the
-  // typewriter itself cannot be starved by traffic -- and it needs no special
-  // case for the per-line dwell either: a hold is just a step that reschedules
-  // itself for later, on either clock.
+  // typewriter itself cannot be starved by traffic.
   let tick=null, tickTimer=null, lastTs=0;
   function pump(){
     if(tick!=null || tickTimer!=null || reveal>=words.length) return;
@@ -437,35 +482,28 @@ function Strip(win, para){
     if(tick!=null){ cancelAnimationFrame(tick); tick=null; }
     if(tickTimer!=null){ clearTimeout(tickTimer); tickTimer=null; }
   }
+  // The wall never waits at a new line. It used to, up to a second (Hold, until 2026-12-26), so that a paragraph
+  // did not fly past; but captions are short now, and in 4.9 hours of services no line went sooner than 3 s after
+  // its last word without the wait, while slow typing fell a minute behind with it (nothing hurried it along).
   function paint(){                  // reveal words[shown..floor(reveal))
     const n=Math.min(words.length, Math.floor(reveal));
     if(n<=shown) return;
-    const linesBefore=lineOf().lines;
-    glide(()=>{ for(let i=shown;i<n;i++) mount(words[i], i); shown=n; });
+    const typed=WPS_MIN<AT_ONCE && n-shown<=2;
+    glide(()=>{ for(; shown<n; shown++) light(put(words[shown], shown), typed); });
     reportInk();
     relight();
-    const removed=retireLines();
-    // A line scrolled up (the paragraph grew a line, or one fell off the top):
-    // hold the typewriter a beat so a large paragraph does not fly past too fast.
-    if(DWELL_MS>0 && (removed>0 || lineOf().lines>linesBefore))
-      holdUntil=performance.now()+DWELL_MS;
+    retireLines();
   }
   function snap(){ reveal=words.length; paint(); }
   function step(ts){
     if(reveal>=words.length){ lastTs=0; return; }
-    const now=performance.now();
-    if(now<holdUntil){ lastTs=0; setTimeout(pump, Math.max(16, holdUntil-now)); return; }
     const gap=lastTs?ts-lastTs:16; lastTs=ts;
-    if(DWELL_MS>0){
-      // Pacing on: reveal at a steady floor (no burst catch-up, no snap-to-end),
-      // so a line fills at reading speed and the per-line dwell governs the scroll.
-      reveal=Math.min(words.length, reveal+WPS_MIN*gap/1000);
-    } else if(gap>=SNAP_MS){ reveal=words.length;   // hidden tab: don't type out the backlog
+    if(gap>=SNAP_MS){ reveal=words.length;          // hidden tab: don't type out the backlog
     } else {
       const backlog=words.length-reveal;
-      const wps=Math.min(WPS_MAX,
+      speed=Math.min(WPS_MAX,
         WPS_MIN + Math.max(0, backlog-WPS_LEAD)/(WPS_DRAIN_MS/1000));
-      reveal=Math.min(words.length, reveal+wps*gap/1000);
+      reveal=Math.min(words.length, reveal+speed*gap/1000);
     }
     paint();
     if(reveal<words.length) pump(); else lastTs=0;
@@ -497,7 +535,7 @@ function Strip(win, para){
     unpump();
     lastTs=0;
     for(const w of words) retired.add(w.seg);
-    words.length=0; shown=0; reveal=0;
+    words.length=0; shown=0; reveal=0; told();
     para.textContent=''; para.style.transition='none'; para.style.transform='';
     if(!idle) retired.clear();
   }
@@ -510,7 +548,7 @@ function Strip(win, para){
     }
   }
   return {win, onSeg, drop, wipe, snap, pump, relight, retireLines, ink, retired,
-          shown:()=>shown, hold:t=>{ holdUntil=t; }};
+          late:on=>{ late=on; if(!on) told(); }, shown:()=>shown};
 }
 const TICK_MS=100;        // the typewriter's fallback cadence: one word per tick at WPS_MIN
 const RTL=new Set(['ar','he','fa','ur','ps','sd','ug','yi','dv','ckb']);      // read from the right, as web/captions/index.html has them
@@ -655,7 +693,6 @@ fetch('/caps').then(r=>r.json()).then(c=>{
   // as the operator page sizes it: 2 lines a little larger to fill the space
   if(!paced && MAX_LINES<=2) cap.style.setProperty('--scale', 1.15);
   LATEST_ONLY = c.projector_latest_only==null ? false : !!+c.projector_latest_only;
-  if(!paced) DWELL_MS = c.projector_dwell==null ? DWELL_MS : (+c.projector_dwell||0);
   if(!paced && c.projector_highlight!=null){ HIGHLIGHT=Math.max(1, +c.projector_highlight||1); strip.relight(); }
   if(bg) document.body.style.background=bg;
   paperOff = bg.toLowerCase()==='transparent';

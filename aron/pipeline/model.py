@@ -15,7 +15,8 @@ class Config:
         self.model, self.router = "none-fast", False
         self.pace, self.min_chars = 2, 25                # the Pace bar's stop (cut.PACE), and its shortest unit
         self.tongue_gate, self.quote_judge = "drop", "off"
-        self.join_judge = "off"                          # joins.py, with the Router on: on | log | off
+        self.join_judge = "off"                          # the Model sets the mark before a line it writes (joins.py): on | off
+        self.mark_models = None                          # ...these do it well enough; None: any
         self.router_timeout_ms, self.router_unsure = 1200, 0
         self.ears, self.ear_labels, self.ear_wait_ms = [], {}, 700
         self.names = {}                                  # language -> its name
@@ -49,6 +50,10 @@ class Config:
     def soniox_writes(self):
         """Soniox writes the captions: "none", or the Router."""
         return self.none() or bool(self.router)
+
+    def marks(self):
+        """A doubtful mark between two captions is the Model's to set (joins.py)."""
+        return self.join_judge == "on" and bool(self.router) and (self.mark_models is None or self.model in self.mark_models)
 
     def two_way(self):
         """Two targets, both heard, and nobody speaking a third: one stream translates the pair both

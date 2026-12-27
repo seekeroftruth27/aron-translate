@@ -80,12 +80,11 @@ other segment keeps Soniox's instant text.
   it flagged anything sensitive).
 - Order is preserved: a sent-on segment briefly holds the ones behind it for the
   translator's ~0.7 s.
-- It also takes out stray full stops: where a caption ends in the middle of a
-  sentence, or a quotation is closed before the quoted words are over, the marks are
-  put right a second or two later (`gpt-6-luna` points, `gpt-6.2-sol` decides). Words
-  never change. In every language Soniox writes but Thai, which has no full stops;
-  about $0.25–0.40 an hour in English and Romanian, $0.50–0.80 in the others, whichever
-  Model you picked.
+- It also mends the punctuation between two captions. Soniox puts a full stop wherever the
+  preacher pauses; where Luna doubts the line or the mark before it, the Model writes both in
+  one call, and they go up together. This is where the Model matters most: `gpt-6.2-sol` is
+  the best at it, then `gpt-6.1-terra` at half the price. Haiku and Luna would do more harm
+  than good, so with them the marks stay as Soniox wrote them.
 
 Knobs (`.env`):
 
@@ -93,8 +92,7 @@ Knobs (`.env`):
 |---|---|---|
 | `CT_ROUTER_TIMEOUT_MS` | `1200` | The check's deadline. Past it, Soniox's unchecked text is shown (and the tooltip of **OpenAI**'s chip counts it as "late"). 1200 ms leaves room for a cold connection from farther away. |
 | `CT_ROUTER_MODEL` | `gpt-6-luna` | The decision model. Its prompts were measured with Luna; another model needs re-measuring. |
-| `CT_JOIN_JUDGE` | `on` | Stray full stops between captions: `on`; `log` asks and notes the answers in the session record, and changes nothing; `off`. |
-| `CT_JOIN_JUDGE_MODEL` | `gpt-6.2-sol` | Who decides about a doubted full stop. `gpt-6.1-terra` costs half as much and mended 72 stray stops where Sol mended 103 (of 140). |
+| `CT_JOIN_JUDGE` | `on` | The Model sets a doubtful mark between two captions, if it does that well. `off`: they stay as Soniox sets them. |
 
 > With `none, fast` as the Model the Router is not used: there's nothing to send
 > a doubtful segment *to*.
@@ -229,8 +227,7 @@ If *expired* is high or the router check is slow, that's a transport problem
 | `ELEVENLABS_API_KEY` | — | Enables the ElevenLabs ear (and ElevenLabs TTS) |
 | `CT_ROUTER_TIMEOUT_MS` | `1200` | Router check deadline (ms) |
 | `CT_ROUTER_MODEL` | `gpt-6-luna` | Router decision model |
-| `CT_JOIN_JUDGE` | `on` | Stray full stops between captions: `on`, `log` or `off` |
-| `CT_JOIN_JUDGE_MODEL` | `gpt-6.2-sol` | Who decides about a doubted one |
+| `CT_JOIN_JUDGE` | `on` | The Model sets a doubtful mark between two captions: `on` or `off` |
 | `CT_UNSURE_BELOW` | `0` (off) | Soniox confidence below which a word is marked unsure |
 | `CT_EARS` | on | `0` hides/disables all extra ears |
 | `CT_EAR_WAIT_MS` | `700` | Max wait for the ears on a sent-on segment (ms) |

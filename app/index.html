@@ -898,11 +898,9 @@
     <h3>Projector</h3>
     <div><table class="places wide" id="wallTable"></table>
       <p class="help" id="wallHelp"></p><p class="help" id="wallWhere"></p></div>
+    <label class="f" title="Slower is easier to read, but adds latency"><span>Typing <b class="v" id="wallWpsV">8 words/s</b></span>
+      <input type="range" id="wallWps" min="0" max="22" step="1" value="6"></label>
     <div class="grid2">
-      <label title="Slower is easier to read, but adds latency">Typing
-        <select id="wallWps"><option value="3">3 words/s</option><option value="5">5 words/s</option><option value="6">6 words/s</option><option value="7">7 words/s</option><option value="8" selected>8 words/s</option><option value="9">9 words/s</option><option value="10">10 words/s</option><option value="20">20 words/s</option><option value="40">40 words/s</option><option value="0">sentence at once</option></select></label>
-      <label title="How long a line stays before it scrolls">Hold
-        <select id="wallDwell"><option value="1000">1 s a line</option><option value="500">½ s a line</option><option value="0">no hold</option></select></label>
       <div title="2 lines are slightly larger">Lines
         <select id="wallLines" hidden><option value="2">2 lines</option><option value="3" selected>3 lines</option></select>
         <div class="seg two" id="linesSeg" role="group" aria-label="Lines on the wall">

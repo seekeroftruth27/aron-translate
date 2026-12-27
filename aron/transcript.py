@@ -137,7 +137,7 @@ class Transcript:
     def __init__(self, engine, wall, record=None, voice=None, mic=None, providers=None, env=lambda: {},
                  can_say=lambda params, lang: True, journal=None, log=print, run=None, models=None, health=None,
                  phones=None, settings=None, metrics=None):
-        """providers: {route, quote, join, translate}(body, dropped) -> the answer, or None for nothing;
+        """providers: {route, quote, translate}(body, dropped) -> the answer, or None for nothing;
         dropped is an Event set when it is no longer waited for. translate_stream(body, dropped):
         a translator's answer, its lines one by one. history(body), history_fix(body). env(): the .env's
         part of the pipeline's Config. can_say(params, lang): the voice can say it. run(fn): where
@@ -1168,7 +1168,7 @@ class Transcript:
             says = {turn([x for x in applied if outs.get(x) == out], spoken) for out in outs.values()}       # as _place has it
             display = dict(pending=bool(self._change), applied=applied, started=self._record.started(self.sid),
                            voices=[x for x in applied if x in says and voice["on"] and self._can_say(voice["params"], x)],
-                           wall=self.settings.service.wall(self.settings.values))
+                           wall=self.settings.service.wall(self.settings.values, plan))
         return {"listening": self.listening, "session": self.sid, "client": self.client, "audio": self.src is not None,
                 **display,
                 "caps": p.caps if p else 0, "from": self._first_row(),

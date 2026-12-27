@@ -62,7 +62,7 @@ import uuid
 
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
-from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_turns,
+from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, before_line, chat_turns,
                               DEFAULT_TARGET_LANG, _strip_meta, _tag_for,
                               history_turns, system_prompt_for)
 
@@ -445,7 +445,7 @@ def _build_payload(text, history, model, target_lang, stream, temperature,
     """Chat Completions payload with the shared system prompt and the same
     tagged rolling history translate_claude replays."""
     tag = _tag_for(target_lang)
-    messages = [{"role": "system", "content": system_prompt_for(pair, expressive)}]
+    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)))}]
     messages += history_turns(history, tag)
     messages += chat_turns(tag, text, draft)        # a Router clue: its own system message
     payload = {

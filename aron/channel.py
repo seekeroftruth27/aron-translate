@@ -41,7 +41,7 @@ from aron.tts import _speak_lines, _speak_push, _voice_can, DEFAULT_TTS_PROVIDER
 from aron.hearing import (_EAR_LANG, _ear_lang_latch, _open_tap, _start_packet_ears, EAR_WAIT_MS,
                           EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL, SONIOX_RT_SET_ASIDE,
                           SONIOX_RT_SET_ASIDE_WHY)
-from aron.translate import (_mt_p50, _pin_status, HEARS_FALLBACK, history_add, history_fix, join_check, MT_LATENCY,
+from aron.translate import (_mt_p50, _pin_status, HEARS_FALLBACK, history_add, history_fix, MT_LATENCY,
                             quote_check, route_check, ROUTER_TIMEOUT_MS, translate_lines)
 from aron.attendant import _verse_status, _VerseChunker, VERSE_WATCHERS
 from aron.status import _caps, _pipeline_env
@@ -845,8 +845,8 @@ def _channel_start():
 
 
 def _engine_providers():
-    """What the engine's pipeline asks of the Router, the translators, the quotation and the join
-    judge and the translators' context (aron/transcript.py)."""
+    """What the engine's pipeline asks of the Router, the translators, the quotation judge and the
+    translators' context (aron/transcript.py)."""
     def route(body, dropped):
         out = route_check(body)
         if "ms" in out:                            # it was asked
@@ -863,7 +863,7 @@ def _engine_providers():
                 m = json.loads(line)
                 if m.get("type") == "final":
                     _came("router.translator")
-                    return {k: m[k] for k in ("text", "ears", "cache", "clue_cut", "clue_dropped") if k in m}
+                    return {k: m[k] for k in ("text", "mark", "ears", "cache", "clue_cut", "clue_dropped") if k in m}
                 if m.get("type") == "error":
                     _came("router.translator", ("The doubtful lines are not being translated again: "
                                                 + str(m.get("error") or "failed")[:140], "They stay as Soniox translated them."))
@@ -886,7 +886,7 @@ def _engine_providers():
                 lines.close()
         return read()
     return {"route": route, "quote": lambda body, dropped: quote_check(body),
-            "join": lambda body, dropped: join_check(body), "translate": translate, "translate_stream": translate_stream,
+            "translate": translate, "translate_stream": translate_stream,
             "history": history_add, "history_fix": history_fix}
 
 

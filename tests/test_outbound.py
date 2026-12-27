@@ -190,7 +190,7 @@ class Providers(Case):
             "the translator, Gemini": lambda: translate_gemini.translate("Bună ziua.", target_lang="en"),
             "the Router": lambda: router_gate.decide("Bună ziua.", "Good day.", [], timeout=3),
             "the quotation judge": lambda: router_gate.quote_check([{"src": "Și a zis", "tgt": "And he said"}] * 2, 0, timeout=3),
-            "the join judge": lambda: join_judge.answer(dict(ask="stop", lang="en", src_lang="ro", on="One.", on_src="Una.", new="Two.", new_src="Două.")),
+            "the mark between two captions": lambda: join_judge.doubt(dict(lang="en", src_lang="ro", on="One.", on_src="Una.", new="Two.", new_src="Două.", ways=[["keep", "One. Two."], ["none", "One two."]])),
             "the Attendant": lambda: verse_detect.gate_luna("", "Ioan 3:16"),
             "the voice director": lambda: voice_director._luna("s", "u", {}, "{}"),
             "the model pins": lambda: model_pins.check_pins(),

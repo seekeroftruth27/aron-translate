@@ -1,59 +1,54 @@
-"""Where one caption meets the next: a full stop in the middle of a sentence is taken off again, and a
-quotation closed too soon is closed where the quoted words end (2026-12-23; in every language that
-Soniox writes, with its own marks, since 2026-12-24).
+"""The mark between two captions: whose it is, and when it is doubted (2026-12-26; until then a mark was put
+right after both captions were up, by a judge of its own).
 
 Soniox ends a sentence wherever the preacher pauses, and closes a quotation there too: "He gave them
-bread. So that none went hungry." Every caption goes up as ever, at once. Then its join with the one
-before it is looked at, and what is wrong there is set right in place: on the wall and the website, in
-the transcript and the record, and in what the translator is told was said. Only marks and first
-letters ever change, so no word turns into another. The clip the voice says was made by then.
+bread. So that none went hungry." Whether the full stop is right nobody knows before the next words are
+there. So a caption's last mark is a guess until then, and the next caption brings the one that stays:
 
-  1. After a sentence end Luna, the Router's judge, sees the join printed each way and says how likely
-     the mark is a mistake. Above DOUBT, some 3 joins in 10 in English and Romanian and half of them
-     elsewhere, a stronger model decides: a comma, no mark, or it stays. A caption that stops in
-     mid-sentence is judged together with the next one, so it waits for that.
-  2. After a closing quotation mark the stronger model says whose words the new caption is. Where the
-     quoted words go on, the mark comes off, and is owed to the caption they end in. At a comma before
-     that it is asked again: he may have gone on in his own words. Then, and where another quotation
-     begins first, the mark goes back.
-  3. The rest is by rule. The new caption takes a small letter, unless its first word may be a name or
-     stand for God: then Luna is asked. A question mark that comes off is owed to the sentence's end.
-     What is owed as the words stop goes on the last caption.
+  - A caption that Soniox wrote and nobody doubts leaves the mark as Soniox set it.
+  - Where the Decision Router doubts the line, or the mark before it, the Model writes the line and
+    begins its reply with the mark that belongs before it (scripts/translate_claude.py MARK_RULE).
 
-One join after the other: each sees the one before it mended. No answer, or a late one, changes
-nothing. The questions are in scripts/join_judge.py; what was measured, in
-validation/results/2026-12-23-caption-joins and 2026-12-24-joins-every-language.
+Both go up in the same moment. Nothing else on the wall changes: what has been read stays as it was.
+
+The mark is doubted where
+  - Luna, the Router's judge, is shown the join printed each way, beside her other questions
+    (scripts/join_judge.py), and thinks it a mistake: above DOUBT;
+  - a quotation has just been closed, or is open though Soniox has closed it: whose words are these?
+  - the two sides contradict each other: a question mark, and then a small letter.
+
+This keeps what is on the screen of one line of captions, for these questions. A model that is known to
+set marks badly is not asked for them (Config.marks); then they stay as Soniox set them. What was
+measured is in validation/results/2026-12-26-the-mark-first.
 """
 import collections
 import re
 
+from .. import js
 from . import quotes
 
-DOUBT = {"en": -0.25, "ro": -0.25}  # Luna's score above which a mark is judged...
+DOUBT = {"en": -0.25, "ro": -0.25}  # Luna's score above which a mark is doubted...
 DOUBT_ELSE = -0.55                 # ...and in any other language, where she is less sure of a stray one
 GAP_MS = 20000                     # said this long after the one before went up, a caption begins anew
-NEXT_MS = 8000                     # a caption that stops in mid-sentence waits this long for the next
-LATE_MS = 8000                     # up this long, a caption has been read: nothing is asked about it any more
-LUNA_MS, JUDGE_MS = 1500, 4000     # an answer that takes longer is none
-CONTEXT = 14                       # captions a question shows from before the sentence, or the quotation
-SENTENCE, QUOTATION = 8, 14        # captions back to where that began, at most
+CONTEXT = 14                       # captions a question shows from before the sentence
+SENTENCE, QUOTATION = 8, 14        # captions back to where a sentence began, or a quotation, at most
 KEEP = CONTEXT + QUOTATION + 2
-OWED_WORDS = 60                    # as quotes.py: longer than any verse quoted in one breath
-
-WAIT = object()                    # it is not known yet whether a caption follows
 
 # How each language writes what is looked at here; one that is not named, as English does. These are the
 # marks Soniox used in the 60 it writes (scripts/languages.py).
 STOPS = ".。।۔"                      # full stops: Western; Chinese and Japanese; Hindi, Bengali and Punjabi; Urdu
-COMMA = {"zh": "，", "ja": "、", "ar": "،", "fa": "،", "ur": "،"}
-ASK = {"zh": "？", "ja": "？", "ar": "؟", "fa": "؟", "ur": "؟", "el": ";"}
+OWN = {"zh": {",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；"}, "ja": {",": "、", ".": "。", "?": "？", "!": "！", ":": "："},
+       "ar": {",": "،", "?": "؟", ";": "؛"}, "fa": {",": "،", "?": "؟", ";": "؛"}, "ur": {",": "،", ".": "۔", "?": "؟", ";": "؛"},
+       "hi": {".": "।"}, "bn": {".": "।"}, "pa": {".": "।"}, "el": {"?": ";"}}
+SPACED = {"fr": ":»"}                # a space before these
 UNSPACED = {"zh", "ja"}            # no space between words
 # These close a sentence with the form of its verb, and Soniox's translation does so wherever it ends one: what
 # comes after is a sentence too, or may stand alone. The last letters of those forms: such a full stop stays.
 CLOSED = {"ja": "[すたるだいうくつぬぶむぐねよか]", "ko": "[다요죠까라자네오지]"}
-NO_STOPS = {"th"}                  # nothing to take off, and nothing says where the quoted words end: left as it is
+NO_STOPS = {"th"}                  # nothing to doubt, and nothing says where the quoted words end: left as it is
 ENDS, INNER = STOPS + "?!…？！؟", ",;:，、；：،؛"
-_SHORT = re.compile(r"\b(?:mr|mrs|ms|dr|st|sf|pr|prof|rev|cap|vs|nr)$", re.I)
+# What a mark is, however a language writes it.
+_KIND = {c: k for k, all_ in {".": STOPS + "…", "?": "?？؟", "!": "!！", ",": ",，、،", ":": ":：", ";": ";；؛", "–": "–—-"}.items() for c in all_}
 _WORD = re.compile(r"(?<=[\w,] )([^\W\d_][\w’'-]*)")        # a word inside a line: nothing but its own nature decides its letter
 # Words that are never a name. One not listed is lowered once this service has shown it small inside a
 # line; until then, or if it was shown both ways (His and his), Luna is asked.
@@ -78,18 +73,15 @@ class Marks:
 
     def __init__(self, lang):
         self.lang, (self.open, self.shut) = lang, quotes.style(lang)
-        self.comma, self.ask, self.gap = COMMA.get(lang, ","), ASK.get(lang, "?"), "" if lang in UNSPACED else " "
+        self.own, self.gap = OWN.get(lang, {}), "" if lang in UNSPACED else " "
+        self.comma, self.ask = self.own.get(",", ","), self.own.get("?", "?")
         self.doubt = DOUBT.get(lang, DOUBT_ELSE)
-        self.ways = {"1": "comma", "2": "comma" if lang in ("ja", "ko") else "none"}      # there what follows a pause is set off
         ends, shut = ENDS + (self.ask if self.ask == ";" else ""), rf"\s?[{self.shut}\"]"      # French has a space before it
-        self._tail = re.compile(rf"[\s{ends}{INNER}{self.shut}\"]*$")
+        self._tail = re.compile(rf"(?:[\s{ends}{INNER}{self.shut}\"]|(?<=[{ends}{INNER}{self.shut}\"])['’])*$")      # .’ closes a quotation inside another
         self._closed = re.compile(rf"({shut})\s*([{ends}]*)$")       # a quotation ends the caption, ”. as well as .”
-        self._ended = re.compile(rf"[{ends}]$")
+        self._ended = re.compile(rf"[{ends}]['’]?$")
         self._marked = re.compile(rf"[{ends}{INNER}'’–—-]$")
-        self._done = re.compile(rf"[{ends}](?:{shut})?$")            # its sentence is over, in a quotation or not
-        self._one = re.compile(rf"(?<![{STOPS}])[{STOPS}]$")         # one full stop, not three
         self._verb_ends = re.compile(CLOSED.get(lang, "(?!)") + rf"[{ends}]*$")
-        self._over = re.compile(rf"([{ends}]+)(?:{shut})?(?:\s*$|(?=\s{'+' if self.gap else '*'}[{self.open}\"–—¿¡\s-]*([^\W\d_])))")   # a mark, and the letter after it
         # Afrikaans and Dutch leave an article like 'n small: the capital is on the word after it.
         article = "(?:['’][a-z] )?" if lang in ("af", "nl") else ""
         self._first = re.compile(rf"([{self.open}\"]?{article})([\w’'-]+)")
@@ -100,53 +92,21 @@ class Marks:
         return t[:at], t[at:]
 
     def unclosed(self, t):
-        """A caption without the closing quotation mark at its end, and that mark as it was written: with the
-        space before it, and the full stop after it."""
+        """A caption without the closing quotation mark at its end."""
         m = self._closed.search(t)
         body = t[:m.start()]
-        return body if self._ended.search(body) else body + m[2], m[1] + (m[2] if self._one.search(m[2]) else "")
-
-    def close(self, t, shut):
-        """A caption with a closing mark, written as the one that came off; after its comma in English alone."""
-        if self._one.search(shut) and self._one.search(t) or t[-1:] == self.comma and self.lang != "en":
-            return t[:-1] + shut.rstrip(STOPS) + t[-1]
-        return t + shut.rstrip(STOPS)
+        return body if self._ended.search(body) else body + m[2]
 
     def end(self, t):
         """What a caption ends: a "quotation", a "sentence", or "" for neither."""
         return "quotation" if self._closed.search(t) else "sentence" if self._ended.search(t) else ""
 
-    def ended(self, t):
-        return bool(self._ended.search(t))
-
     def marked(self, t):
         return bool(self._marked.search(t))
-
-    def done(self, t):
-        return bool(self._done.search(t))
 
     def closed(self, t):
         """Its last sentence is closed by its verb, in a language where that ends it."""
         return bool(self._verb_ends.search(t))
-
-    def goes_on(self, t):
-        """A quotation that ends in a full stop, with a comma for that, or None where it does not. English
-        has the comma inside it."""
-        m = self._closed.search(t)
-        if not m or m[2] or m[1][-1] != self.shut or not self._one.search(t[:m.start()]):
-            return None
-        return t[:m.start() - 1] + (self.comma + m[1] if self.lang == "en" else m[1] + self.comma)
-
-    def asked(self, t):
-        """With a question mark at the end of its first sentence, or None where it does not end one. A mark
-        other than a full stop stays."""
-        for m in self._over.finditer(t):
-            if (not m[2] or not m[2].islower()) and not (m[1] == "." and _SHORT.search(t[:m.start()])):
-                return t[:m.start()] + self.ask + t[m.end(1):] if m[1] in STOPS else t
-        return None
-
-    def asks(self, marks):
-        return self.ask in marks or "?" in marks
 
     def small(self, t):
         """With a small first letter; "I" and words all in capitals stay."""
@@ -162,14 +122,43 @@ class Marks:
         m = self._first.match(t)
         return m and m[2]
 
-    def words(self, t):
-        """How many words, about."""
-        return len(t.split()) if self.gap else len(t) // 2
+    # ---- marks by what they are ----------------------------------------------------------------
+    def kinds(self, marks):
+        """What these marks are, in their order: ".", "?", "!", ",", ":", ";", "–", and "”" for a closing
+        quotation mark, each once."""
+        out = []
+        for c in marks:
+            k = "?" if c == self.ask else "”" if c in quotes.MARKS else _KIND.get(c)
+            if k and k not in out:
+                out.append(k)
+        return out
 
-    def again(self, A, B):
-        """The new caption begins with the word the one before ends with: he said it twice."""
-        last, first = self.cut(A)[0].split()[-1:], B.split()[:1]
-        return bool(last and first) and last[0].lower() == first[0].lower().rstrip(ENDS + INNER)
+    def stops(self, marks):
+        return any(k in ".?!" for k in self.kinds(marks))
+
+    def write(self, kinds):
+        """Marks as this language prints them."""
+        out = ""
+        for k in kinds:
+            c = self.shut if k == "”" else self.own.get(k, k)
+            out += (" " if c in SPACED.get(self.lang, "") or k == "–" else "") + c
+        return out
+
+    def settle(self, had, mark):
+        """The marks a caption ends on, once the Model has said which belong there. had: those that are there
+        now, and stay as they are where they are meant. A question that Soniox heard stays one, and so do its
+        exclamation mark and its three dots: a full stop in their place says no more than that a sentence ends."""
+        was, new = self.kinds(had), self.kinds(mark)
+        first = lambda ks: next((k for k in ks if k != "”"), "")                    # noqa: E731
+        k, old, shut = first(new), first(was), "”" in new
+        if k == "." and old in ("?", "!"):
+            k = old
+        if (k, shut) == (old, "”" in was):
+            return had
+        if not k or not shut:
+            return self.write([x for x in (k, "”" if shut else "") if x])
+        order = was if old and "”" in was else new
+        return self.write([k, "”"] if order.index("”") > 0 else ["”", k])
 
 
 _marks = {}
@@ -191,266 +180,125 @@ def says(t):
 
 
 class _Up:
-    """A caption that went up. src: its own source words; said: when their first was, or it went up;
-    at: when it went up (both epoch ms); now: that on the engine's clock; first: how it read then; m: its
-    language's marks."""
-    __slots__ = ("cap", "src", "src_lang", "said", "at", "now", "first", "m")
+    """A caption on the screen; or one still at the Router, as Soniox wrote it (cap None). text, src: its words,
+    and what was spoken; at: when it came (epoch ms); anew: nothing before it goes on into it; theirs: how Soniox
+    wrote it; model: the Model wrote it."""
+    __slots__ = ("cap", "_text", "src", "lang", "at", "theirs", "model", "anew", "m")
 
-    def __init__(self, cap, src, src_lang, said, at, now):
-        self.cap, self.src, self.src_lang, self.said, self.at, self.now, self.first = cap, src, src_lang, said, at, now, cap.text
-        self.m = marks(cap.lang)
+    def __init__(self, cap, text, src, lang, at, anew=False):
+        self.cap, self._text, self.src, self.lang, self.at, self.anew = cap, text, src, lang, at, anew
+        self.theirs, self.model, self.m = "", False, marks(lang)
 
-    def stop(self):
-        """The full stop it had, where the next caption has taken it off since (seams.patch)."""
-        return "." if self.first == self.cap.text + "." else ""
-
-
-def follows(a, b):
-    """b may go on from a: in the same language, and soon after it."""
-    return a is not None and b is not None and a.cap.lang == b.cap.lang and b.said - a.at <= GAP_MS
+    @property
+    def text(self):
+        return self._text if self.cap is None else self.cap.text
 
 
 class Joins:
-    """The joins of one line of captions: the pipeline's own, or a language's own stream's. router: its
-    Router, whose captions these are."""
+    """What is on the screen of one line of captions (the pipeline's own, or a language's own stream's), and
+    the mark at its end."""
 
-    def __init__(self, pipe, router, tag=""):
-        self._p, self._router, self._tag, self._call = pipe, router, tag, None
+    def __init__(self, pipe, host, tag=""):
+        """host: whose captions these are, for their quotation marks and their Router."""
+        self._p, self._h, self._tag = pipe, host, tag
         self._small, self._large = collections.defaultdict(set), collections.defaultdict(set)   # words as this service shows them inside a line
-        self._anew()
+        self._caps, self._new = [], None                 # those that are up; the one that just went up
+        self._break = self._ends = False                 # nothing goes on from those before; and what is owed is put on the last of them
+        self._open = False                               # a quotation is open as Soniox has it
 
-    def reset(self):
-        """The wall is about to be cleared, or a service begins: what went up before is no caption to go on from."""
-        if self._call is not None:
-            self._p.unask(self._call)
-        self._pay_here()
-        self._anew()
-
-    def _anew(self):
-        self._caps, self._line = [], collections.deque()  # those that went up; those whose join is still to come
-        self._a = self._b = self._gen = self._call = None     # the join in hand, and how far it has got
-        self._rests, self._ends = False, False           # it waits for the next caption; none comes after those being checked
-        self._owed, self._off, self._since, self._asks = "", None, 0, False    # a closing mark owed, the caption it came off, the words since; a question mark
-
-    # ---- captions come ---------------------------------------------------------------------------
-    def up(self, cap, src, src_lang, said):
-        """A caption went up. said: when its words were (epoch ms)."""
-        p = self._p
-        if p.cfg.join_judge not in ("on", "log") or not p.cfg.router:
+    # ---- what is said to it --------------------------------------------------------------------------
+    def up(self, cap, src):
+        """A caption went up."""
+        if not self._p.cfg.marks():
+            self._caps = []
             return
-        if not p.standing(cap):                          # at the Router as the wall was cleared: it can't be changed any more
-            return self._come(None)
-        first = min((t for t in said or () if t is not None), default=p.wall)
-        x = _Up(cap, src or "", src_lang or "", min(first, p.wall), p.wall, p.now)
-        self._caps.append(x)
-        self._come(x)
+        for w in _WORD.findall(cap.text):
+            if w != "I" or cap.lang != "en":
+                (self._small if w[0].islower() else self._large)[cap.lang].add(w)
+        self._new = _Up(cap, None, src or "", cap.lang, self._p.wall)
+        self._caps = [*self._caps, self._new][-KEEP:]
+
+    def wrote(self, s, model, note):
+        """...and this is what the Router had of it. model: the Model wrote it. note: for the record."""
+        x, self._new = self._new, None
+        if x is None:
+            return
+        x.theirs, x.model = s.en, model
+        x.anew = len(self._caps) < 2 or not self._follows(self._caps[-2], s)
+        self._open = self._open and not x.anew
+        o, c = quotes.ends(quotes.turned(s.en, x.lang), x.m.open == "„")
+        self._open = o >= 0 or self._open and c < 0
+        if note:
+            self._p.kept(x.cap.row, x.lang, x.cap.band).setdefault("joins", []).append(note)     # a row may hold two captions
+            self._p.touch(x.cap.row)
+
+    def anew(self):
+        """Does a packet that comes now begin a text of its own? Once after each `over`."""
+        begins, self._break = self._break, False
+        return begins
 
     def over(self, gone=False):
-        """Nothing goes on from the newest caption: Stop, a hold, the Router off; gone: its language.
-        Those the Router is still checking belong to it."""
-        self._ends = True
-        self.settle(gone)
+        """Nothing goes on from what was said until now: Stop, a hold, the Router off; gone: its language.
+        What the Router is still checking belongs to it."""
+        self._break = self._ends = True
+        if gone:
+            self._pay()
+        self.settle()
 
-    def settle(self, gone=False):
-        if self._ends and (gone or self._router.idle()):
+    def settle(self):
+        if self._ends and self._h.router.idle():
             self._ends = False
-            self._come(None)
+            self._pay()
 
-    def _come(self, x):
-        self._line.append(x)
-        if self._rests:
-            call, self._call, self._rests = self._call, None, False
-            self._p.unask(call)
-            self._go(self._next())
-        elif self._gen is None:
-            self._go()
+    def reset(self):
+        """The wall is about to be cleared, or a service begins."""
+        self._pay()
+        self._caps, self._new, self._break, self._ends, self._open = [], None, False, False, False
 
-    def _next(self):
-        """The caption after the one in hand, None where none goes on from it, or WAIT."""
-        if not self._line:
-            return WAIT
-        return self._line[0] if follows(self._b, self._line[0]) else None
+    # ---- a packet comes ------------------------------------------------------------------------------
+    def _follows(self, a, s):
+        """The packet may go on from this caption: in the same language, and said soon after it."""
+        if a is None or s.anew or a.lang != s.lang or s.lang in NO_STOPS or a.cap is not None and not self._p.standing(a.cap):
+            return False
+        return min((t for t in s.said or () if t is not None), default=s.wall) - a.at <= GAP_MS
 
-    def _go(self, got=None):
-        """The join in hand as far as it gets without an answer, then those behind it."""
-        while True:
-            try:
-                if self._gen is None:
-                    if not self._line:
-                        return
-                    self._a, self._b = self._b, self._line.popleft()
-                    self._gen, got = self._join(self._a, self._b), None
-                asks = self._gen.send(got)
-            except StopIteration:
-                self._gen = None
-                continue
-            except Exception as exc:                     # noqa: BLE001 -- the captions stand as they are
-                self._gen = None
-                self._p.log("warn", f"{self._tag}join: {type(exc).__name__}: {exc}")
-                continue
-            if asks is not None:
-                self._call = self._p.ask("join", asks, JUDGE_MS if asks["ask"] in ("stop", "quote") else LUNA_MS, self._told)
-                return
-            got = self._next()
-            if got is WAIT:
-                self._rests, self._call = True, self._p.rest(NEXT_MS, self._told)
-                return
+    def _before(self, s):
+        """The caption the packet goes on from, or None."""
+        a = self._caps[-1] if self._caps and self._p.cfg.marks() else None
+        return a if self._follows(a, s) and says(a.text) and says(s.en) else None
 
-    def _told(self, data, late):
-        self._call, self._rests = None, False
-        self._go(data if isinstance(data, dict) and "error" not in data else None)
+    def _mark(self, a, B):
+        """The caption before as the question about its mark has it: with a sentence ended there, or None. Where the
+        Model left its line open and Soniox ended a sentence, it is Soniox's stop that is asked about."""
+        A, m = a.text, a.m
+        if self._his_stop(a):
+            A = m.cut(A)[0] + m.cut(a.theirs)[1].strip()
+        return A if m.end(A) == "sentence" and m.open not in B and not starts_small(B) and not m.closed(A) else None
 
-    # ---- one join ----------------------------------------------------------------------------------
-    # A generator: it yields a question, and is sent its answer or None; or None, and is sent the
-    # caption that follows b, or None.
-    def _join(self, a, b):
-        if a is not None:
-            for w in _WORD.findall(a.cap.text):
-                if w != "I" or a.cap.lang != "en":
-                    (self._small if w[0].islower() else self._large)[a.cap.lang].add(w)
-        if not follows(a, b) or b.cap.lang in NO_STOPS:
-            return
-        del self._caps[:max(0, self._caps.index(b) - KEEP)]
-        did, note, owed = [], {}, self._owed
-        if owed:
-            yield from self._still(a, b, did, note)
-        self._pay(a, b, did)
-        # A caption that opens a quotation, wherever in it, begins something else; one of marks alone, nothing.
-        if not owed and self._p.now - b.now <= LATE_MS and says(a.cap.text) and says(b.cap.text) and b.m.open not in b.cap.text:
-            yield from self._mend(a, b, did, note)
-        if self._p.cfg.join_judge == "on" and "goes on" not in did and starts_small(b.cap.text) and b.m.goes_on(a.cap.text):
-            self._put(a, b.m.goes_on(a.cap.text))
-            did.append("comma in the quotation")
-        if did or note:
-            self._write(a, b, did, note)
-        if (self._owed or self._asks) and (yield None) is None:
-            self._pay_here()
+    def _his_stop(self, a):
+        """The Model wrote this caption and left it open, or at a comma, where Soniox ended a sentence."""
+        return a.model and a.m.end(a.theirs) == "sentence" and not set(a.m.kinds(a.m.cut(a.text)[1])) & set(".?!:”")
 
-    def _still(self, a, b, did, note):
-        """A closing mark is owed, and the caption before ended at a comma: is the new one the quoted words
-        still? (Nobody goes over to his own words in the middle of a clause: asked everywhere, it closed two
-        English quotations there and helped none.)"""
-        B, m = b.cap.text, b.m
-        if self._p.now - b.now > LATE_MS or not says(B) or m.open in B or B.endswith((":", "：")) or not m.cut(a.cap.text)[1].strip():
-            return
-        d = yield self._question("quote", b, m.close(a.cap.text, self._owed), B, b.src)
-        note["quote"] = d and d.get("digit")
-        if note["quote"] == "2":
-            self._back(a, m, did)
-
-    def _back(self, a, m, did):
-        """The quoted words ended before the new caption. Where a sentence ended with the mark that came off,
-        it goes back there: the next one was his own from its start. Where the quoted sentence ran on, it goes
-        on the caption before ("Blessed be the Lord, | God, our salvation,” | and I greet you")."""
-        off, t = self._off, self._off.cap.text
-        if m.ended(t):
-            self._put(off, m.close(t, self._owed))
-            self._owed = ""
-        else:
-            self._put(a, self._shut(a.cap.text, m))
-        did.append("mark back")
-
-    def _pay_here(self):
-        """The words stopped with the caption in hand: what is owed goes on it."""
-        did = (["question mark on"] if self._asks else []) + (["mark on"] if self._owed else [])
-        if did:
-            self._put(self._b, self._shut(self._b.cap.text, self._b.m))
-            self._write(self._a, self._b, did, {})
-
-    def _pay(self, a, b, did):
-        """The marks owed: on the new caption, where the sentence or the quoted words end in it."""
-        B, m = b.cap.text, b.m
-        self._since += m.words(B)
-        if self._owed and (m.open in B or B.endswith((":", "：")) or not says(B) or self._since > OWED_WORDS):
-            self._back(a, m, did)
-        ends = bool(self._owed) and m.ended(B + b.stop())
-        if ends:
-            B += b.stop()
-        B = self._ask(B, did, m)
-        if ends:
-            B, self._owed = m.close(B, self._owed), ""
-            did.append("mark on")
-        self._put(b, B)
-
-    def _ask(self, B, did, m):
-        """The new caption with the question mark that is owed, if its sentence ends in it."""
-        now = m.asked(B) if self._asks else None
-        if now is None:
-            return B
-        self._asks = False
-        if now != B:
-            did.append("question mark on")
-        return now
-
-    def _shut(self, t, m):
-        """A caption with every mark that is owed, though its sentence has not ended."""
-        t = m.close(t.rstrip(f" –—-{INNER}") + m.ask if self._asks else t, self._owed)
-        self._owed, self._asks = "", False
-        return t
-
-    def _mend(self, a, b, did, note):
-        A, B, m, shut, way, low = a.cap.text, b.cap.text, b.m, "", "", False
-        was = A, m.first(B)
-        if m.end(A) == "quotation":
-            # Closed without a mark of its own: taken off, the closing one would leave two sentences run together.
-            if B.endswith((":", "：")) or not starts_small(B) and not m.marked(m.unclosed(A)[0]):
-                return
-            d = yield self._question("quote", b, A, B, b.src)
-            note["quote"] = d and d.get("digit")
-            if note["quote"] != "1":
-                return
-            A, shut = m.unclosed(A)
-        if m.end(A) == "sentence":
-            way = yield from self._stop(a, b, A, bool(shut), note)
-            if way:
-                low = yield from self._lowers(b, A)
-        if not shut and not way:
-            return
-        # From here on nothing is asked: the marks are set by how the two read now. The new caption may
-        # have lost its full stop to the next one meanwhile (seams.patch).
-        B = b.cap.text
-        if (a.cap.text, m.first(B)) != was:
-            note["changed"] = True
-            return
-        here = (["goes on"] if shut else []) + ([] if not way else ["no mark" if way == "none" else "comma"])
-        if self._p.cfg.join_judge != "on":
-            note["would"] = here
-            return
-        did += here
-        if way:
-            body, had = m.cut(A)
-            A, self._asks = body + ("" if way == "none" else m.comma), m.asks(had)
-        ends = bool(shut) and m.ended(B + b.stop())
-        if ends:                                         # the next caption, asked about in its turn, may be somebody else's words
-            B += b.stop()
-        B = self._ask(m.small(B) if way and low else B, did, m)
-        if ends:
-            B = m.close(B, shut)
-        elif shut:
-            self._owed, self._off, self._since = shut, a, m.words(B)
-        self._put(a, A)
-        self._put(b, B)
-
-    def _stop(self, a, b, A, goes_on, note):
-        """What belongs after A's last word: "comma", "none", or "" for the mark that is there."""
-        B = b.cap.text
-        if b.m.closed(A):
-            return ""
-        d = yield self._question("doubt", b, A, B, b.src, self._ways(A, B, b.cap.lang))
-        note["doubt"] = d and d["s"]
-        if goes_on and starts_small(B):                  # inside a quotation that goes on: it does not begin a sentence
-            return "comma" if d is not None and d["comma"] >= d["none"] else "none"
-        if d is None or d["s"] <= b.m.doubt:
-            return ""
-        src = b.src
-        if not b.m.done(B):
-            n = yield None
-            if n is not None and says(n.cap.text):
-                B, src = b.cap.text + b.m.gap + n.cap.text, b.src + marks(b.src_lang).gap + n.src
-        d = yield self._question("stop", b, A, B, src)
-        note["judge"] = d and d.get("digit")
-        way = b.m.ways.get(note["judge"], "")
-        return "comma" if way == "none" and b.m.again(A, b.cap.text) else way
+    def question(self, s, line):
+        """What Luna is to say of the mark before a packet, as Soniox wrote it (scripts/join_judge.py), or None where there
+        is nothing to ask. line: the packets before it that are not up yet."""
+        if not self._p.cfg.marks():
+            return None
+        there = [*self._caps, *(_Up(None, x.en, x.ro, x.lang, x.wall, x.anew) for x in line)]
+        a, B, m = there[-1] if there else None, s.en, marks(s.lang)
+        A = self._mark(a, B) if self._follows(a, s) and says(a.text) and says(B) else None
+        if A is None:
+            return None
+        i = at = len(there) - 1
+        while at > max(0, i + 1 - SENTENCE) and not there[at].anew and there[at - 1].lang == s.lang and not m.end(there[at - 1].text):
+            at -= 1
+        lead, words, low = [x.text for x in there[at:i]], m.cut(A)[0], self._lowered(B, s.lang)
+        ways = [("keep", A, B), ("comma", words + m.comma, low), ("none", words, low)]
+        if low != B and m.first(B).lower() in DIVINE.get(s.lang, ()):
+            ways.append(("comma-cap", words + m.comma, B))
+        return {"lang": s.lang, "src_lang": s.spoken, "earlier": m.gap.join(x.text for x in there[max(0, at - CONTEXT):at] if x.lang == s.lang),
+                "on": m.gap.join([*lead, A]), "on_src": marks(s.spoken).gap.join(x.src for x in there[at:]), "new": B, "new_src": s.ro,
+                "ways": [[way, m.gap.join(t for t in (*lead, x, y) if t)] for way, x, y in ways]}
 
     def _sure(self, w, lang):
         """A word that is no name: listed, or this service has shown it small inside a line."""
@@ -465,61 +313,87 @@ class Joins:
             return B
         return m.small(B) if self._sure(w, lang) or lang not in SAFE and w not in self._large[lang] else B
 
-    def _lowers(self, b, A):
-        """Whether the new caption takes a small letter. A word that may stand for God, one this service has
-        not shown small, and one it has shown both ways, are asked about with both spellings printed."""
-        B, lang, m = b.cap.text, b.cap.lang, b.m
-        w, low = m.first(B), m.small(B)
-        if low == B:
-            return False
-        if self._sure(w, lang) and w not in self._large[lang] and w.lower() not in DIVINE.get(lang, ()):
-            return True
-        body = m.cut(A)[0]
-        d = yield self._question("spelling", b, A, B, b.src, [("keep", A, B), ("comma, small", body + m.comma, low), ("none, small", body, low),
-                                                              ("comma, capital", body + m.comma, B), ("none, capital", body, B)])
-        return bool(d and d.get("small"))
+    # ---- its turn has come -----------------------------------------------------------------------------
+    def doubted(self, s):
+        """Why the Model is to say which mark belongs before a packet: "join", "quote", or "" where the mark stays."""
+        a = self._before(s)
+        if a is None:
+            return ""
+        A, B, m = a.text, s.en, a.m
+        end, doubt = m.end(A), s.join is not None and s.join > m.doubt
+        if end == "sentence" and starts_small(B):        # after a full stop it comes off by rule (seams.patch)
+            return "" if m.kinds(m.cut(A)[1]) == ["."] and A.endswith(".") else "join"
+        if self._quoted() and not self._open:            # Soniox has closed it, the screen has not: nobody else will. Not in the
+            return "quote" if m.cut(A)[1].strip() else ""        # middle of a clause: nobody goes over to his own words there
+        if end == "quotation":
+            return "quote" if m.open not in B and not B.endswith((":", "：")) and (starts_small(B) or m.marked(m.unclosed(A))) else ""
+        return "join" if doubt and self._mark(a, B) else ""
 
-    def _ways(self, A, B, lang):
-        """The join as it stands, and each way it may be mended: (its name, the caption before, the new one)."""
-        m = marks(lang)
-        body, low = m.cut(A)[0], self._lowered(B, lang)
-        ways = [("keep", A, B), ("comma", body + m.comma, low), ("none", body, low)]
-        if low != B and m.first(B).lower() in DIVINE.get(lang, ()):
-            ways.append(("comma-cap", body + m.comma, B))
-        return ways
+    def before(self, s):
+        """What the Model is told of the screen before a line, or None: nothing on it goes on into this one."""
+        a = self._before(s)
+        if a is None:
+            return None
+        i = at = len(self._caps) - 1
+        quote, m = self._quoted() or a.m.end(a.text) == "quotation", a.m
+        while at > max(0, i + 1 - (QUOTATION if quote else SENTENCE)) and not self._caps[at].anew and (
+                m.open not in self._caps[at].text if quote else not m.end(self._caps[at - 1].text)):
+            at -= 1
+        return {"text": m.gap.join(x.text for x in self._caps[at:]), "mark": m.cut(a.text)[1].strip(), "quote": quote}
 
-    def _question(self, ask, b, A, new, src, ways=()):
-        """What a question shows (scripts/join_judge.py): the captions before, the sentence or quotation on
-        the screen, and the new caption, each with what was spoken. A: the caption before b, as it is asked
-        about; new, src: b's words, perhaps with the next one's after them."""
-        caps, i, m, heard = self._caps, self._caps.index(b), b.m, marks(b.src_lang)
-        at = i - 1
-        if ask == "quote":
-            while at > max(0, i - QUOTATION) and m.open not in caps[at].cap.text:
-                at -= 1
-        else:
-            while at > max(0, i - SENTENCE) and caps[at - 1].cap.lang == b.cap.lang and not m.end(caps[at - 1].cap.text):
-                at -= 1
-        lead = [x.cap.text for x in caps[at:i - 1]]
-        body = {"ask": ask, "lang": b.cap.lang, "src_lang": b.src_lang,
-                "earlier": m.gap.join(x.cap.text for x in caps[max(0, at - CONTEXT):at] if x.cap.lang == b.cap.lang),
-                "on": m.gap.join([*lead, A]), "on_src": heard.gap.join(x.src for x in caps[at:i]), "new": new, "new_src": src}
-        if ways:
-            body["ways"] = [[way, m.gap.join(t for t in (*lead, x, y) if t)] for way, x, y in ways]
-        return body
+    def put(self, s, line, mark):
+        """The packet goes up as `line`: the mark before it with it. mark: what the Model says belongs there; None:
+        it was not asked, or did not say. Returns what is noted of it in the record."""
+        a, note = self._before(s), {} if s.join is None else {"doubt": s.join}
+        if a is None:
+            self._pay()
+            return note
+        A, m = a.text, a.m
+        words, had = m.cut(A)
+        was, new = m.kinds(had), had
+        w = m.first(line)
+        begins = line[:1] in m.open + "‘\"" or bool(w and w[0].isupper() and w != "I" and self._sure(w, s.lang))     # a sentence, or somebody's words: no name
+        if mark is not None:
+            new = m.settle(had, mark)
+            his = m.cut(a.theirs)[1].strip() if self._his_stop(a) else had
+            if (begins or m.closed(words)) and (m.stops(his) or ":" in m.kinds(his)) and not m.stops(new) and ":" not in m.kinds(new):
+                # "It goes on", and then it begins, or its verb has closed it: the stop stays. Whose words they are is the Model's to say.
+                new = his if line[:1] in m.open else m.settle(his, next(k for k in m.kinds(his) if k in ".?!:") + "”" * ("”" in m.kinds(new)))
+            if "”" in m.kinds(new) and "”" not in was and not self._quoted():
+                new = m.settle(had, "".join(k for k in m.kinds(new) if k != "”"))        # nothing is open that it could close
+        elif self._his_stop(a) and not starts_small(line) or a.model and not was and set(m.kinds(m.cut(a.theirs)[1])) & set(",:;"):
+            new = m.cut(a.theirs)[1].rstrip()            # both as Soniox wrote them, had the Model not left its line open: so is the mark
+        if new != had and not words.endswith(("–", "—", "-")):
+            note["did"] = _done(was, m.kinds(new))
+            self._set(a, words + new)
+            self._p.log("info", f"{self._tag}join: {', '.join(note['did'])} · {' '.join(a.text.split()[-4:])} | {' '.join(line.split()[:4])}")
+        return {**note, **({"mark": mark} if mark is not None else {})}
 
-    # ---- what is done --------------------------------------------------------------------------------
-    def _put(self, x, text):
-        if text != x.cap.text:
-            self._p.mend(x.cap, text, x.src)
+    def _set(self, a, text):
+        """The caption before, with its marks set. Is a quotation open after it now?"""
+        self._p.mend(a.cap, text, a.src)
+        at = len(self._caps) - 1
+        while at and not self._caps[at].anew:
+            at -= 1
+        self._h.quotes.again([x.cap for x in self._caps[at:]])
 
-    def _write(self, a, b, did, note):
-        """In the record, with the new caption: what was thought of its join, what was done, and how long
-        after it went up."""
-        p, cap = self._p, b.cap
-        note.update({**({"did": did} if did else {}), "ms": round(p.now - b.now)})
-        p.kept(cap.row, cap.lang, cap.band).setdefault("joins", []).append(note)     # a row may hold two captions
-        p.touch(cap.row)
-        if did or note.get("would"):
-            p.log("info", f"{self._tag}join: {', '.join(did) or 'would: ' + ', '.join(note['would'])} · "
-                          f"{' '.join(a.cap.text.split()[-4:])} | {' '.join(cap.text.split()[:4])}")
+    def _quoted(self):
+        """A quotation that began in this text is open on the screen."""
+        q, last = self._h.quotes.open, self._caps[-1] if self._caps else None
+        return (q is not None and last is not None and q.cap.lang == last.lang and self._p.standing(q.cap)
+                and any(x.cap is q.cap for x in self._caps))
+
+    def _pay(self):
+        """The words stopped, or go on in another language: a quotation that is open on the screen alone is closed."""
+        a = self._caps[-1] if self._caps else None
+        if a is None or not self._quoted() or self._open or not self._p.standing(a.cap):
+            return
+        words, had = a.m.cut(a.text)
+        self._set(a, words + a.m.settle(had, "".join(k for k in a.m.kinds(had) if a.m.lang == "en" or k in ".?!") + "”"))
+
+
+def _done(was, now):
+    """What became of the marks, for the record and the log."""
+    names = {".": "full stop", "?": "question mark", "!": "exclamation mark", ",": "comma", ":": "colon", ";": "semicolon", "–": "dash"}
+    a, b = (next((k for k in x if k != "”"), "") for x in (was, now))
+    return ([names.get(b, "no mark")] if a != b else []) + (["goes on"] if "”" in was and "”" not in now else ["closed"] if "”" in now and "”" not in was else [])

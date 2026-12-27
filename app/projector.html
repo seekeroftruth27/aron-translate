@@ -50,15 +50,24 @@
      position:relative so a settled word can be nudged along its line (the
      slide when a neighbour changes width) -- inline boxes can't be transformed,
      but they can be offset.
-     The entrance is a TRANSITION from an inline opacity:0 that mount() sets and
+     The entrance is a TRANSITION from an inline start that light() sets and
      clears (see there), not a keyframe animation: an animation overrides the
      transition, so a word dimmed while still fading in (the last words of a
      sentence, every time the next one starts) snapped from bright to dim in
      one frame instead of easing. A transition re-targets smoothly. */
-  /* --fade is set from the pace (setPace): the entrance spans ~FADE_WORDS words,
-     so at a slow pace several words are mid-fade at once -- a soft gradient
-     trailing the reading point rather than one word popping in at a time. */
-  .rows .w { position:relative; opacity:var(--live); transition:opacity var(--fade,.55s) ease; }
+  .rows .w { position:relative; opacity:var(--live); transition:opacity .5s ease;
+             padding:.4em 0; }                      /* moves nothing, but the mask below reaches the marks of tall letters */
+  /* A word as it is typed: lit from its first letter to its last. The mask is as wide as --n words and two
+     more, bright over the first, dark over the last and an even slope between them, and it slides from its
+     dark end to its bright one in --up (main.js, light()). */
+  .rows .w.up { --slope:#000 calc(100%/(var(--n) + 2)), transparent calc(100% - 100%/(var(--n) + 2));
+                -webkit-mask:linear-gradient(to right, var(--slope)) 0 0/calc(100%*(var(--n) + 2)) 100% no-repeat;
+                mask:linear-gradient(to right, var(--slope)) 0 0/calc(100%*(var(--n) + 2)) 100% no-repeat;
+                transition:opacity .5s ease, -webkit-mask-position var(--up) linear, mask-position var(--up) linear; }
+  .rows [dir=rtl] .w.up { -webkit-mask-image:linear-gradient(to left, var(--slope)); mask-image:linear-gradient(to left, var(--slope));
+                          -webkit-mask-position:100% 0; mask-position:100% 0; }
+  .rows .w i { font-style:normal; transition:opacity .3s ease; }
+  .rows .w i.late { opacity:0; }          /* a last mark, until the next words come (main.js, fill()) */
   .rows .w.dim  { opacity:var(--dim); }   /* sentences before the one being read (same tone now) */
   .rows .w.exit { opacity:0; transition-duration:.55s; }            /* the line falling off the top */
   /* The wallpaper (CT_PROJECTOR_WALLPAPER): a picture filling the screen. The dark strip

@@ -2029,6 +2029,20 @@ class HandedOver(unittest.TestCase):
             b.final(EN[0], call=call)                      # it answers all the same
             self.assertEqual((b.shown(), b.original()), (EN[:1], RO[:1]), waited)
 
+    def test_a_slow_answer_outlives_a_second_change(self):
+        """Asked for just before the Router went on, it stayed the Model's, so nobody heard its words again. Then a
+        language was added, and the answer, by now a slow one, was given up: a line missing in Hungarian (2026-12-26)."""
+        b = Placed(langs=["ro", "en", "hu"])
+        b.says(0)
+        hu = next(a[0] for a in b.of("ask") if a[2]["target_lang"] == "hu")
+        b.wait(1000)
+        b.do("set", router=True)
+        b.wait(2500)
+        b.do("set", langs=["ro", "en", "hu", "de"])
+        self.assertNotIn((hu,), b.of("drop"))
+        b.final(HU[0], call=hu)
+        self.assertEqual(b.shown("hu"), HU[:1])
+
     def test_three_languages_from_a_model_to_soniox_and_back(self):
         b = Placed(langs=["ro", "en", "hu"])
         b.says(0)

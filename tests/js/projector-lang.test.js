@@ -19,7 +19,7 @@ before(async()=>{
   location.search='?lang=ES';                                // in capitals
   await import('../../app/static/projector/main.js');
   await settle(); sock().up(); sock().say({type:'welcome',protocol:1,epoch:'e1',seq:0,role:'view'});
-  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:1,segs:[{id:'s0',text:'Hola.',done:true,on:['0'],lang:'es'},{id:'s9',text:'Hello.',done:true,on:['1'],lang:'en'}],pace:{wps:8,dwell:0,lines:3}}});
+  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:1,segs:[{id:'s0',text:'Hola.',done:true,on:['0'],lang:'es'},{id:'s9',text:'Hello.',done:true,on:['1'],lang:'en'}],pace:{wps:8,lines:3}}});
 });
 
 test('it says which language it shows, and shows that one wherever it is', async()=>{

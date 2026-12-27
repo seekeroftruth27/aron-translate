@@ -9,9 +9,9 @@ import {B, device, plugged, tick, settle, ROOT, loadMarkup, parse} from './brows
 const PAGE=path.join(ROOT,'app','lite.html'), LITE=path.join(ROOT,'app','static','lite');
 const SETTINGS={values:{langs:'en,ro',autoMode:true,autoPrayer:false,tts:false,ttsProv:'soniox',sxVoice:'maya',elVoice:'',wallLines:3,
                         webText:[],webSpeech:[],model:'gpt-6.1-terra'},
-                menu:{models:[],languages:['en','ro','hu','de'],voices:[{provider:'soniox'}]}, plan:{router:true,voice:{languages:['en','ro'],delay_s:9}}};
+                menu:{models:[],languages:['en','ro','hu','de'],voices:[{provider:'soniox'}]}, plan:{router:true,marks:true,voice:{languages:['en','ro'],delay_s:9}}};
 const CAPS={lite:true, version:'9.9', languages:{en:'English',ro:'Romanian',hu:'Hungarian',de:'German'}, tts:true, stt_stream:true, record:true,
-            soniox_model:'stt-rt-v6', publish:true, projector_lines:3, router_model:'gpt-6-luna', join_judge:'on', join_model:'gpt-6.2-sol', lan_url:'',
+            soniox_model:'stt-rt-v6', publish:true, projector_lines:3, router_model:'gpt-6-luna', lan_url:'',
             initial_settings:SETTINGS};
 const VOICES={voices:[{name:'Maya',voice_id:'maya',gender:'female'},{name:'Noah',voice_id:'noah',gender:'male'},{name:'Ours',voice_id:'c1',cloned:true}],
               default:{voice_id:'maya',name:'Maya'}};
@@ -80,7 +80,7 @@ test('it opens as the server has it, and changes nothing', ()=>{
   assert.deepEqual([...$('langA').options].map(o=>o.textContent), ['English','German','Hungarian','Romanian']);
   assert.deepEqual([$('langA').value,$('langB').value,$('autoMode').checked,$('autoPrayer').checked,text('voiceState')], ['en','ro',true,false,'Off']);
   assert.deepEqual([...$('about').children].map(li=>li.textContent),
-    ['Speech-to-text: Soniox v6','Translation: Soniox, doubtful lines by GPT-6.1 Terra','Checks: GPT-6 Luna, and GPT-6.2 Sol for punctuation','Version: 9.9']);
+    ['Speech-to-text: Soniox v6','Translation: Soniox, doubtful lines and punctuation by GPT-6.1 Terra','Checks: GPT-6 Luna','Version: 9.9']);
   assert.equal(text('voiceLag'), '9');
 });
 

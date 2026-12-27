@@ -35,7 +35,7 @@ ms), and gives back what is to be done, in order:
     ("draft", n, text, lang, band) ("failed", n, text, lang, band)   three or more: which language and band
     ("revised", seq, text)                                       a row's words as Soniox finalised them
     ("say", cap, text, lang, t) ("shown", cap, said)             the voice; when its words were said
-    ("ask", call, what, body) ("drop", call)                     what: route, translate, quote, join; drop: not waited for
+    ("ask", call, what, body) ("drop", call)                     what: route, translate, quote; drop: not waited for
     ("timer", name, ms) ("cancel", name)
     ("history", body) ("history_fix", body)                      the translator's context; a line of it set right
     ("packet", seq, text, prev)                                  the ears
@@ -122,7 +122,7 @@ class Pipeline:
         self.lanes, self._lane_calls = {}, {}            # three languages or more: each's translator; their calls
         self.sx = {}                                     # ...where Soniox writes them: each's own stream (sxlane.py)
         self.gate, self.direction, self.router = Gate(home), Direction(), Router(self)
-        self.quotes, self.commits, self.joins = quotes.Quotes(self._edit, self.log), Commits(), Joins(self, self.router)
+        self.quotes, self.commits, self.joins = quotes.Quotes(self._edit, self.log), Commits(), Joins(self, self)
         self.lines, self.rows = [], {}                   # every row as the record has it; those in the transcript
         self.page, self.dead = 0, 0                      # counts the clears; the newest caption wiped
         self.last, self.caps = None, caps                # the newest caption
@@ -1265,7 +1265,7 @@ class Pipeline:
         self.log("info", ("Soniox" if why == "soniox" else "Router → " + why) + f" caption [{js.length(text)}c] {js.clip(text, 60)}")
         if not band:
             self.emit("say", cap.id, text, lang, j.get("spoke"))
-        self.joins.up(cap, src, src_lang or j.get("src_lang"), said)
+        self.joins.up(cap, src)
 
     def standing(self, cap):
         """Still in the transcript, and not wiped from the wall."""
@@ -1283,10 +1283,17 @@ class Pipeline:
         return True
 
     def mend(self, cap, text, src):
-        """A caption set right after it went up (joins.py): where it shows, in its row, and in what the
-        translator is told was said."""
+        """The mark at a caption's end is another one, now that the next is there (joins.py): where it shows, in its
+        row, and in what the translator is told was said."""
         if not self._edit(cap, lambda t: text):
             return
+        self._reads(cap)
+        if src:
+            pair = self.cfg.pair()
+            self.emit("history_fix", {"src": src, "tgt": cap.text, "target_lang": cap.lang, **({"pair": pair} if pair else {})})
+
+    def _reads(self, cap):
+        """A caption was set right on the wall: its row, which the record and the downloads have, says the same."""
         into = self.kept(cap.row, cap.lang, cap.band)
         beside = [c for c in cap.row.caps if c.kept and c.lang == cap.lang and self.kept(c.row, c.lang, c.band) is into]
         if cap in beside and into["tgt"] == " ".join(c.kept for c in beside):      # a row may hold two
@@ -1295,9 +1302,6 @@ class Pipeline:
             self.packets.reads(cap.id, cap.text)
             into["tgt"] = " ".join(c.kept for c in beside)
             self.touch(cap.row)
-        if src:
-            pair = self.cfg.pair()
-            self.emit("history_fix", {"src": src, "tgt": cap.text, "target_lang": cap.lang, **({"pair": pair} if pair else {})})
 
     def _all_joins(self):
         return [self.joins, *(x.joins for x in self.sx.values())]
@@ -1326,6 +1330,8 @@ class Pipeline:
         if fixed != js.trim(c.text):
             c.text = fixed
             self._fix(c, fixed, lang)
+            if self.cfg.marks():                         # as every mark that is set there; else the row keeps it, as the old page's did
+                self._reads(c)
             self.log("info", "seam: dropped the previous caption's full stop")
 
     # ---- the quotation judge, one caption later ----------------------------------------------
@@ -1427,7 +1433,9 @@ class Pipeline:
                         pump.give(lang, to)
                 elif lang in gone or lang not in c.langs:
                     pump.drop(lang)
-                elif self.listening and not self.held:   # Soniox's from here: it hears again what no Model has begun to answer
+                elif self._maker(c, lang) != self._maker(new, lang) and self.listening and not self.held:
+                    # Soniox's from here: it hears again what no Model has begun to answer. (Its already: what a
+                    # Model still has is not heard again, so it is left to finish.)
                     first = pump.drop(lang, begun=False)
                     if first is not None:
                         stands[lang] = min(stands[lang], first)

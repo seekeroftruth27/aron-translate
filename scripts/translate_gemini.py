@@ -131,7 +131,7 @@ import time
 
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
-from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, anchored_turn,
+from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, before_line, anchored_turn,
                               DEFAULT_TARGET_LANG, _strip_meta, _tag_for,
                               history_turns, system_prompt_for)
 
@@ -652,7 +652,7 @@ def _build_payload(text, history, model, target_lang, temperature,
                                          "data": base64.b64encode(audio).decode("ascii")}})
     contents.append({"role": "user", "parts": parts})
     return {
-        "system_instruction": {"parts": [{"text": system_prompt_for(pair, expressive)}]},
+        "system_instruction": {"parts": [{"text": system_prompt_for(pair, expressive, before=bool(before_line(draft)))}]},
         "contents": contents,
         "generationConfig": {
             "temperature": temperature,

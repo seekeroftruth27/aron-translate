@@ -313,19 +313,20 @@ class TheRouter(Base):
         self.assertEqual(self.t.state()["router"]["sent"], 1)
 
     def test_a_full_stop_in_mid_sentence_is_taken_off_everywhere(self):
+        """The mark before a line comes with it, from the Model: on the wall, the page and the website, in the record, and in
+        what the translator is told was said."""
         self.t._env = lambda: {"quote_judge": "off", "join_judge": "on"}
-        self.answers["join"] = {"s": 1, "comma": .5, "none": .3, "digit": "1"}       # to Luna's question, and to the judge's
+        self.answers.update(route={"route": False, "join": 1, "ms": 5}, translate={"text": "so that none went hungry.", "mark": ","})
         self.open(router=True, model="gpt-6-sol", voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}}, out={"web": True})
         self.stream()
         self.say(src("Le-a dat pâine."), xl("He gave them bread."))
         self.say(src("Ca nimeni să nu flămânzească."), xl("So that none went hungry."))
-        self.assertEqual([body["ask"] for w, body in self.asked if w == "join"], ["doubt", "stop"])
-        self.assertEqual(self.caps(), [("s1", "final", "He gave them bread."), ("s2", "final", "So that none went hungry."),
-                                       ("s1", "fix", "He gave them bread,"), ("s2", "fix", "so that none went hungry.")])
-        self.assertEqual([c["text"] for c in self.events("transcript.caption") if c["kind"] == "fix"], ["He gave them bread,", "so that none went hungry."])
-        self.assertEqual([(m["src"], m["tgt"]) for m in self.mended], [("Le-a dat pâine.", "He gave them bread,"), ("Ca nimeni să nu flămânzească.", "so that none went hungry.")])
-        self.assertEqual([(r["tgt"], r["went_up"]) for r in self.rec.get(S)["rows"]],
-                         [("He gave them bread,", "He gave them bread."), ("so that none went hungry.", "So that none went hungry.")])
+        self.assertEqual([(w, "join" in body) for w, body in self.asked], [("route", False), ("route", True), ("translate", False)])
+        self.assertEqual(self.asked[-1][1]["flagged"]["before"], {"text": "He gave them bread.", "mark": ".", "quote": False})
+        self.assertEqual(self.caps(), [("s1", "final", "He gave them bread."), ("s1", "fix", "He gave them bread,"), ("s2", "final", "so that none went hungry.")])
+        self.assertEqual([c["text"] for c in self.events("transcript.caption") if c["kind"] == "fix"], ["He gave them bread,"])
+        self.assertEqual([(m["src"], m["tgt"]) for m in self.mended], [("Le-a dat pâine.", "He gave them bread,")])
+        self.assertEqual([(r["tgt"], r.get("went_up")) for r in self.rec.get(S)["rows"]], [("He gave them bread,", "He gave them bread."), ("so that none went hungry.", None)])
         self.assertEqual(self.rec.get(S)["rows"][1]["joins"][0]["did"], ["comma"])
 
     def test_a_check_that_never_answers_keeps_sonioxs(self):

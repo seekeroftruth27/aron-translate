@@ -133,7 +133,7 @@ class Reports(Endpoints):
             for name in os.listdir(folder):
                 with open(os.path.join(folder, name), encoding="utf-8") as f:
                     read.update(re.findall(r"\bcaps(?:\(\))?\.(\w+)", f.read()))
-        self.assertLessEqual({"join_model", "voice_delay_s"}, read)
+        self.assertLessEqual({"router_model", "voice_delay_s"}, read)
         self.assertEqual({k for k in read if k in full and k not in controls}, set())
 
     def test_without_keys_nothing_is_offered(self):
@@ -470,9 +470,9 @@ class CaptionStore(Endpoints):
         self.assertEqual(self.feed()["segs"][0]["text"], "Hello there.")
 
     def test_pace_is_clamped(self):
-        self.c.post("/caption", json={"type": "pace", "wps": 5000, "dwell": -1,
+        self.c.post("/caption", json={"type": "pace", "wps": 5000, "dwell": 1000,          # dwell: Hold, until 2026-12-26
                                       "highlight": 99, "lines": 99, "font": 1})
-        self.assertEqual(self.feed()["pace"], {"wps": 1000, "dwell": 0, "highlight": 12, "lines": 12, "font": 30})
+        self.assertEqual(self.feed()["pace"], {"wps": 1000, "highlight": 12, "lines": 12, "font": 30})
 
     def test_a_feed_poll_counts_as_a_projector(self):
         self.c.get("/caption-feed?since=-1&pid=one")

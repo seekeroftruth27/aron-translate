@@ -89,8 +89,7 @@ def _speakers(v):
 
 SCHEMA = {
     "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
-    "wallWps": _num(0, 1000), "wallDwell": _num(0, 10000), "wallHighlight": _num(1, 12),
-    "wallLines": _num(1, 12),
+    "wallWps": _num(0, 1000), "wallHighlight": _num(1, 12), "wallLines": _num(1, 12),
     "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
     "langs": _text(64, LANGS), "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
     "autoPrayer": _bool,

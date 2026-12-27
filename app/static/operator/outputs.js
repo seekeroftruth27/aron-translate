@@ -20,13 +20,24 @@ export function clearWall(){
 $('clearWall').addEventListener('click',clearWall);
 // ---- captions on the channel (aron/outputs/wall.py) ------------------------------
 // The wall's pacing (the Wall knobs in the header): words per second the
-// typewriter reveals (0 = the sentence at once) and the per-line hold, plus
-// how many lines the wall keeps. The server keeps it, so a projector that opens
-// later starts with it rather than its .env default (aron/outputs/wall.py).
-export const wallWps=$('wallWps'), wallDwell=$('wallDwell'), wallHighlight=$('wallHighlight'),
-             wallLines=$('wallLines');
-for(const el of [wallWps,wallDwell,wallHighlight,wallLines]) el.addEventListener('change',()=>{
-  if(el===wallDwell) wallDwell.dataset.saved='1';
+// typewriter reveals (0 = the sentence at once), and how many lines the wall
+// keeps. The server keeps it, so a projector that opens later starts with it
+// rather than its .env default (aron/outputs/wall.py).
+export const wallWps=$('wallWps'), wallHighlight=$('wallHighlight'), wallLines=$('wallLines');
+// Typing is a slider over these rates, in words a second: each one as far as the eye tells them apart, a few faster
+// ones, and at its end the whole sentence at once (0 to the server). One saved that is not here shows at the nearest.
+export const RATES=[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,24,30,40,0];
+export const wallRate=()=>String(RATES[+wallWps.value]);
+export function setWallRate(v){
+  if(v==null) return;
+  const last=RATES.length-1;
+  let at=last; if(+v) for(let i=at=0;i<last;i++) if(Math.abs(RATES[i]-v)<Math.abs(RATES[at]-v)) at=i;
+  wallWps.value=String(at);
+}
+export const wallRateText=()=>+wallRate() ? wallRate()+' words/s' : 'sentence at once';
+export function renderWallRate(){ $('wallWpsV').textContent=wallRateText(); wallWps.setAttribute('aria-valuetext',wallRateText()); }
+wallWps.addEventListener('input',()=>{ renderWallRate(); saveSettings(); renderStrip(); });
+for(const el of [wallHighlight,wallLines]) el.addEventListener('change',()=>{
   if(el===wallHighlight) wallHighlight.dataset.saved='1';
   if(el===wallLines) wallLines.dataset.saved='1';
   saveSettings(); renderLinesSeg(); renderStrip();

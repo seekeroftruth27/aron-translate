@@ -56,12 +56,11 @@ class Service:
         self.voices = (["soniox"] if "soniox" in providers else []) + (
             ["eleven_v4_turbo", "eleven_v4"] if "elevenlabs" in providers else [])
         default_voice = "soniox" if c["tts_provider"] == "soniox" else "eleven_v4_turbo"
-        dwell, bright = c["projector_dwell"], c["projector_highlight"]
+        bright = c["projector_highlight"]
         self.defaults = dict(model=self.models[0], langs="en", sxModel=c["soniox_model"], pace=2, ears=[],
                              router=False, projectors={"0": ["en"]}, speakers={"en": ""}, webText=[], webSpeech=[],
                              webAsk=False, webAskAuto=False, webAsked=[], langsUsed=[], webstream=False,
-                             wallWps=8, wallDwell=0 if dwell <= 0 else 500 if dwell <= 750 else 1000,
-                             wallLines=c["projector_lines"], wallHighlight=bright if bright in (1, 2, 3) else 12,
+                             wallWps=8, wallLines=c["projector_lines"], wallHighlight=bright if bright in (1, 2, 3) else 12,
                              autoMode=False, autoPrayer=False, musicGate="tight", keys=False, attendant=attendant,
                              rec=c["record_on"], recAuto=c["record_autosave"], tts=False,
                              ttsProv=default_voice if default_voice in self.voices else next(iter(self.voices), ""),
@@ -123,6 +122,7 @@ class Service:
         c, provider = self.c, params["tts_provider"]
         speakable = [lang for lang in self.targets if c["tts"] and self.can_say(params, lang)]
         return dict(keys=self.keys(plan), native=plan["native"], router=plan["router"], router_available=plan["router_available"],
+                    marks=plan["marks"] if c.get("join_judge") == "on" else None,          # None: .env has turned it off, whatever the Model
                     all_native=plan["all_native"], out=plan["out"], room=plan["room"], playback=plan["playback"],
                     targets=self._allowed(model), models=[m for m in self.models if all(x in self._allowed(m) for x in langs)],
                     model_only=[x for x in langs if x not in c["heard_languages"]], hears_audio=model == AUDIO_MODEL,
@@ -273,7 +273,8 @@ class Service:
         pace = 2 if all_native else v["pace"]
         own = self.layout(langs, translations, rest, wide) if len(langs) > 1 else translations
         pair = translations if translations and not own else []
-        return dict(langs=langs, targets_only=True, auto_flip=True, model=v["model"], router=router,
+        marks = router and c.get("join_judge") == "on" and v["model"] in c.get("mark_models", ())      # it sets a doubtful mark itself
+        return dict(langs=langs, targets_only=True, auto_flip=True, model=v["model"], router=router, marks=marks,
                     router_available=bool(c["router"] and heard and not native),
                     streams=max(1, len(own)), soniox_targets=own, two_way=pair,
                     sx_targets=own if len(langs) > 1 else None,
@@ -294,15 +295,15 @@ class Service:
         return dict(sample_rate=rate, hints=list(plan.get("hints") or pair), pair=bool(pair), endpoint_ms=3000,
                     sx_model=plan["sx_model"], translate_to=into, ears=plan["ears"])
 
-    def wall(self, v):
+    def wall(self, v, plan):
         """What the projectors are told. The picture and the strip are .env's."""
-        return dict(wps=v["wallWps"], dwell=v["wallDwell"], highlight=v["wallHighlight"],
-                    lines=v["wallLines"], font=115 if v["wallLines"] == 2 else 100,
+        return dict(wps=v["wallWps"], highlight=v["wallHighlight"], lines=v["wallLines"],
+                    font=115 if v["wallLines"] == 2 else 100, mark_waits=plan["marks"],
                     wallpaper=self.c.get("projector_wallpaper") or "", strip=bool(self.c.get("projector_strip")))
 
     def describe(self, v, plan):
         """Stable field names for downloaded records and the history of settings."""
-        c, voice, out, wall, room = self.c, plan["voice"], plan["out"], self.wall(v), plan["room"]
+        c, voice, out, wall, room = self.c, plan["voice"], plan["out"], self.wall(v, plan), plan["room"]
         port, screens = c.get("port") or 5000, room["screens"]
         p = voice["params"]
         result = {"Source language": "Auto-detect", "Target languages": " + ".join(plan["langs"]),
@@ -313,12 +314,11 @@ class Service:
                   "Soniox streams": plan["streams"], "Soniox translation": plan["native"] or plan["router"],
                   "Decision Router": c["router_model"] if plan["router"] else "off",
                   "Quote judge": c["quote_judge"],
-                  "Join judge": f"{c['join_model']} ({c['join_judge']})" if plan["router"] and c["join_judge"] != "off" else "off",
+                  "Marks between captions": plan["model"] if plan["marks"] else "Soniox",
                   "Extra ears": ", ".join(plan["ears"]) or "none",
                   "Wait for ears": str(c["ear_wait_ms"]) + " ms", "Translator": plan["model"],
                   "Translator hears the audio": plan["model"] == AUDIO_MODEL,
-                  "Wall typing": v["wallWps"], "Wall hold": v["wallDwell"], "Wall bright": v["wallHighlight"],
-                  "Wall lines": v["wallLines"],
+                  "Wall typing": v["wallWps"], "Wall bright": v["wallHighlight"], "Wall lines": v["wallLines"],
                   "Projectors": "; ".join(f"{port + int(k)}: {' + '.join(langs)}" for k, langs in screens.items()
                                           if k != "pp" and langs) or "none",
                   "Wall wallpaper": "on" if wall["wallpaper"] else "off",

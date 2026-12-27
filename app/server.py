@@ -115,7 +115,6 @@ from flask_sock import Sock
 from werkzeug.serving import make_server
 
 import costs
-import join_judge
 import outbound
 import router_gate
 import voice_director
@@ -137,7 +136,7 @@ from aron.tts import (_prewarm_tts, _tts_opts, _voice_can, DEFAULT_TTS_PROVIDER,
                       SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, TTS_SEM, VOICE_DELAY_S, VOICE_PICK)
 from aron.hearing import (_ears_wanted, _soniox_config, soniox_auth, SONIOX_RT_MODEL, SONIOX_RT_SET_ASIDE,
                           SONIOX_RT_SET_ASIDE_WHY, SONIOX_WS_URL)
-from aron.translate import _check_pins, _warm_mt, JOIN_JUDGE
+from aron.translate import _check_pins, _warm_mt
 from aron.voices import (_el_delete_voice, _el_voices, _elevenlabs_clone, _elevenlabs_voices, _soniox_clone,
                          _soniox_cloned_voices, _soniox_delete_voice, _soniox_voices, _wav_seconds,
                          EL_CLONE_CAPABLE, SX_CLONE_MAX_SECONDS)
@@ -204,7 +203,7 @@ def _say_lite():
     plan = SETTINGS.plan
     print("[app] Translates: Soniox" + (
         f"; {router_gate.MODEL} checks every line, {plan['model']} does the doubtful ones again"
-        + (f", {join_judge.MODEL} sets their joins right" if JOIN_JUDGE == "on" else "") if plan["router"]
+        + (", with the mark before each" if plan["marks"] else "") if plan["router"]
         else " alone (set OPENAI_API_KEY to have the doubtful lines checked and done again)"), flush=True)
     print("[app] Speaks: " + (" or ".join(n for _, n in TTS_PROVIDERS) if TTS_CAPABLE else "OFF (set SONIOX_API_KEY)"), flush=True)
     if PUBLISH_CAPABLE:
@@ -942,7 +941,7 @@ def caps_ep():
     if request.args.get("view") == "operator":
         keys = ("lite", "languages", "target_languages", "heard_languages", "ears", "stt", "stt_stream",
                 "soniox_models", "soniox_model", "router", "router_model", "router_timeout_ms",
-                "join_judge", "join_model", "model_slow", "model_pins", "tts",
+                "model_slow", "model_pins", "tts",
                 "tts_providers", "voice_delay_s", "voice_fit", "voiceprint", "audio_mime", "record",
                 "record_on", "record_autosave", "projector_lines", "projector_wallpaper", "projector_strip",
                 "lan", "port", "publish", "propresenter", "propresenter_follow_mic", "youtube", "youtube_lang")

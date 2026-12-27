@@ -39,7 +39,7 @@ class SxLane:
         self.base, self.taken, self._dry_to, self._from, self._caught = 0.0, taken, 0.0, taken, 0      # as the main stream's (core.py)
         self.router = Router(pipe, self)
         self.gate = Gate()                               # its own recognition confidence gate
-        self.quotes, self.commits, self.joins = quotes.Quotes(pipe._edit, pipe.log), Commits(), Joins(pipe, self.router, f"[{lang}] ")
+        self.quotes, self.commits, self.joins = quotes.Quotes(pipe._edit, pipe.log), Commits(), Joins(pipe, self, f"[{lang}] ")
         self.last, self.stream, self.tap = None, False, None
         self.forget()
 
@@ -261,4 +261,4 @@ class SxLane:
         p.log("info", f"[{lang}] " + ("Soniox" if why == "soniox" else "Router → " + why) + f" caption [{js.length(text)}c] {js.clip(text, 60)}")
         if band == 0:
             p.emit("say", cap.id, text, lang, t)
-        self.joins.up(cap, src, src_lang, said)
+        self.joins.up(cap, src)

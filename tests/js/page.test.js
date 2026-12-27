@@ -166,12 +166,30 @@ test('changes made while waiting for an acknowledgement retain the newest edit',
   assert.deepEqual(settings.setTodo,{});
 });
 
+test('Typing is a slider: every rate from 2 to 20 words a second, a few faster ones, and the whole sentence at once',async()=>{
+  const {outputs,dom,settings}=window.aron, {wallWps,setWallRate,wallRate,RATES}=outputs, said=()=>dom.$('wallWpsV').textContent;
+  assert.deepEqual([+wallWps.min,+wallWps.max,RATES[+wallWps.getAttribute('value')]],[0,RATES.length-1,8]);      // as index.html has it
+  let seq=3; const sent=()=>commands().filter(m=>'wallWps' in (m.args?.changes||{}));
+  const drag=async v=>{ wallWps.value=v; wallWps.dispatchEvent(new Event('input')); const m=sent().at(-1);
+    socket().say({type:'settings.changed',seq:++seq,data:{changes:{wallWps:+m.args.changes.wallWps}}}); socket().say({type:'ack',ok:true,cid:m.cid}); await settle(); return m.args.changes.wallWps; };
+  assert.equal(await drag(String(RATES.indexOf(13))),'13'); assert.equal(said(),'13 words/s');
+  assert.match(dom.$('wallInfo').textContent,/, 13 words\/s$/);
+  assert.equal(await drag(wallWps.max),'0'); assert.equal(said(),'sentence at once');           // its end, which the server knows as 0
+  assert.equal(wallWps.value,wallWps.max); assert.deepEqual(settings.setTodo,{});
+  // what older versions saved: their menu had 3 to 10, 20, 40 and the sentence at once
+  for(const [saved,at,reads] of [...[3,5,6,7,8,9,10,20,40].map(n=>[n,n,n+' words/s']),[0,0,'sentence at once'],[1000,40,'40 words/s'],[1,2,'2 words/s'],[23,24,'24 words/s']]){
+    const n=sent().length; socket().say({type:'settings.changed',seq:++seq,data:{changes:{wallWps:saved}}}); await settle();
+    assert.deepEqual([RATES[+wallWps.value],said()],[at,reads],'saved '+saved); assert.equal(sent().length,n,'nothing is sent back');
+  }
+  setWallRate(8); setWallRate(null); assert.equal(wallRate(),'8');
+});
+
 test('a background model list updates available choices without changing the selected model',()=>{
   const {dom:{modelSel},settings}=window.aron;
   const before=commands().length, selected=modelSel.value;
   const menu={...settings.menu,models:[...settings.menu.models,{id:'grok-new',label:'Grok',provider:'xAI'}]};
   const plan={...settings.plan,models:[...settings.plan.models,'grok-new']};
-  socket().say({type:'settings.changed',seq:4,data:{changes:{},menu,plan}});
+  socket().say({type:'settings.changed',seq:19,data:{changes:{},menu,plan}});
   assert.equal(modelSel.value,selected);
   assert.equal([...modelSel.options].find(o=>o.value==='grok-new').disabled,false);
   assert.equal(commands().length,before);

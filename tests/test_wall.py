@@ -174,7 +174,7 @@ class WallRules(unittest.TestCase):
         for u in (-1, "5", True, 2 ** 60):
             with self.assertRaises(ValueError):
                 self.w.clear(u)
-        for a in ({"wps": "x"}, {"font": float("nan")}, {"dwell": True}):
+        for a in ({"wps": "x"}, {"font": float("nan")}, {"lines": True}):
             with self.assertRaises(ValueError):
                 self.w.set_pace(a)
 

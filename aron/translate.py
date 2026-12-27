@@ -1,6 +1,6 @@
 """A translator's answer, line by line (translate_lines); the Router's check and the
-quotation judge (scripts/router_gate.py), and the join judge (scripts/join_judge.py); the
-translators' running context; and the models' latency and pins.
+quotation judge (scripts/router_gate.py); the translators' running context; and the models'
+latency and pins.
 """
 import json
 import os
@@ -16,10 +16,10 @@ import model_pins
 import router_gate
 from aron import voice as aron_voice
 from synthesize import el_takes_tags
-from translate_claude import (_strip_meta as claude_strip_meta, ALLOWED_MODELS, clue_at, clue_cut_at,
+from translate_claude import (_strip_meta as claude_strip_meta, ALLOWED_MODELS, before_line, clue_at, clue_cut_at,
                               clue_tail, DEFAULT_MODEL, DEFAULT_TARGET_LANG, drop_unsure_marks,
                               last_cache_stats as claude_cache_stats,
-                              looks_like_meta as claude_looks_like_meta, NO_UNSURE_HINT, reply_cut_at, ReplayGuard,
+                              looks_like_meta as claude_looks_like_meta, MarkBefore, NO_UNSURE_HINT, reply_cut_at, ReplayGuard,
                               TARGET_LANGUAGES, translate_stream as claude_translate_stream, unsure_turn,
                               VoiceTagFilter)
 from translate_gemini import (GEMINI_MODELS, hears_base, HEARS_NOTE, is_gemini_model,
@@ -88,12 +88,10 @@ except ValueError:
 QUOTE_JUDGE = (os.environ.get("CT_QUOTE_JUDGE") or "log").strip().lower()
 if QUOTE_JUDGE not in ("off", "log", "on"):
     QUOTE_JUDGE = "log"
-# Where one caption meets the next (aron/pipeline/joins.py, scripts/join_judge.py): with the
-# Router on, a full stop in the middle of a sentence is taken off again, and a quotation closed
-# too soon is closed where it ends. "log" only asks and writes the answers into the session record.
-JOIN_JUDGE = (os.environ.get("CT_JOIN_JUDGE") or "on").strip().lower()
-if JOIN_JUDGE not in ("off", "log", "on"):
-    JOIN_JUDGE = "on"
+# The mark between two captions (aron/pipeline/joins.py, scripts/join_judge.py): with the Router on,
+# a doubtful one is set by the Model, which writes the line after it. "off": they stay as Soniox set
+# them. ("log", until 2026-12-26, changed nothing either.)
+JOIN_JUDGE = "off" if (os.environ.get("CT_JOIN_JUDGE") or "on").strip().lower() in ("off", "log", "0") else "on"
 
 # Diagnostic: log the INPUT of each translator call (the source text handed to the
 # model), so a runaway can be correlated with its output. Counts are always logged;
@@ -370,9 +368,12 @@ def translate_lines(data, t_in, voice=None):
     draft = (data.get("draft") or "").strip()[:600]
     # The Router's clue: Soniox's translation of a segment its checker doubted,
     # and why (translate_claude.FLAGGED_RULE). Rides in the draft slot.
+    # `before`: what is on the screen as this line comes, for the mark that belongs between them
+    # (translate_claude.MARK_RULE); the answer's `mark` is what the model says of it.
     fl = data.get("flagged")
     if isinstance(fl, dict) and (fl.get("en") or "").strip():
-        draft = {"en": str(fl["en"]).strip()[:600], "why": str(fl.get("why") or "")}
+        draft = {"en": str(fl["en"]).strip()[:600], "why": str(fl.get("why") or ""),
+                 **({"before": fl["before"]} if before_line(fl) else {})}
     # Soniox's per-word confidence, one entry per word of `text`. Only the model
     # sees the brackets it produces; history, replay guard and recorder keep `text`.
     conf = data.get("conf")
@@ -454,6 +455,7 @@ def translate_lines(data, t_in, voice=None):
         # Takes the voice tag off before the text reaches `full`, so the caption,
         # the history and everything downstream of them never see one.
         tags = VoiceTagFilter() if expressive else None
+        head = MarkBefore() if before_line(draft) else None     # and the mark before the line, which is the engine's
 
         # Per-sentence TTS runs on a background worker so an ElevenLabs call
         # (0.5-1s each) never stalls the caption deltas. Sentences go in FIFO
@@ -662,6 +664,8 @@ def translate_lines(data, t_in, voice=None):
                 stream = _call(translate_fn, model_text + ears_note, model)
             for chunk in stream:
                 chunk = drop_unsure_marks(chunk)
+                if head:
+                    chunk = head.feed(chunk)
                 full += tags.feed(chunk) if tags else chunk
                 # A note of ours, copied in, is never caption text: `body` stops
                 # where it begins, and a tail that may be its first words waits
@@ -704,6 +708,8 @@ def translate_lines(data, t_in, voice=None):
                 tts_in.put(None)   # let the worker exit; pending clips are moot
             yield json.dumps({"type": "error", "stage": "translate", "error": str(exc)}) + "\n"
             return
+        if head:
+            full += head.flush()
         if tags:
             full += tags.flush()
         # Finished: the English opening words, or a copy in any language by its
@@ -815,6 +821,7 @@ def translate_lines(data, t_in, voice=None):
                           **({"clue_cut": len(clue_cut)} if clue_cut else {}),
                           **({"clue_dropped": True} if clue_dropped else {}),
                           **({"tag": tags.tag} if tags and tags.tag else {}),
+                          **({"mark": head.mark} if head and head.mark is not None else {}),
                           # the ears' readings the translator was given (shown under the source)
                           **({"ears": readings} if readings and used_model == model else {})}) + "\n"
 
@@ -867,12 +874,22 @@ def route_check(data):
         return {"route": False}
     ctx = [c for c in (data.get("ctx") or []) if isinstance(c, dict)][-router_gate.SL_CTX:]
     conf = data.get("conf") if isinstance(data.get("conf"), list) else None
-    out = router_gate.decide(ro, en, ctx, timeout=ROUTER_TIMEOUT_MS / 1000, th=ROUTER_TH,
+    limit = ROUTER_TIMEOUT_MS / 1000
+    # The mark before it, asked at the same moment (scripts/join_judge.py): 12 ms more than the two questions alone.
+    join = router_gate.submit(join_judge.doubt, data["join"], limit) if isinstance(data.get("join"), dict) and JOIN_JUDGE == "on" else None
+    t0 = time.monotonic()
+    out = router_gate.decide(ro, en, ctx, timeout=limit, th=ROUTER_TH,
                              conf=conf, unsure=ROUTER_UNSURE, div=ROUTER_PRONOUN,
                              src=data.get("src_lang") or None, tgt=data.get("lang") or None)
+    if join:
+        try:
+            out["join"] = (join.result(timeout=max(0.0, limit + 0.2 - (time.monotonic() - t0))) or {}).get("s")
+        except Exception as exc:                          # noqa: BLE001 -- no opinion: the mark stays
+            print(f"[rt ] the mark before it: {type(exc).__name__}", flush=True)
+        out["ms"] = round(1000 * (time.monotonic() - t0))
     print(f"[rt ] {out['ms']}ms bad {out.get('bad')} sens {out.get('sens')} sl {out.get('sl')}"
-          f" div {out.get('div')} low {out.get('low')}"
-          f" -> {out['why'] or 'keep'}: {en[:60]!r}", flush=True)
+          f" div {out.get('div')} low {out.get('low')}" + (f" join {out.get('join')}" if join else "")
+          + f" -> {out['why'] or 'keep'}: {en[:60]!r}", flush=True)
     return out
 
 
@@ -887,16 +904,6 @@ def quote_check(data):
     out = router_gate.quote_check(lines, at, timeout=ROUTER_TIMEOUT_MS / 1000)
     print(f"[qt ] {out['ms']}ms qin {out.get('qin')} -> {out['act'] or 'open'}"
           f" ({QUOTE_JUDGE}): {(lines[-1].get('en') or '')[:60]!r}", flush=True)
-    return out
-
-
-def join_check(data):
-    """The answer to what the engine asks about the join of two captions, or None: no opinion."""
-    if not HAS_OPENAI_KEY or JOIN_JUDGE == "off":
-        return None
-    out = join_judge.answer(data, timeout=ROUTER_TIMEOUT_MS / 1000)
-    said = out and out.get("s", out.get("digit", out.get("small")))
-    print(f"[jn ] {out['ms'] if out else '-'}ms {data['ask']} -> {said} ({JOIN_JUDGE}): {data['new'][:60]!r}", flush=True)
     return out
 
 
@@ -921,8 +928,8 @@ def history_add(data):
 
 
 def history_fix(data):
-    """A caption set right after it went up (aron/pipeline/joins.py): its turn of the context too, if
-    it is still there."""
+    """A caption's last mark is another one, now that the next is there (aron/pipeline/joins.py): in its turn
+    of the context too, if it is still there."""
     turn = _turn(data)
     if turn is None:
         return False

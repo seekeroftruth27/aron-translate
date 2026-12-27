@@ -20,10 +20,10 @@ from aron.outputs.web import PUBLISH_CAPABLE
 from aron.outputs.youtube import CT_YOUTUBE_LANG, YOUTUBE_CAPABLE
 from aron.outputs.propresenter import (CT_PROPRESENTER_FOLLOW_MIC, CT_PROPRESENTER_LOOK,
                                        CT_PROPRESENTER_QUIET_S, PROJECT_CAPABLE)
-from aron.outputs.wall import (CT_PROJECTOR_BG, CT_PROJECTOR_BOTTOM_PX, CT_PROJECTOR_DWELL_MS,
-                               CT_PROJECTOR_FONT_PX, CT_PROJECTOR_H, CT_PROJECTOR_HIGHLIGHT,
-                               CT_PROJECTOR_LATEST_ONLY, CT_PROJECTOR_LEFT_PX, CT_PROJECTOR_LINES,
-                               CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W, PICTURE, STRIP)
+from aron.outputs.wall import (CT_PROJECTOR_BG, CT_PROJECTOR_BOTTOM_PX, CT_PROJECTOR_FONT_PX, CT_PROJECTOR_H,
+                               CT_PROJECTOR_HIGHLIGHT, CT_PROJECTOR_LATEST_ONLY, CT_PROJECTOR_LEFT_PX,
+                               CT_PROJECTOR_LINES, CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W,
+                               PICTURE, STRIP)
 from aron.tts import (DEFAULT_TTS_PROVIDER, EL_EXPRESSION, EL_STABILITY, EL_STREAM, EL_VOICE_MODE,
                       SX_TIGHTEN, SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, VOICE_DELAY_S,
                       VOICE_STYLE_S)
@@ -60,8 +60,8 @@ def _caps(saved_model=None):
         router_unsure=ROUTER_UNSURE,
         router_pronoun=ROUTER_PRONOUN,                 # named in the session record
         quote_judge=QUOTE_JUDGE if HAS_OPENAI_KEY else "off",   # on | log | off (CT_QUOTE_JUDGE)
-        join_judge=JOIN_JUDGE if HAS_OPENAI_KEY else "off",     # on | log | off (CT_JOIN_JUDGE)
-        join_model=join_judge.MODEL,                   # who has the last word there
+        join_judge=JOIN_JUDGE if HAS_OPENAI_KEY else "off",     # on | off (CT_JOIN_JUDGE)
+        mark_models=join_judge.MODELS,                 # the Models that set a doubtful mark themselves
         router_model=router_gate.MODEL,                # named in the session record
         soniox_model=SONIOX_RT_MODEL,                  # the Recognizer menu's default
         soniox_models=SONIOX_RT_CHOICES,               # ... and its choices
@@ -125,7 +125,6 @@ def _caps(saved_model=None):
         projector_right=CT_PROJECTOR_RIGHT_PX,    # right margin (px, 0 = default 6vw)
         projector_latest_only=CT_PROJECTOR_LATEST_ONLY,  # show only the current message, not a history
         projector_lines=CT_PROJECTOR_LINES,       # lines a single long message may fill
-        projector_dwell=CT_PROJECTOR_DWELL_MS,    # hold each line this long before it scrolls up (ms)
         projector_highlight=CT_PROJECTOR_HIGHLIGHT,  # how many recent sentences stay bright
         projector_wallpaper=PICTURE,              # .env's picture: its id, or ""
         projector_strip=STRIP,                    # .env's dark strip
@@ -170,7 +169,7 @@ def _key_health(name):
 def _pipeline_env():
     """The .env's part of the pipeline's settings (aron/pipeline/model.py), as /caps tells the page."""
     return {"tongue_gate": TONGUE_GATE, "quote_judge": QUOTE_JUDGE if HAS_OPENAI_KEY else "off",
-            "join_judge": JOIN_JUDGE if HAS_OPENAI_KEY else "off",
+            "join_judge": JOIN_JUDGE if HAS_OPENAI_KEY else "off", "mark_models": list(join_judge.MODELS),
             "router_timeout_ms": ROUTER_TIMEOUT_MS, "router_unsure": ROUTER_UNSURE, "ear_wait_ms": EAR_WAIT_MS,
             "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES,
             "heard": sorted(languages.HEARD)}

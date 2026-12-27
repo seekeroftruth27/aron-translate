@@ -1,10 +1,9 @@
 """Áron Lite (CT_LITE): the same engine, with most of its choices made here.
 
-Two languages. Soniox's translation goes on the wall; the Router checks every packet, GPT-6.1 Terra
-translates the doubtful ones and GPT-6.2 Sol sets the joins between captions right (.env's
-CT_JOIN_JUDGE and CT_JOIN_JUDGE_MODEL, as ever). Gate music is on Tight, or off. The voice keeps one
-distance from the speaker (.env's CT_VOICE_DELAY_S, 10 s unless it says). What is left to the
-operator is OFFERED: app/lite.html shows it, and nothing else can be changed.
+Two languages. Soniox's translation goes on the wall; the Router checks every packet, and GPT-6.1 Terra
+translates the doubtful ones and sets the mark before each (.env's CT_JOIN_JUDGE, as ever). Gate music
+is on Tight, or off. The voice keeps one distance from the speaker (.env's CT_VOICE_DELAY_S, 10 s unless
+it says). What is left to the operator is OFFERED: app/lite.html shows it, and nothing else can be changed.
 """
 from .service import Service
 

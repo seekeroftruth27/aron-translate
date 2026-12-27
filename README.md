@@ -40,9 +40,8 @@ What Áron Lite decides by itself:
   When a guest speaks a third, the first of the two does.
 - **Who translates.** Soniox, with its v6 recognizer. The
   [Decision Router](#catching-mis-hears--the-decision-router-and-extra-ears-optional) checks every line:
-  `gpt-6.1-terra` does the doubtful ones again and `gpt-6.2-sol` takes out stray full stops where two
-  captions meet, both on the standard tier. Without an OpenAI key, Soniox's translation is shown as it
-  comes.
+  `gpt-6.1-terra` does the doubtful ones again and sets the mark before each, on the standard tier.
+  Without an OpenAI key, Soniox's translation is shown as it comes.
 - **When to listen.** A song mutes the microphone and speech brings it back (Gate music, on Tight).
 - **How far behind the voice speaks.** It begins each sentence about 10 seconds after the speaker did: long
   enough to have most sentences whole before it reads them, and the distance stays the same.
@@ -325,24 +324,33 @@ check runs under one deadline (`CT_ROUTER_TIMEOUT_MS`, default 1200 ms); past
 it, Soniox's text stands. `CT_ROUTER_MODEL` can pin the checker to a model other
 than the caption's.
 
-**Stray full stops.** With the Decision Router on, the place where two captions
-meet is checked too. Soniox ends a sentence wherever the preacher pauses, so one
-is often cut in two: "Let us do this. With all our hearts,". Every caption still
-goes up at once. Then `gpt-6-luna` looks at how it joins the one before, and where
-she doubts the mark, `gpt-6.2-sol` decides: a comma, no mark, or it stays. A
-quotation closed at a pause is closed where the quoted words end. Only marks and
-first letters change, on the wall, the website, in the transcript, and in what the
-translator is told was said; half of the changes come within 2 seconds of the
-caption, nine in ten within 4. The voice says the clip as it was, and ProPresenter
-keeps the text it was sent. It works in every language Soniox writes, with that
-language's own marks («…», 。, ।, ؟), except Thai, which is written without full
-stops. It costs about $0.25–0.40 an hour in English and Romanian and $0.50–0.80 in
-the others. It has no setting of its own: `CT_JOIN_JUDGE=off` in `.env` turns it
-off. On three recordings it had not met, a blind judge (a language model that saw
-only the two texts) preferred 94 of the 106 passages it changed, and real mistakes
-in them went from 87 to 8 (`validation/results/2026-12-23-caption-joins/`). In the
-other languages, on three sermons, 802 of 878 passages read better, and real
-mistakes went from 782 to 33 (`validation/results/2026-12-24-joins-every-language/`).
+**The mark between two captions.** Soniox ends a sentence wherever the preacher pauses, so one is
+often cut in two: "Let us do this. With all our hearts,". Whether a full stop is right, only the next
+words tell. So with the Decision Router on, `gpt-6-luna` also looks at the mark before each new line.
+Where she doubts the line or that mark, the **Model** writes both in one call, and they go up together: a
+comma, no mark, or it stays. On the projector, a caption's last mark is not shown before the next words
+come, or for six seconds (three for a question mark), so what has been read almost never changes: about
+three times an hour, after a longer pause. A quotation
+that Soniox closed at a pause ends where the quoted words end. The website, the transcript and what the
+translator is told was said get the same marks; the voice says the clip as it was, and ProPresenter keeps
+the text it was sent. It works in every language Soniox writes, with that language's own marks
+(«…», 。, ।, ؟), except Thai, which is written without full stops.
+
+It has no switch of its own: the Model does it if it does it well. On five recordings of preaching, of 929
+places where a sentence clearly ends or goes on, so many had the wrong mark:
+
+| Model | Wrong marks | |
+|---|---|---|
+| `gpt-6.2-sol` | 35 | Its lines read best too, to a blind judge (a language model). |
+| `gpt-6.1-terra` | 35 | Half Sol's price. |
+| `gemini-3.8-flash` | 31 | Slow: 1.6 s a line, against 0.5 to 0.7 s. |
+| `gpt-6-sol` | 57 | |
+| `claude-sonnet-5-5` | 71 | |
+| *Soniox's marks, as they come* | 86 | So they stay with every other Model: Haiku and `gpt-6-luna` set more of them wrong. |
+
+An hour of a service then costs about $0.70 with Sol 6.2 or $0.35 with Terra, twice that on the fast tier,
+and $0.20 for Luna's checks. `CT_JOIN_JUDGE=off` in `.env` leaves the marks to Soniox with any Model. How it
+was measured: `validation/results/2026-12-26-the-mark-first/`.
 
 **Extra ears.** Alongside Soniox, up to three more realtime recognizers can hear
 the same audio — ElevenLabs, OpenAI, and Gemini Live — not to caption, but as
@@ -494,8 +502,9 @@ OpenAI's **fast tier** is the same model at twice the price, 0.2 to 0.25 s soone
 The prices are in `config/prices.json`.
 
 - **Decision Router:** `gpt-6-luna` checks each line and only the doubtful ones go to the Model, so most
-  captions come at Soniox's speed and cost. `gpt-6.2-sol` takes out full stops that fall in mid-sentence. A
-  language Soniox does not write goes to the Model line by line, all of it.
+  captions come at Soniox's speed and cost. Sol and Terra also mend the punctuation between two captions
+  ([which models do](#catching-mis-hears--the-decision-router-and-extra-ears-optional)). A language Soniox
+  does not write goes to the Model line by line, all of it.
 
 **Voice**
 
@@ -530,9 +539,10 @@ The prices are in `config/prices.json`.
 **Projector**
 
 - **Port:** which language is on which projector ([more](#where-each-language-goes)).
-- **Typing** is how fast a sentence types itself out: slower is easier to read, and later. **Hold** is how long a
-  line stays before it scrolls, **Lines** how many there are (two are a little larger), and **Bright** how many
-  sentences stay bright while the older ones dim.
+- **Typing** is how fast a sentence types itself out, from 2 to 40 words a second, or all at once: slower is easier
+  to read, and later. The words light up along the line on an even slope, half as many words long as are typed in a
+  second. **Lines** is how many there are (two are a little larger), and **Bright** how many sentences stay bright
+  while the older ones dim.
 - **ProPresenter** is a row of that table with `CT_PROPRESENTER_URL` and `CT_PROPRESENTER_MESSAGE` in
   `.env` ([more](#projecting-to-propresenter-optional)).
 - **Attendant** names the Bible verse quoted or read, in a pill at the top of the page: amber when it is
@@ -618,7 +628,8 @@ The folder holds two files: `session.json` (the data) and `session.html`, a
 page that opens from disk and shows:
 
 - **Setup**: every setting as it stood when listening started (languages, Pace,
-  cut rule, Decision Router, join judge, extra ears, Wait for ears, translator, wall, voice, …),
+  cut rule, Decision Router, who sets the marks between captions, extra ears, Wait for ears, translator,
+  wall, voice, …),
   and the model ids in use (Soniox STT, each extra ear's model, the Decision
   Router's model, translator default and hearing fallback, pins, median latency, usage,
   estimated spend).
@@ -628,13 +639,13 @@ page that opens from disk and shows:
   caption are one line), with the time it was sealed, the source language, what each extra ear heard
   (tagged *sent* where the translator was given that reading), the caption,
   and its tags: who translated it (Soniox or the model id), why the Decision Router
-  sent it on (translation / misheard / sensitive) with its scores and check time,
-  Soniox's own English when a model replaced it, what was mended where it meets
-  the caption before (and the text as it first went up), the voice tag the translator
+  sent it on (translation / misheard / sensitive / the mark or the quotation before it) with its
+  scores and check time, Soniox's own English when a model replaced it, what became of the mark
+  before it (and the text as it first went up), the voice tag the translator
   added, a hand edit (time and the text before), errors, and the timings:
   spoken → shown, sealed → shown, translator time. Filters show only the
-  Decision Router's rows, the model's rows, rows with an ear's reading, mended
-  joins, edits or errors, and the settings changes appear in line at their time.
+  Decision Router's rows, the model's rows, rows with an ear's reading, those whose
+  mark before them was changed, edits or errors, and the settings changes appear in line at their time.
 - **Event log**: the Diagnostics log for the whole session, with the server's
   own warnings in among it: a reply that copied the Decision Router's clue
   (Soniox's English, sent with a doubted segment) had the clue cut out before
@@ -820,7 +831,6 @@ CT_PROJECTOR_BG=transparent  # a CSS colour (e.g. black) or "transparent"
 CT_PROJECTOR_W=0             # fixed width  (px); 0 = fill the window
 CT_PROJECTOR_H=0             # fixed height (px); 0 = fill the window
 CT_PROJECTOR_LINES=3         # rolling window: lines kept on the wall before the top scrolls off (default for the lines menu; 2 lines show at 115% size)
-CT_PROJECTOR_DWELL_MS=1000   # hold each line this long before it scrolls up (0 = scroll freely)
 CT_PROJECTOR_HIGHLIGHT=12    # recent sentences kept bright (12 = all/one-colour); lower to dim older ones
 CT_PROJECTOR_LATEST_ONLY=0   # 1 = keep only the current message (retires earlier sentences)
 CT_PROJECTOR_STALE_S=60      # a caption older than this is never served to a projector (0 = keep until Clear)
@@ -829,20 +839,20 @@ CT_PUSH_WATCH_WORDS=6        # words that must be waiting for that
 ```
 
 By default the strip is a **rolling window** of the last `CT_PROJECTOR_LINES` lines:
-previous sentences stay above the reading line until they scroll off the top, and each line is held a beat (`CT_PROJECTOR_DWELL_MS`) before it scrolls up so a
-big paragraph doesn't fly past too fast to read. Set `CT_PROJECTOR_DWELL_MS=0` to
-scroll freely. The **Projector** settings (Settings › Projector) change the
-reveal live and override these defaults: words per second the typewriter shows (10,
-20, 40, or the whole sentence at once), the per-line hold (1 s, ½ s, none), and how many
+previous sentences stay above the reading line until they scroll off the top. It never
+waits at a new line: over 4.9 hours of services, typed at 8 words a second, none left sooner
+than 3 s after its last word. The **Projector** settings (Settings › Projector) change the
+reveal live and override these defaults: words per second the typewriter shows (2 to
+40, or the whole sentence at once), and how many
 recent sentences stay **bright** (all — the calm one-colour default — or just the last
 1/2/3, dimming older ones for emphasis). A
 projector opened late starts from what was said in the last `CT_PROJECTOR_STALE_S`
 seconds, never the sound check from before the service; **Clear wall** in the ribbon
 wipes the wall on demand, transcript kept. The
 typewriter is cosmetic -- the text exists the moment the translation lands, and
-every word not yet shown is latency on top of it: on the wet-ink replay
+every word not yet shown is latency on top of it: on a stretch of a real service
 (`validation/scripts/projector_motion.py`) the last word of a sentence reaches the
-wall a median 2.0 s after its final at the defaults, 1.0 s with the hold off, 0.5 s at
+wall a median 0.8 s after its final at the default pace, 0.3 s at
 20 words/s, and at once with "sentence at once". The choice persists on the operator's
 machine and is kept in the server's caption store, so a projector opened later, or on
 another computer, starts with it. `CT_PROJECTOR_LATEST_ONLY=1` keeps only the message being read, but

@@ -22,8 +22,8 @@ def service(**override):
                 sx_voice_mode="clauses", el_voice_mode="clips", voice_director="claude", voice_delay_s=12,
                 voice_fit=dict(shorten=None, luna=True), voice_style_s=1, voiceprint=None, ears=[],
                 publish=True, propresenter=False, router=True, record_on=True, record_autosave=False,
-                projector_dwell=1000, projector_lines=3, projector_highlight=12, ear_wait_ms=700,
-                quote_judge="off", join_judge="off", join_model="sol", router_model="luna")
+                projector_lines=3, projector_highlight=12, ear_wait_ms=700,
+                quote_judge="off", join_judge="off", mark_models=("gpt-6-sol",), router_model="luna")
     return Service({**caps, **override}, lambda params, lang: lang != "hy")
 
 
@@ -147,11 +147,18 @@ class Resolve(unittest.TestCase):
                 self.s.set(check({**change, "rec": False}))
             self.assertEqual(self.s.snapshot(), before)
 
-    def test_the_record_names_the_join_judge_where_there_is_one(self):
-        for judge, router, said in (("on", True, "sol (on)"), ("log", True, "sol (log)"), ("off", True, "off"), ("on", False, "off")):
+    def test_who_sets_the_marks_between_captions(self):
+        """The Model, with the Router on, if it does it well enough; else they are Soniox's. The page and the record say so."""
+        for judge, model, router, theirs in (("on", "gpt-6-sol", True, True), ("on", "gpt-6-sol", False, False), ("on", "gpt-6-luna", True, False)):
             self.s.service = service(join_judge=judge)
-            self.s.set(dict(router=router))
-            self.assertEqual(self.s.service.describe(self.s.values, self.s.plan)["Join judge"], said)
+            self.s.set(dict(router=router, model=model))
+            plan = self.s.service.plan(self.s.values)
+            self.assertEqual((plan["marks"], self.s.service.operator(plan)["marks"], self.s.service.wall(self.s.values, plan)["mark_waits"]), (theirs,) * 3)
+            self.assertEqual(self.s.service.describe(self.s.values, plan)["Marks between captions"], model if theirs else "Soniox")
+        self.s.service = service(join_judge="off")
+        self.s.set(dict(router=True, model="gpt-6-sol"))
+        plan = self.s.service.plan(self.s.values)
+        self.assertEqual((plan["marks"], self.s.service.operator(plan)["marks"]), (False, None))                 # no other Model would help
 
     def test_router_with_mixed_or_model_only_targets(self):
         self.s.set(dict(langs="en,hy", router=True, webText=["en","hy"], webSpeech=["en","hy"]))

@@ -10,7 +10,7 @@ const $=id=>document.getElementById(id), text=id=>$(id).textContent, hidden=id=>
 const MODELS=[{id:'none-fast',label:'none, fast',provider:'Soniox'},{id:'terra',label:'Terra',provider:'OpenAI'}];
 const CAPS={languages:{en:'English',ro:'Romanian',la:'Latin'}, target_languages:['en','ro','la'], heard_languages:['en','ro'],
             stt:true, stt_stream:true, soniox_models:['stt-rt-v6'], soniox_model:'stt-rt-v6', tts:true, publish:true, propresenter:true,
-            router:true, router_model:'gpt-6-luna', join_judge:'on', join_model:'gpt-6.2-sol', voice_fit:{shorten:'claude',luna:true}, voiceprint:true};
+            router:true, router_model:'gpt-6-luna', voice_fit:{shorten:'claude',luna:true}, voiceprint:true};
 const VOICE={fit:'condense', clauses:true, clone:true, accent:true, expression:true, delay_s:12, languages:['en','ro']};
 let C, S;
 /** The page as the server has it. */
@@ -40,8 +40,10 @@ test('the Router and Pace say what they are for, or why they are greyed out', ()
   const cheap='Faster and cheaper, only doubtful lines go to the model';
   set({}); assert.deepEqual(both(), [cheap,false,'Balanced',false]);
   set({pace:3}); assert.equal(text('paceHelp'),'Long captions, better translation');
-  set({router:true},{router:true,all_native:true}); assert.deepEqual(both(), [cheap,false,'Not used with the Decision Router',true]);
-  set({langs:'en,la',router:true},{router:true,model_only:['la']}); assert.deepEqual(both(), [cheap,false,'Only for Latin',false]);
+  set({router:true},{router:true,marks:true,all_native:true}); assert.deepEqual(both(), [cheap,false,'Not used with the Decision Router',true]);
+  set({router:true},{router:true,marks:false}); assert.equal(text('routerHelp'), 'Only doubtful lines go to the model. Sol 6.2 and Terra also mend punctuation');
+  set({router:true},{router:true,marks:null}); assert.equal(text('routerHelp'), cheap);                 // .env turned it off: no other would
+  set({langs:'en,la',router:true},{router:true,marks:true,model_only:['la']}); assert.deepEqual(both(), [cheap,false,'Only for Latin',false]);
   set({langs:'la'},{router_available:false}); assert.deepEqual(both(), ['Soniox can’t write these languages',true,'Balanced',false]);
   set({model:'none-fast'},{native:true,all_native:true,router_available:false});
   assert.deepEqual(both(), ['Needs a translation model',true,'Not used with none, fast',true]);

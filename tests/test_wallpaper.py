@@ -68,7 +68,7 @@ class ToTheWall(unittest.TestCase):
         for pic, strip in (("", False), ("0f0f", False), ("", True), ("0f0f", True)):
             s = service(projector_wallpaper=pic, projector_strip=strip)
             v = s.resolve({})
-            got, named = s.wall(v), s.describe(v, s.plan(v))
+            got, named = s.wall(v, s.plan(v)), s.describe(v, s.plan(v))
             self.assertEqual((got["wallpaper"], got["strip"]), (pic, strip))
             self.assertEqual((named["Wall wallpaper"], named["Wall dark strip"]), ("on" if pic else "off", strip))
 
@@ -88,7 +88,7 @@ class ToTheWall(unittest.TestCase):
         w.set_pace({"wps": 8, "wallpaper": "abc", "strip": True})
         self.assertEqual((w.pace["wallpaper"], w.pace["strip"]), ("abc", True))
         self.assertEqual(w.snapshot()["pace"]["wallpaper"], "abc")  # a projector that opens later
-        for bad in ({"wallpaper": "../x"}, {"wallpaper": 3}, {"wallpaper": "A" * 20}, {"strip": 1}):
+        for bad in ({"wallpaper": "../x"}, {"wallpaper": 3}, {"wallpaper": "A" * 20}, {"strip": 1}, {"mark_waits": 1}):
             with self.assertRaises(ValueError, msg=bad):
                 w.set_pace({"wps": 8, **bad})
 

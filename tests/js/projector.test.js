@@ -33,7 +33,7 @@ before(async()=>{
   loadMarkup(path.join(ROOT,'app','projector.html'));
   await import('../../app/static/projector/main.js');
   await settle(); sock().up(); sock().say({type:'welcome',protocol:1,epoch:'e1',seq:0,role:'view'});
-  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:1,segs:[],pace:{wps:8,dwell:0,lines:3}}});
+  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:1,segs:[],pace:{wps:8,lines:3}}});
 });
 beforeEach(()=>ev('wall.clear',{epoch:seq}));
 
@@ -85,7 +85,7 @@ test('a language that has left this projector takes its words along, from betwee
 
 test('it is told which window it is by the port that it was opened at', async()=>{
   assert.match(sock().url, /\/ws$/);
-  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:9,segs:[{id:'s7',text:'Buenas noches.',done:true,on:['1'],lang:'es'},{id:'s8',text:'Good night.',done:true,on:['0'],lang:'en'}],pace:{wps:8,dwell:0,lines:3}}});
+  sock().say({type:'snapshot',topic:'wall',seq:++seq,data:{epoch:1,rev:9,segs:[{id:'s7',text:'Buenas noches.',done:true,on:['1'],lang:'es'},{id:'s8',text:'Good night.',done:true,on:['0'],lang:'en'}],pace:{wps:8,lines:3}}});
   await typed();
   assert.equal(wall().at(-1)[2], 'Good night.');
 });

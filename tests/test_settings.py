@@ -27,8 +27,8 @@ KEYS = {"ct_router": "1", "ct_webstream": "1", "ct_ppstream": "0"}
 class Schema(unittest.TestCase):
     def test_a_v2_file_migrates_whole(self):
         got = settings.migrate(V2, KEYS)
-        self.assertEqual(set(got), set(V2) - {"paceV", "autoFlip"} | {"router", "webstream", "webText", "webSpeech", "projectors", "speakers"})
-        self.assertEqual((got["gain"], got["pace"], got["wallDwell"], got["langs"], got["router"]), (2, 1, 0, "en,ro", True))
+        self.assertEqual(set(got), set(V2) - {"paceV", "autoFlip", "wallDwell"} | {"router", "webstream", "webText", "webSpeech", "projectors", "speakers"})
+        self.assertEqual((got["gain"], got["pace"], got["wallWps"], got["langs"], got["router"]), (2, 1, 8, "en,ro", True))
         self.assertEqual((got["projectors"], got["speakers"]), ({"0": ["en", "ro"]}, {"en": "", "ro": ""}))
         self.assertEqual((got["webText"], got["webSpeech"]), (["en", "ro"], ["en", "ro"]))   # the one Web switch, for each
 

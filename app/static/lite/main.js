@@ -196,13 +196,13 @@ settings.onSettings(()=>{
   }));
   languageMenus(); about();
 });
-const NAMES={'gpt-6-luna':'GPT-6 Luna','gpt-6.1-terra':'GPT-6.1 Terra','gpt-6.2-sol':'GPT-6.2 Sol'}, named=m=>NAMES[m]||m;
+const NAMES={'gpt-6-luna':'GPT-6 Luna','gpt-6.1-terra':'GPT-6.1 Terra'}, named=m=>NAMES[m]||m;
 function about(){
   const {caps, plan, values}=settings;
   // What runs is named, though none of it is chosen here.
   const lines=[['Speech-to-text','Soniox '+(caps.soniox_model||'').replace(/^stt-rt-/,'')],
-    ['Translation','Soniox'+(plan.router?', doubtful lines by '+named(values.model):'. For better quality, add OPENAI_API_KEY to .env and restart')]];
-  if(plan.router) lines.push(['Checks',named(caps.router_model)+(caps.join_judge && caps.join_judge!=='off'?', and '+named(caps.join_model)+' for punctuation':'')]);
+    ['Translation','Soniox'+(plan.router?', doubtful lines'+(plan.marks?' and punctuation':'')+' by '+named(values.model):'. For better quality, add OPENAI_API_KEY to .env and restart')]];
+  if(plan.router) lines.push(['Checks',named(caps.router_model)]);
   if(caps.projector_wallpaper) lines.push(['Screen background','the picture set in .env']);
   lines.push(['Version',caps.version||'']);
   $('about').replaceChildren(...lines.map(([what,x])=>{ const li=el('li'); li.append(el('b','',what+': '),x); return li; }));

@@ -1,5 +1,54 @@
 # Changelog
 
+## [v3.2.0-alpha.5] — 2026-12-26
+
+> **Development build** (pre-release). It replaces v3.2.0-alpha.4. Get `aron-3.2.0-alpha.5.exe` for Windows, or for
+> Linux `aron-3.2.0-alpha.5-linux-x86_64.tar.gz` (on a Raspberry Pi, `-arm64`).
+>
+> **New, in short**
+> - With the Decision Router on, the punctuation between two captions is mended before you read it, and no longer
+>   afterwards. For the best of it pick `gpt-6.2-sol` as the Model, or `gpt-6.1-terra` at half the price.
+> - Words come up on the projector on an even slope, and how fast is a slider (Settings › Projector › Typing).
+>
+> **When you update**
+> - Put the new file in the old one's folder: keys, settings and recordings are there.
+> - Every version's file has a name of its own. Make its shortcut again, and allow it through the firewall again (with
+>   `CT_LAN=1`). A scheduled start made with alpha.4's `aron-schedule.ps1` finds it by itself.
+> - From alpha.4 there is nothing to upload to the website. From an older version, read alpha.4's notes too.
+
+### Changed
+- **The mark between two captions is set before it is read, not after.** Whether a full stop is right, only the next
+  words tell. With the Decision Router on, the Model now writes a doubtful line and the mark that belongs before it in
+  one call, and both go up together. Until now `gpt-6.2-sol` put the marks right once both captions were up, about
+  70 times an hour. On the projector a caption's last mark is not shown before the next words come, or for six seconds
+  (three for a question mark). On ten recordings of preaching, of 1,884 places where a sentence clearly ends or goes
+  on, Soniox alone has the wrong mark at 172 and alpha.4 at 102. Now it is 80 with Sol 6.2 as the Model and 90 with
+  Terra.
+- **The Model you pick sets the marks, if it does it well.** Sol 6.2 is the best at it, then Terra at half the price.
+  Haiku and Luna set more marks wrong than Soniox does. With them they stay as they come, and the note under
+  **Decision Router** says so. There is no switch to look for.
+- **Words come up on the projector on an even slope**, from bright to dark, that runs along the line and through the
+  letters. They used to come one at a time. The slope is half as many words long as are typed in a second, rounded
+  up: 4 words at 8 a second, 10 at 19. So a letter takes about half a second at any pace. The lines move up a little
+  more calmly too, in 0.4 s.
+- **Typing is a slider** (Settings › Projector): every rate from 2 to 20 words a second, a few faster ones, or the
+  whole sentence at once. What was set before is kept.
+
+### Removed
+- **`CT_JOIN_JUDGE_MODEL`**, and `log` for `CT_JOIN_JUDGE`, in `.env`: the Model does it now. `CT_JOIN_JUDGE=off` still
+  leaves the marks to Soniox.
+- **Hold** (Settings › Projector, and `CT_PROJECTOR_DWELL_MS` in `.env`). The projector no longer waits at a new line,
+  where one word used to stand alone for a second. The wait was there so that a long paragraph did not fly past.
+  Captions are short now: over 4.9 hours of services no line left sooner than 3 seconds after its last word without
+  it. With it, slow typing could fall a minute behind the speaker. The last word of a sentence is up in half the time.
+
+### Fixed
+- **A caption could be missing in some languages** when two settings were changed within a few seconds (the Decision
+  Router switched on, then a language added) while its translation was slow to come: the second change gave it up.
+- **The downloaded transcript kept a full stop that the wall had taken off**, where the next caption goes on in a small
+  letter ("He gave them bread. so that none went hungry"). With the Decision Router on and a Model that sets the marks,
+  it says what was on the wall.
+
 ## [v3.2.0-alpha.4] — 2026-12-25
 
 > **Development build** (pre-release). It replaces v3.2.0-alpha.3. Get `aron-3.2.0-alpha.4.exe` for Windows, or for

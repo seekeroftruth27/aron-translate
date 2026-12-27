@@ -169,7 +169,7 @@ function inkTable(){
   out+=row('Mic → wall','w_wall',inkReceiptAt?'':'   no projector window open on this machine')
      +row('Mic → ready','w_ready','   engine finished the caption')
      +row('Mic → caption','w_cap','   received by the listening browser')
-     +row('  wall reveal','w_reveal','   caption → drawn (typewriter, line hold)');
+     +row('  wall reveal','w_reveal','   caption → drawn (typewriter)');
   const shown=WLAT.w_wall?WLAT.w_wall.all?.n:0;
   if(inkNotShown) out+='not shown'.padEnd(15)+String(inkNotShown).padStart(7)+' words ('
                       +Math.round(100*inkNotShown/(inkNotShown+shown))+'%)   captioned but never drawn\n';

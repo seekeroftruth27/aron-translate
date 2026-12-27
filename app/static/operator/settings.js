@@ -17,7 +17,7 @@ import {listening, listenTitle, paceName, renderRecognizer} from './listen.js';
 import {layVoices} from './player.js';
 import {optText} from './record.js';
 import {recAutoBox, recBox, renderRec} from './recording.js';
-import {renderLinesSeg, wallDwell, wallHighlight, wallLines, wallWps} from './outputs.js';
+import {renderLinesSeg, renderWallRate, setWallRate, wallHighlight, wallLines, wallRate, wallRateText} from './outputs.js';
 import {cloneMsg, deleteCapturedVoice, reflectCloneButtons, reflectTtsProvider, startVoiceCapture,
         reflectFit, testCapturedVoice, ttsProvider} from './voice.js';
 import {hearing, ownVoice, reflectMatch} from './speaker.js';
@@ -113,7 +113,7 @@ export function saveSettings(){
 }
 function readSettings(){
   return {pace:paceEl.value,
-           wallWps:wallWps.value,wallDwell:wallDwell.value,wallHighlight:wallHighlight.value,
+           wallWps:wallRate(),wallHighlight:wallHighlight.value,
            wallLines:wallLines.value,projectors,speakers,
            sxModel:sxModelSel.value||sxModelSel.dataset.want||"",tts:ttsBox.checked,
            langs:langs.join(','),
@@ -200,7 +200,7 @@ function applySettings(ch){
   const APPLY={
     pace:v=>put(paceEl,v), speed:v=>put(speedEl,v),
     voiceDelay:v=>{ if(v==null) delete delayEl.dataset.saved; else { delayEl.dataset.saved='1'; put(delayEl,v); } },
-    wallWps:v=>put(wallWps,v), wallDwell:v=>put(wallDwell,v), wallHighlight:v=>put(wallHighlight,v),
+    wallWps:v=>setWallRate(v), wallHighlight:v=>put(wallHighlight,v),
     wallLines:v=>put(wallLines,v),
     langsUsed:v=>takeUsed(v),
     webAsked:v=>takePlaces('webAsked',v),          // before langs: one that came on request does not take the view
@@ -222,7 +222,7 @@ function applySettings(ch){
   try{
     for(const [key,apply] of Object.entries(APPLY))
       if(key in ch && !(key in setTodo) && !(inFlight && key in inFlight)) apply(ch[key]);
-    reflectKnobs(); renderLinesSeg(); syncEarsUI(); renderRecognizer(); renderAsks();
+    reflectKnobs(); renderLinesSeg(); renderWallRate(); syncEarsUI(); renderRecognizer(); renderAsks();
     renderModeUI(); renderAttendant(); reflectSpeak();
     if('speakers' in ch && listening) layVoices();
     if('keys' in ch) renderKeys();
@@ -354,7 +354,7 @@ export function renderStrip(){
   const heard=hearing.who ? 'Hearing '+hearing.who+(hearing.score!=null?' (voiceprint '+hearing.score.toFixed(2)+')':'') : '';
   box.title=[on&&ownVoice()?'Speaking in their own voice, '+voiceLabel():[full,on?voiceLabel():''].filter(Boolean).join(', '),heard,'Change in Settings'].filter(Boolean).join('\n');
   box.classList.toggle('named',!!on);
-  $('wallInfo').textContent=optText(wallLines)+', '+optText(wallWps);
+  $('wallInfo').textContent=optText(wallLines)+', '+wallRateText();
 }
 [ttsBox,modelSel,elVoice,
  sxVoice,cloneStrength,exprTags].forEach(el=>el.addEventListener('change',saveSettings));
@@ -394,7 +394,9 @@ cloneDel.addEventListener('click',deleteCapturedVoice);
 export function syncRouterUI(rebuild=true){
   routerBox.disabled=!plan.router_available;
   $('routerHelp').textContent=nativeMode() ? 'Needs a translation model'
-    : !plan.router_available ? 'Soniox can’t write these languages' : 'Faster and cheaper, only doubtful lines go to the model';
+    : !plan.router_available ? 'Soniox can’t write these languages'
+    : plan.router && plan.marks===false ? 'Only doubtful lines go to the model. Sol 6.2 and Terra also mend punctuation'
+    : 'Faster and cheaper, only doubtful lines go to the model';
   syncCutLock();
   renderServices();
   // What this Model can write comes first -- rebuilt on a Model change, not
