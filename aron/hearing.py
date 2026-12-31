@@ -12,6 +12,7 @@ from collections import deque
 
 import soundfile as sf
 
+import about_note
 import languages
 from aron.pipeline.model import MAX_LANGS
 from translate_claude import SOURCE_LANGUAGES
@@ -464,6 +465,11 @@ def _soniox_config(hello):
         config["endpoint_latency_adjustment_level"] = ep_adjust
     if ep_sens:
         config["endpoint_sensitivity"] = ep_sens
+    # What the church says of the service, and the names in it: in 38 minutes of a vigil it heard 19 names wrong
+    # without, 13 with one line about it, and 2 with every name typed (2026-12-29).
+    context = about_note.context(hello.get("about"))
+    if context:
+        config["context"] = context
     # With a PAIR, Soniox's own two_way mode translates in whichever direction it
     # hears, which is why a direction flip never needs the socket re-handshaking
     # the way the one-way target does -- the config is already symmetric.
@@ -488,6 +494,8 @@ def _soniox_config(hello):
         ep_note += f", ep_adjust={ep_adjust}"
     if ep_sens:
         ep_note += f", ep_sens={ep_sens:+.2f}"
+    if context:
+        ep_note += f", told of the service ({len(context.get('terms', ()))} names)"
     return config, hints, sample_rate, f"[{sx_model}, hints={hints or 'auto'}, {sample_rate}Hz" + xl_note + ep_note + "]"
 
 

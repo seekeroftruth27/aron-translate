@@ -21,8 +21,6 @@ from mic_page import MiniRacer                                       # noqa: E40
 from pipe_page import PagePipe, PortPipe                             # noqa: E402
 
 SCRIPTS = os.path.join(ROOT, "validation", "scripts")
-with open(os.path.join(ROOT, "app", "cut_models.json"), encoding="utf-8") as _f:
-    MODELS = json.load(_f)
 need_js = unittest.skipUnless(MiniRacer, "needs mini-racer (pip install -r requirements-dev.txt)")
 need_validation = unittest.skipUnless(os.path.isdir(SCRIPTS), "needs validation/")
 
@@ -39,9 +37,9 @@ def xl(text, lang="en", final=True):
 class Box:
     """A pipeline listening, on a clock of its own."""
 
-    def __init__(self, home="", start=True, models=None, **cfg):
+    def __init__(self, home="", start=True, **cfg):
         cfg = {"langs": ["en", "ro"], **cfg}
-        self.p, self.now, self.fx = Pipeline(Config(**cfg), home, models=models), 1000, []
+        self.p, self.now, self.fx = Pipeline(Config(**cfg), home), 1000, []
         if start:
             self.do("start")
             self.do("open")
@@ -113,7 +111,7 @@ class Pure(unittest.TestCase):
     def test_the_pipeline_reaches_nothing(self):
         """No network, threads or clock, and nothing of the server's (V3-DESIGN.md §5)."""
         may = {"collections", "re", "", "gate", "words", "router", "quotes", "seams", "fillers", "model", "direction", "core",
-               "cut", "wet", "pump", "stream", "sxlane", "joins", "packets"}
+               "cut", "wet", "pump", "stream", "sxlane", "joins", "packets", "early"}
         here = os.path.join(ROOT, "aron", "pipeline")
         for name in sorted(os.listdir(here)):
             if name.endswith(".py"):
@@ -258,6 +256,10 @@ class Seams(unittest.TestCase):
         self.assertEqual(c.drop_restated("The Lord is my shepherd, I shall not fear nor want. He leads me.")[1], 1)        # 9 of 11 words
         self.assertEqual(c.drop_restated("The Lord was our shepherd. He leads me.")[1], 0)                                  # 3 of 5
         self.assertEqual(c.drop_restated("My shepherd. He leads me."), ("My shepherd. He leads me.", 0))      # too short to judge
+        # Two sentences of two that were said: he says it again, and it is a caption of its own (2026-12-30).
+        twice = "The Lord is my shepherd, I shall not want. He leads me."
+        for said, n in (("Domnul este păstorul meu, nu voi duce lipsă. El mă duce", 0), ("El mă duce.", 1), ("El mă duce", 1), ("他带领我。主是我的牧者。", 0), ("", 1)):
+            self.assertEqual(c.drop_restated(twice, said)[1], n, said)
         for text in "abc":
             c.note(text)
         self.assertEqual(c.drop_restated("The Lord is my shepherd, I shall not want. He leads me.")[1], 0)     # forgotten
@@ -315,12 +317,12 @@ class QuotesTest(unittest.TestCase):
 
     def test_an_opener_never_closed_is_taken_back(self):
         a = self.show("He said, “Come")
-        self.show("word " * 57 + "two\u00a0words")
-        self.assertEqual((a.text, self.q.open.words), ("He said, “Come", 60))
+        self.show("word " * (quotes.MAX_WORDS - 3) + "two\u00a0words")
+        self.assertEqual((a.text, self.q.open.words), ("He said, “Come", quotes.MAX_WORDS))
         self.show("one")
         self.assertEqual((a.text, self.q.open), ("He said, Come", None))
         self.assertEqual(self.logs, ["quote: took back an opening mark that was never closed"])
-        b = self.show("“" + "word " * 61)                                   # too long by itself
+        b = self.show("“" + "word " * (quotes.MAX_WORDS + 1))               # too long by itself
         self.assertEqual((b.text[:4], self.q.open), ("word", None))
 
     def test_so_is_one_another_follows_or_the_direction_leaves(self):
@@ -391,6 +393,34 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(self.tongues([], [.07] * 4))
         self.assertIsNone(self.tongues([], [.08] * 5))
         self.assertIsNone(self.tongues([], [.07] * 4 + [None]))
+
+    def repeats(self, *said, step=400):
+        """Which of these units are held, one starting every `step` ms."""
+        return [bool(self.g.repeats(t, [i * step + 100, i * step + 300], 0)) for i, t in enumerate(said)]
+
+    def test_a_few_words_over_and_over_are_shown_twice(self):
+        self.assertEqual(self.repeats(*["Good night."] * 5), [False, False, True, True, True])
+        self.assertEqual(self.g.repeats("Good night.", [2100, 2300], 0),
+                         {"code": "repeat", "note": "(repeated — not translated)", "detail": "time 6"})
+
+    def test_however_many_a_unit_holds_and_however_it_is_written(self):
+        self.assertEqual(self.repeats("Good night.", "Good night. Good night.", "good night, Good night!", "Good night"),
+                         [False, False, True, True])
+        self.assertEqual(self.repeats("Holy, holy, holy!", "Amin."), [False, False])
+
+    def test_something_else_said_or_a_pause_begins_the_count_again(self):
+        self.assertEqual(self.repeats("Amin.", "Amin.", "Da.", "Amin.", "Amin.", "Amin."), [False, False, False, False, False, True])
+        self.g = Gate()
+        self.assertEqual(self.repeats(*["Amin."] * 4, step=2700), [False, False, True, True])      # 2.5 s after the last
+        self.g = Gate()
+        self.assertEqual(self.repeats(*["Amin."] * 4, step=2701), [False] * 4)
+
+    def test_a_longer_line_is_a_refrain(self):
+        self.assertEqual(self.repeats(*["What a mighty God."] * 3), [False, False, True])
+        self.assertEqual(self.repeats(*["What a mighty God we."] * 4), [False] * 4)
+
+    def test_without_times_when_it_came_stands_in(self):
+        self.assertEqual([bool(self.g.repeats("Amin.", [None], at)) for at in (1000, 2000, 3000, 9000)], [False, False, True, False])
 
     def test_watching_and_off(self):
         self.cfg.tongue_gate = "watch"
@@ -635,6 +665,22 @@ class Segments(unittest.TestCase):
         b.seg("Иа иа те ора маи", "I am alive", lang="sw")
         self.assertEqual((b.caps(), b.of("held")), ([], [(1, "(not a language of this service)")]))
         self.assertEqual(b.said("translator held"), ["translator held [tongue 100% sw] 16c · Иа иа те ора маи"])
+
+    def test_words_nobody_said_over_and_over_are_rows_and_no_caption(self):
+        """2026-12-27: Soniox wrote two words 23 rows running in the hush between two speakers."""
+        for cfg in ({}, {"router": True, "model": "m"}):
+            b = Box(**cfg)
+            for _ in range(23):
+                b.seg("Good night.", "Noapte bună.", lang="en")
+                if cfg and b.p._calls:
+                    b.answer({"route": False})
+            b.seg("Dragi frați,", "Dear brothers,")
+            if cfg:
+                b.answer({"route": False})
+            self.assertEqual(b.caps(), ["Noapte bună.", "Noapte bună.", "Dear brothers,"])
+            self.assertEqual(len(b.of("say")), 3)
+            self.assertEqual(b.of("held"), [(n, "(repeated — not translated)") for n in range(3, 24)])
+            self.assertEqual([j["src"] for j in b.p.lines], ["Good night."] * 23 + ["Dragi frați,"])       # the record keeps them
 
     def test_the_rooms_language_is_told_once(self):
         b = Box(langs=["en"])
@@ -893,8 +939,9 @@ class Checked(unittest.TestCase):
         b = self.box()
         b.seg("Una", "One")
         b.answer({"route": True, "why": "translation"})
+        b.wait(dict(b.of("timer"))["call 2"])
         b.do("timer", name="call 2")
-        self.assertEqual((b.caps(), b.of("light")), (["One"], [("held", "gpt-6-sol-fast ran past 4 s on the last line sent on; Soniox kept")]))
+        self.assertEqual((b.caps(), b.of("light")), (["One"], [("held", "gpt-6-sol-fast ran past 3.4 s on the last line sent on; Soniox kept")]))
         self.assertEqual(b.answer({"text": "late"}, 2), [])
 
     def test_the_ears_are_waited_for_only_on_a_mishear(self):
@@ -952,7 +999,7 @@ class Checked(unittest.TestCase):
         b = self.box()
         b.seg("Una", "One")
         b.answer({"route": True, "why": "misheard"})
-        self.assertEqual(b.p.router.tally, {"checks": 1, "slow": 0, "sent": 1, "why": {"misheard": 1}, "mtFail": 0, "earAsk": 0, "earGot": 0})
+        self.assertEqual(b.p.router.tally, {"checks": 1, "slow": 0, "sent": 1, "why": {"misheard": 1}, "mtFail": 0, "again": 0, "backup": 0, "earAsk": 0, "earGot": 0})
         b.do("clear_wall")
         self.assertEqual(b.p.router.tally["checks"], 0)
 
@@ -1139,13 +1186,31 @@ class Translating(Box):
 class Cutting(unittest.TestCase):
     """Where what is heard is cut for a translator."""
 
-    def test_a_sentence_goes_at_its_end_and_a_short_one_waits_for_the_next(self):
-        b = Translating()
-        b.hear(src("Amin."))
+    def test_a_sentence_goes_at_its_end_and_a_word_or_two_wait_for_the_next(self):
+        """Or for a silence. Soniox puts a full stop at every breath, and "By night." by itself cannot be mended."""
+        for pace in range(4):
+            b = Translating(pace=pace)
+            b.hear(src("Amin. Aleluia."))
+            self.assertEqual(b.asked(), [])
+            b.hear(src("Domnul este păstorul"), tent("meu."))         # not final yet: its full stop is
+            self.assertEqual(b.asked(), ["Amin. Aleluia. Domnul este păstorul meu."])
+            self.assertIn("Soniox unit [ro] (size, 40c, 4c wet, held 0ms) · Amin. Aleluia. Domnul este păstorul meu.", b.said("Soniox unit"))
+            b = Translating(pace=pace)
+            b.hear(src("Amin."))
+            b.wait(cut.PACE[pace]["pause"])
+            b.timer("idle")
+            self.assertEqual(b.asked(), [])
+            b.wait(1500)
+            b.timer("idle")
+            self.assertEqual(b.asked(), ["Amin."])
+
+    def test_at_a_pause_any_mark_ends_a_unit_of_three_words(self):
+        b = Translating(pace=2)                                       # whose comma takes seven
+        b.hear(src("Noi am venit aici,"))
         self.assertEqual(b.asked(), [])
-        b.hear(src("Domnul este păstorul meu."))
-        self.assertEqual(b.asked(), ["Amin. Domnul este păstorul meu."])
-        self.assertIn("Soniox unit [ro] (size, 31c, held 0ms) · Amin. Domnul este păstorul meu.", b.said("Soniox unit"))
+        b.wait(1300)
+        b.timer("idle")
+        self.assertEqual(b.asked(), ["Noi am venit aici,"])
 
     def test_a_silence_sends_what_is_whole_then_a_longer_one_the_rest(self):
         b = Translating()
@@ -1158,26 +1223,165 @@ class Cutting(unittest.TestCase):
         self.assertEqual(b.asked(), ["Domnul este bun și"])
         self.assertEqual(b.of("reason")[-1], ("hardidle",))
 
-    def test_a_run_on_goes_at_the_clause_mark_the_speaker_paused_after(self):
-        b = Translating(pace=2, min_chars=25)            # Moderato, on punctuation alone (no weights)
-        words = timed("Noi am venit aici astăzi, cu toții împreună, ca să ne rugăm pentru", 0)
-        for w in words[8:]:                              # a breath after "împreună,"
-            w["start_ms"] += 1000
-            w["end_ms"] += 1000
-        b.hear(words, total_audio_proc_ms=6000)
-        self.assertEqual(b.asked(), ["Noi am venit aici astăzi, cu toții împreună,"])
+    def units(self, text, pace=1, lang="ro", stop=False):
+        """What it is cut into, the words coming one by one."""
+        b = Translating(pace=pace)
+        for w in timed(text, 0, lang=lang):
+            b.hear([w])
+        if stop:
+            b.do("stop")
+        return [j["src"] for j in b.p.lines if "src" in j]
 
-    def test_the_classifier_takes_a_second_look_when_one_burst_closes_two_pieces(self):
-        b = Translating(pace=1, min_chars=20, models=MODELS)
+    def test_a_comma_ends_a_unit_once_it_has_the_paces_words(self):
+        said = "Noi am venit, frați, aici astăzi cu toții împreună, ca să ne rugăm pentru voi, dragii mei"
+        self.assertEqual(self.units(said, 1), ["Noi am venit,", "frați, aici astăzi cu toții împreună,", "ca să ne rugăm pentru voi,"])
+        self.assertEqual(self.units(said, 2), ["Noi am venit, frați, aici astăzi cu toții împreună,"])
+        self.assertEqual(self.units(said, 3), ["Noi am venit, frați, aici astăzi cu toții împreună, ca să ne rugăm pentru voi,"])
+
+    def test_a_mark_that_comes_after_its_word_was_sent_begins_no_unit(self):
+        for late in (".", ". ", "\"", "\".", ")."):
+            b = Translating(pace=1)
+            b.hear(tent("Domnul este păstorul meu,"))               # sent at its comma
+            b.final("The Lord is my shepherd,")
+            b.hear(src("Domnul este păstorul meu"))                 # final without it, and then with another
+            b.hear([{"text": late, "is_final": True, "language": "ro"}], src("Nu voi duce lipsă."))
+            self.assertEqual(b.asked()[1:], ["Nu voi duce lipsă."], late)
+        b = Translating(pace=1)
+        b.hear(tent("Domnul este păstorul meu,"))
+        b.hear(src("Domnul este păstorul meu"))
+        b.final("The Lord is my shepherd,")
+        b.hear([{"text": " \"", "is_final": True, "language": "ro"}, {"text": "Nu", "is_final": True, "language": "ro"}], src("voi duce lipsă."))
+        self.assertEqual(b.asked()[1:], ['"Nu voi duce lipsă.'])     # this one opens the next
+
+    def test_a_word_split_between_the_finals_and_the_tail_is_read_at_once(self):
+        """It was held back until the next message, and its full stop with it."""
+        b = Translating(pace=1)
+        b.hear([{"text": " Domnul", "is_final": True, "language": "ro"}, {"text": " este", "is_final": True, "language": "ro"}, {"text": " păs", "is_final": True, "language": "ro"},
+                {"text": "torul.", "is_final": False, "language": "ro"}])
+        self.assertEqual(b.asked(), ["Domnul este păstorul."])
+
+    def test_one_burst_can_close_several(self):
+        b = Translating(pace=1)
         b.hear(timed(BURST, 0), total_audio_proc_ms=6000)
-        self.assertEqual([u.split(" · ")[-1] for u in b.said("Soniox unit")], ["Și El a zis: veniți la Mine.", "Eu vă voi da odihnă."])
+        self.assertEqual([j["src"] for j in b.p.lines if "src" in j], ["Și El a zis:", "veniți la Mine.", "Eu vă voi da odihnă."])
 
-    def test_the_classifier_cuts_within_the_stops_word_range(self):
-        b = Translating(pace=1, min_chars=20, models=MODELS)    # Pronto: clf0, 3 to 18 words
-        self.assertEqual(b.p.cutter.algo(), "clf0")
-        b.hear(timed("Și El a zis: veniți la Mine toți cei trudiți și împovărați, și Eu vă voi da odihnă.", 0), total_audio_proc_ms=9000)
-        self.assertTrue(b.asked())
-        self.assertTrue(all(b.said(" · rule clf0")))
+    def test_without_a_mark_it_ends_after_a_long_word_with_a_short_one_behind_it(self):
+        """The last defence: so many words, and people have waited long enough."""
+        said = ("sunt vrednici să meargă să-L urmeze pe Domnul Iisus Hristos în toate zilele vieții lor și în toate lucrurile pe care "
+                "le vor face de acum înainte până la capătul drumului")
+        for pace, most in ((1, 18), (2, 18), (3, 24)):
+            (one, *_) = self.units(said, pace)
+            self.assertLess(len(one.split()), most)
+            self.assertGreaterEqual(len(one.split()), 3)
+            nxt = said[len(one):].split()[0]
+            self.assertGreater(len(one.split()[-1]), len(nxt), one)
+        b = Translating(pace=1)
+        b.hear(timed(said, 0))
+        self.assertTrue(b.said("(size · 18 words, "))
+
+    def test_and_rather_where_the_speaker_paused(self):
+        said = "el le-a spus tuturor celor din casa aceea că va veni din nou la ei în zi de zi"
+        def first(pause_after):
+            b, words = Translating(pace=1), timed(said, 0)
+            for w in words[pause_after:]:
+                w["start_ms"] += 900
+                w["end_ms"] += 900
+            for w in words:
+                b.hear([w])
+            return [j["src"] for j in b.p.lines if "src" in j][0]
+        self.assertEqual(first(len(said.split())), "el le-a spus tuturor")
+        self.assertEqual(first(8), "el le-a spus tuturor celor din casa aceea")
+
+    def test_where_small_words_come_behind_it_ends_before_a_long_one(self):
+        """Hindi: "ने", "को", "में" belong to the word before them."""
+        said = "परमेश्वर ने जगत से ऐसा प्रेम रखा कि उसने अपना एकलौता पुत्र दे दिया ताकि जो कोई उस पर विश्वास करे"
+        (one, *_) = self.units(said, 1, "hi")
+        self.assertLessEqual(js.letters(one.split()[-1]), js.letters(said[len(one):].split()[0]), one)
+
+    def test_every_scripts_marks_end_a_unit(self):
+        for lang, said, want in (
+                ("ar", "وقال لهم يسوع، اتبعوني فأجعلكم صيادي الناس. فتركوا الشباك وتبعوه؟ نعم", ["وقال لهم يسوع،", "اتبعوني فأجعلكم صيادي الناس.", "فتركوا الشباك وتبعوه؟"]),
+                ("hi", "यीशु ने उनसे कहा। मेरे पीछे चले आओ। तब", ["यीशु ने उनसे कहा।", "मेरे पीछे चले आओ।"]),
+                ("ur", "یسوع نے ان سے کہا۔ میرے پیچھے آؤ، اور", ["یسوع نے ان سے کہا۔", "میرے پیچھے آؤ،"]),
+                ("el", "Τι θέλετε να κάνω; Κύριε, να ανοίξουν", ["Τι θέλετε να κάνω;"])):
+            self.assertEqual(self.units(said, 1, lang), want, lang)
+
+    def test_where_there_are_no_spaces_soniox_s_own_pieces_are_the_words(self):
+        """Chinese, Japanese, Thai: a unit used to end at a silence alone, however long the sermon."""
+        def told(pieces, lang, gap=()):
+            b, out, t = Translating(pace=1), [], 0
+            for i, x in enumerate(pieces):
+                t += 900 if i in gap else 0
+                out.append({"text": x, "is_final": False, "language": lang, "start_ms": t, "end_ms": t + 250})
+                t += 300
+                b.hear(out, total_audio_proc_ms=t)       # tentative, all of it: sent whole each time
+            b.hear([dict(x, is_final=True) for x in out], total_audio_proc_ms=t)
+            b.do("stop")
+            return [j["src"] for j in b.p.lines if "src" in j]
+        zh = ["耶稣", "对", "他们", "说", "，", "来", "跟从", "我", "。", "他们", "就", "立刻", "舍了", "网"]
+        self.assertEqual(told(zh, "zh"), ["耶稣对他们说，", "来跟从我。他们就立刻舍了网"])               # every word once; four letters are two words
+        long = ["我们", "今天", "要", "一起", "思想", "神", "的", "话语", "并且", "在", "祂", "面前", "祷告", "和", "赞美", "祂", "的", "圣名", "因为", "祂", "爱", "我们", "每", "一个", "人"]
+        got = told(long, "zh", gap=(8,))
+        self.assertEqual((got[0], "".join(got)), ("我们今天要一起思想神的话语", "".join(long)))       # after 18 words' worth, where he paused
+
+    def told(self, pieces, lang, pace=1):
+        """What it is cut into, Soniox's pieces coming one by one, all of them tentative until the end."""
+        b, out, t = Translating(pace=pace), [], 0
+        for x in pieces:
+            out.append({"text": x, "is_final": False, "language": lang, "start_ms": t, "end_ms": t + 150})
+            t += 200
+            b.hear(out, total_audio_proc_ms=t)
+        b.hear([dict(x, is_final=True) for x in out], total_audio_proc_ms=t)
+        b.do("stop")
+        return [j["src"] for j in b.p.lines if "src" in j]
+
+    def test_a_full_stop_that_ends_no_sentence(self):
+        """As stt-rt-v6 wrote them when it was told these sentences (2026-12-30): each was cut after its "Dr."."""
+        for said, want in (("Tonight we remember Dr. Martin Luther King, and what he said.", ["Tonight we remember Dr. Martin Luther King,", "and what he said."]),
+                           ("C. S. Lewis once wrote that. Mr. and Mrs. Smith are from St. Paul, Minnesota.",
+                            ["C. S. Lewis once wrote that.", "Mr. and Mrs. Smith are from St. Paul,"]),
+                           ("The U.S. government said no. J. R. R. Tolkien was his friend.", ["The U.S. government said no.", "J. R. R. Tolkien was his friend."]),
+                           ("It is for you and I. You could walk out.", ["It is for you and I.", "You could walk out."]),
+                           ("It grew by 3.5. We were glad then.", ["It grew by 3.5.", "We were glad then."])):
+            self.assertEqual(self.units(said, 1, "en"), want)
+        self.assertEqual(self.units("Știe cum e. În armată nu vorbești.", 1), ["Știe cum e.", "În armată nu vorbești."])       # a word of one letter
+        self.assertEqual(self.units("Am 5. Mai feiern wir. Es war 1998. Er kam", 1, "de"), ["Am 5. Mai feiern wir."])           # an ordinal
+        self.assertEqual(self.units("Citim din Romani 8. Domnul este bun.", 1), ["Citim din Romani 8.", "Domnul este bun."])
+
+    def test_a_number_is_not_waited_for_once_it_is_final(self):
+        """"Romans 8.": 43 of 43 such numbers did not go on once they were final, and the next word came 1.4 s later,
+        for one in ten 2.5 s (2026-12-30). While it is tentative it may ("8.", "8.5")."""
+        b = Translating(pace=1)
+        b.hear(src("Citim din Romani"), tent("8."))
+        self.assertEqual(b.asked(), [])
+        b.hear(src("8."))
+        self.assertEqual(b.asked(), ["Citim din Romani 8."])
+
+    def test_a_mark_that_comes_with_the_letter_after_it(self):
+        self.assertEqual(self.told(["神", "的", "话", "语", "是", "光", "，因", "为", "耶", "稣", "对", "他", "说", "：", "\"", "来", "跟", "从", "我", "。\"", "他", "们", "来", "了", "。"], "zh"),
+                         ["神的话语是光，", "因为耶稣对他说：", "\"来跟从我。\"他们来了。"])                    # and a quotation mark opens the next
+        self.assertEqual(self.told(list("弟兄、姊妹、朋友们都来了。"), "zh"), ["弟兄、姊妹、朋友们都来了。"])       # a list's comma
+
+    def test_a_space_is_thai_s_comma(self):
+        """It has no other. But a space beside a number is none."""
+        said = ["วัน", "นี้", "เ", "รา", "จะ", "มา", "ค", "ิด", "ถึง", "พระ", "ว", "จน", "ะ", " ", "เ", "พ", "ร", "าะ", "พระ", "ว", "จน", "ะ", "ในปี", " ", "1998", " ", "และ", "ตอน", "นี้", "มี", "คน"]
+        self.assertEqual(self.told(said, "th"), ["วันนี้เรา" + "จะมาคิดถึงพระวจนะ", "เพราะพระวจนะในปี 1998 และตอนนี้มีคน"])
+
+    def test_a_number_in_a_script_without_spaces_is_one(self):
+        """"11.61": it was cut at its point, and the digit after it was lost."""
+        def told(text):
+            return self.told(text, "zh")
+        self.assertEqual(told("总面积11.61平方公里，人口增加了25%，在YouTube上。"), ["总面积11.61平方公里，", "人口增加了25%，", "在YouTube上。"])
+        self.assertEqual(told("他说（用中文）。我们来了。"), ["他说（用中文）。", "我们来了。"])             # nor do brackets come twice
+
+    def test_a_number_alone_goes_with_what_follows(self):
+        """Nothing without a letter is sent, and "150." was left out."""
+        self.assertEqual(self.units("Câți au fost? 150. Apoi au plecat."), ["Câți au fost?", "150. Apoi au plecat."])
+
+    def test_what_no_sentence_ends_on_is_a_breath(self):
+        self.assertEqual(self.units("El a venit și. a plecat iar de aici", 1), [])
+        self.assertEqual(self.units("El a venit la. Apoi a plecat", 1), ["El a venit la."])       # the next begins with a capital: it did end there
+        self.assertEqual(self.units("Deschidem la versetul 120. spune așa", 1), ["Deschidem la versetul 120."])
 
     def test_stop_sends_everything_heard_the_tentative_words_too(self):
         b = Translating()
@@ -1331,12 +1535,11 @@ class Pumped(unittest.TestCase):
     def test_no_batch_is_longer_than_400_characters_but_the_first_unit_always_goes(self):
         b = Translating()
         b.hear(src("Domnul este păstorul meu."))
-        long = " ".join(["Și El a zis că vom merge împreună."] * 6)
-        b.hear(src(long))
-        b.hear(src(long.replace("Și", "Iar")))
+        long = [f"Și El a zis că vom merge {n} împreună pe drumul acesta și nu vom obosi niciodată." for n in "una doua trei patru cinci șase".split()]
+        b.hear(src(" ".join(long)))
         b.final("The Lord is my shepherd.")
-        self.assertEqual(b.asked()[1:], [long])
-        self.assertTrue(b.said("batch split at size cap → en (1 unit(s), 1 held)"))
+        self.assertEqual(b.asked()[1:], [" ".join(long[:4])])
+        self.assertTrue(b.said("batch split at size cap → en (4 unit(s), 2 held)"))
 
     def test_the_answer_comes_to_the_wall_in_whole_words(self):
         b = Translating()
@@ -1700,6 +1903,13 @@ class OwnStreams(Lanes):
         self.lane(b, "en", src("Well then.", lang="en"), xl("Well then."))
         self.assertEqual(self.routes(b), [])
         self.assertTrue(b.said("[en] held [tongue"))
+
+    def test_a_few_words_over_and_over_are_asked_of_nobody_past_twice(self):
+        b = self.box()
+        for _ in range(5):
+            self.lane(b, "en", src("Noapte bună."), xl("Good night."))
+        self.assertEqual(len(self.routes(b)), 2)
+        self.assertEqual(len(b.said("[en] held [repeat")), 3)
 
     def test_a_stream_lost_forgets_what_it_will_never_translate(self):
         b = self.box()
@@ -2272,7 +2482,7 @@ class FilledAnew(unittest.TestCase):
         self.assertEqual([(j["n"], j["src"]) for j in b.p.lines], [(1, RO[0])])
 
     def test_nor_why_it_was_held(self):
-        b = Placed()
+        b = Placed(pace=2)
         b.says(0)                                          # its request is out
         b.hear([dict(t, language="de") for t in timed("Der Herr ist mein Hirte, mir wird nichts mangeln.", 4000)])
         self.assertEqual(b.of("held"), [(2, "(not a language of this service)")])
@@ -2288,7 +2498,7 @@ class KeptInItsRow(unittest.TestCase):
 
     def half(self, **cfg):
         """Three languages, each with a stream of its own; half a sentence said and captioned."""
-        b = Placed(langs=["ro", "en", "hu"], model="none-fast", **cfg)
+        b = Placed(langs=["ro", "en", "hu"], model="none-fast", pace=2, **cfg)
         b.do("soniox", msg={"tokens": timed("Nu voi duce,", 1000)}, audio=(3000, 0))
         for x, half in (("en", "I shall not"), ("hu", "Nem fogok")):
             b.do("lane_soniox", lang=x, msg={"tokens": timed("Nu voi duce,", 1000) + xl(half, lang=x)}, audio=(3000, 0))
@@ -2430,7 +2640,7 @@ class KeptInItsRow(unittest.TestCase):
     def test_a_row_of_the_last_start_is_not_filled_anew(self):
         """A Start's audio begins at 0 again. A sentence heard again went into a row of the Start
         before, whose place was a later one: what that row said was gone (2026-12-15)."""
-        b = Placed()
+        b = Placed(pace=2)
         b.do("soniox", msg={"tokens": timed("Der Herr ist mein Hirte, mir wird nichts mangeln.", 9000, lang="de")}, audio=(13000, 0))
         self.assertEqual((len(b.p.lines), b.asks()), (1, []))  # held: nothing is made of it
         b.do("stop")
@@ -2650,7 +2860,7 @@ class OneSpeakerAUnit(unittest.TestCase):
     AMEN, NAME = "Amin. Ocupați locurile, vă rog.", "My name is Samuel, and I like to sing."
 
     def test_another_begins_one_of_his_own(self):
-        b = Placed(langs=["ro", "en", "hu"])
+        b = Placed(langs=["ro", "en", "hu"], pace=3)
         b.wait(5000)
         b.hear(src(self.AMEN) + src(" " + self.NAME, "en"))
         self.assertEqual([(j["src"], j["src_lang"]) for j in b.p.lines], [(self.AMEN, "ro"), (self.NAME, "en")])
@@ -2658,15 +2868,15 @@ class OneSpeakerAUnit(unittest.TestCase):
         self.assertEqual(b.p.direction.src, "en")          # and the next are his
 
     def test_a_phrase_quoted_is_no_speaker(self):
-        said = [src("Ați auzit poate chiar expresia"), src(" to get a second opinion,", "en"), src(" când mergi la un doctor.")]
+        said = [src("Ați auzit poate chiar expresia"), src(" to get a second opinion", "en"), src(" când mergi la un doctor.")]
         for langs in (["ro", "en", "hu"], ["ro", "hu", "de"], ["ro", "en"]):
-            b = Placed(langs=langs)
+            b = Placed(langs=langs, pace=3)
             b.hear(*said)
             b.do("stop")
             self.assertEqual(len(b.p.lines), 1, langs)
 
     def test_with_two_languages_each_goes_to_the_other(self):
-        b = Placed(langs=["ro", "en"])
+        b = Placed(langs=["ro", "en"], pace=3)
         b.wait(5000)
         b.hear(src(self.AMEN) + src(" " + self.NAME, "en"))
         self.assertEqual([(a[2]["target_lang"], a[2]["text"]) for a in b.of("ask")], [("en", self.AMEN)])
@@ -2674,23 +2884,23 @@ class OneSpeakerAUnit(unittest.TestCase):
         self.assertEqual([(a[2]["target_lang"], a[2]["text"]) for a in b.of("ask")][1:], [("ro", self.NAME)])
 
     def test_a_short_sentence_is_not_held_with_a_stranger_after_it(self):
-        """Under the Pace's least it waits for company: that was someone in a third language."""
+        """A word or two wait for company: that was someone in a third language."""
         b = Placed(langs=["ro", "en"], pace=2, min_chars=25)
-        b.hear(src("Domnul e bun cu noi.") + src(" Der Herr ist mein Hirte, mir wird nichts mangeln.", "de"))
-        self.assertEqual([x[1] for x in b.asks()], ["Domnul e bun cu noi."])
+        b.hear(src("Rugați-vă neîncetat.") + src(" Der Herr ist mein Hirte, mir wird nichts mangeln.", "de"))
+        self.assertEqual([x[1] for x in b.asks()], ["Rugați-vă neîncetat."])
         self.assertEqual(len(b.of("held")), 1)
 
     def test_it_does_not_wait_for_the_next_speakers_to_end(self):
         """Too short to go alone, it waited for company, and that was a whole sentence of another's:
         held 8 s in a test, with captions of the other's beside it (2026-12-15)."""
         b = Placed(langs=["ro", "en", "hu"], pace=2, min_chars=25)
-        b.hear(src("Domnul e bun cu noi."))
+        b.hear(src("Rugați-vă neîncetat."))
         self.assertEqual(b.asks(), [])
         b.hear(src(" The Lord", "en"))                     # 7 letters: a word or two may be a name
         self.assertEqual(b.asks(), [])
         b.hear(src(" is our", "en"))
-        self.assertEqual(b.asks(), [("en", "Domnul e bun cu noi."), ("hu", "Domnul e bun cu noi.")])
-        self.assertEqual((b.p.words.text, b.p.lines[0]["src"]), (" The Lord is our", "Domnul e bun cu noi."))
+        self.assertEqual(b.asks(), [("en", "Rugați-vă neîncetat."), ("hu", "Rugați-vă neîncetat.")])
+        self.assertEqual((b.p.words.text, b.p.lines[0]["src"]), (" The Lord is our", "Rugați-vă neîncetat."))
 
     def test_the_end_of_his_sentence_is_his_however_short(self):
         """Cut at a comma, what is left of it waits for company, and that was his interpreter's: in the

@@ -26,12 +26,12 @@ test('the diagnostics show what was heard last', ()=>{
   $('debug').click();
   say(4, {music:'ready', heard:{}, ms:22});
   assert.match($('diagMusic').textContent, /waiting for audio/);
-  say(5, {music:'ready', heard:{music:{music:0.9,speech:0.1,drums:0.2}, prayer:{depth:1.1,harm:0.7,db:-20}}, ms:22});
+  say(5, {music:'ready', heard:{music:{music:0.9,speech:0.1,drums:0.2}, prayer:{depth:1.1,harm:0.7,db:-20,voices:0.98}}, ms:22});
   assert.match($('diagMusic').textContent, /music {2}90% {2}speech {2}10% {2}drums {2}20% {2}this window {2}90% {3}22 ms a run/);
-  assert.match($('diagPrayer').textContent, /depth 1\.10 {2}pitch 0\.70/);
-  say(6, {music:'ready', heard:{music:{music:0.01,speech:0.02,drums:0}, prayer:{depth:null,harm:null,db:-90}}, ms:22});
+  assert.match($('diagPrayer').textContent, /depth 1\.10 {2}pitch 0\.70 {2}voices {2}98%/);
+  say(6, {music:'ready', heard:{music:{music:0.01,speech:0.02,drums:0}, prayer:{depth:null,harm:null,db:-90,voices:null}}, ms:22});
   assert.match($('diagMusic').textContent, /too quiet to judge/);
-  assert.match($('diagPrayer').textContent, /too quiet to judge/);
+  assert.match($('diagPrayer').textContent, /voices {2}— {3}\(no sound\)/);
 });
 
 test('a Gate whose detector is silent is on the health light: it cannot move the Mic', async()=>{

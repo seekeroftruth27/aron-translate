@@ -31,6 +31,7 @@ import re
 import time
 import concurrent.futures as cf
 
+import about_note
 import costs
 import languages
 import outbound
@@ -239,7 +240,7 @@ def _has_lower_pronoun(en, tgt):
     return bool(rx.search(en)) if rx else True    # forms not listed (CT_DIVINE_CAPS): Luna alone
 
 
-def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src=None, tgt=None):
+def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src=None, tgt=None, about=""):
     """`ro` spoken in `src`, captioned `en` in `tgt` (codes; the names are kept from
     when every service was Romanian -> English).
     -> {"route": bool, "bad": P(not good), "sens": P(offensive), "sl": P(misheard),
@@ -255,9 +256,14 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
     badly translated): CT_ROUTER_THRESHOLD (server.py ROUTER_TH), 0.2 by default (0.3 from
     2026-10-19, 0.2 for 2026-10-28..30: validation/results/2026-10-28-router-threshold,
     back to 0.3 live because 0.2 sent on too many lines, 0.2 again from 2026-11-17). The cuss-word question keeps 0.5 -- it was narrowed and
-    measured at that bar."""
+    measured at that bar. `about`: what the church says of this service (about_note.py), told to the two questions of
+    doubt; a line is misheard over a higher bar then (about_note.MISHEARD)."""
     t0 = time.perf_counter()
     Q = questions(src, tgt)
+    heard_th = th
+    if about:
+        heard_th = max(th, about_note.MISHEARD)
+        Q = {**Q, **{k: {**Q[k], "instructions": Q[k]["instructions"] + about_note.fact(about)} for k in ("gate", "sl")}}
     div = div if Q["div"] else 0.0
     gate_qs = [Q["gate"], Q["sens"]] + ([Q["div"]] if div else [])
     futs = {"gate": _POOL.submit(_ask, _gate_input(ctx, ro, en, src, tgt), gate_qs, timeout),
@@ -283,7 +289,7 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
     # on 188 lines with a word under 0.5 (2026-11-09), the check already flagged
     # every mis-hear a low score pointed at.
     unsure_low = out["sl"] is None and out["low"] is not None and out["low"] < unsure
-    why = ("misheard" if (out["sl"] or 0) > th or unsure_low else
+    why = ("misheard" if (out["sl"] or 0) > heard_th or unsure_low else
            "translation" if (out["bad"] or 0) > th else
            "sensitive" if (out["sens"] or 0) > 0.5 else
            # last: the redo is for casing, and any doubt above already brings one

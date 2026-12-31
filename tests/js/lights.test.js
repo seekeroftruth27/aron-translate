@@ -77,7 +77,7 @@ test('what a chip says of its key', ()=>{
                        cache:{model:'gpt-6.1-terra-fast',n:3,hits:2,reported:3,last:{state:'hit',read:400,prompt:600}}});
   Object.assign(RT,{checks:40,sent:3,slow:1}); tick(500);
   assert.equal(chip('soniox').title, 'Speech-to-text: stt-rt-v6 · lag 210ms');
-  assert.equal(chip('openai').title, 'Decision Router: gpt-6-luna · check 180ms · sent on 3/40 · late 1\nTranslator: gpt-6.1-terra-fast · first word 540ms · from cache 67%');
+  assert.equal(chip('openai').title, 'Decision Router: gpt-6-luna · check 180ms · sent on 3/40 · late 1\nTranslator: gpt-6.1-terra-fast · a line 540ms · from cache 67%');
 });
 
 test('what asks only now and then is there while it is paid for, and not after Stop', async()=>{

@@ -286,10 +286,77 @@ class WhatEndsAPrayerHold(Engine):
         self.windows((None, None, -58.0), (None, None, -59.0), (None, None, -60.0), (2.20, 0.71, -27.0))
         self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"].split(",")[0]), ("speaking", "speaker back"))
 
+    def test_a_voice_that_is_never_clear_ends_it_after_five_windows(self):
+        """A preacher with a blurred pitch (0.46 in the middle) was held back for a minute and more. Their
+        loudness dips between syllables in every window; over a praying room a leader's does not."""
+        self.windows(*[(1.10, 0.46, -25.0), (0.92, 0.40, -26.0)] * 2, (0.30, 0.33, -48.0))
+        self.windows(*[(1.10, 0.46, -25.0)] * 4)
+        self.assertEqual(self.m.d.mode, "prayer")
+        self.windows((0.95, 0.44, -25.0))
+        self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"]), ("speaking", "one voice — 5 windows, score 0.91"))
+
     def test_a_speaker_at_the_rooms_level_ends_it_soon(self):
         """2026-11-29, evening: the room stopped, and the voice went on at its level."""
         self.windows((0.99, 0.59, -49.0), (0.75, 0.68, -49.0), (0.74, 0.63, -52.0), (1.08, 0.63, -46.0))
         self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"].split(",")[0]), ("speaking", "prayer ended"))
+
+
+class APrayingRoomHoweverQuiet(Engine):
+    """2026-12-27, right after a loud song: the congregation prayed 36 dB under it, the Mic stayed on, and
+    Soniox made 238 captions of it, 210 of them "Amen."."""
+    ROOM = {"depth": 0.25, "harm": 0.32, "db": -48.0}
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.page()
+        self.start(self.a)
+        self.t += 5000
+
+    def prayer(self, n, **r):
+        self.read(self.a, "prayer", n, 1000, **r)
+        return self.m.d.mode
+
+    def test_it_is_held_after_a_song(self):
+        self.song(self.a, 60)
+        self.assertEqual(self.m.d.mode, "singing")
+        self.speech(self.a, 12)
+        self.prayer(8, depth=1.0, harm=0.68, db=-27.0, voices=1.0)
+        self.assertEqual(self.prayer(5, **self.ROOM, voices=0.95), "speaking")
+        self.assertEqual(self.prayer(3, **self.ROOM, voices=0.95), "prayer")
+
+    def test_an_empty_room_is_not(self):
+        """It measures the same. Nobody is there: the Mic stays on for who comes next, and says no prayer."""
+        self.assertEqual(self.prayer(60, **self.ROOM, voices=0.05), "speaking")
+        self.assertEqual(self.m.state()["hears"], "")
+
+    def test_voices_count_on_average(self):
+        for v in (0.95, 0.1, 0.9, 0.2, 0.97, 0.9, 0.05, 0.99):       # a quiet room's scores come and go
+            mode = self.prayer(1, **self.ROOM, voices=v)
+        self.assertEqual(mode, "prayer")
+
+    def test_a_speakers_pause_is_no_prayer(self):
+        """2026-10-09, a sermon: eight seconds of nothing but hiss."""
+        for _ in range(5):
+            self.prayer(10, depth=1.1, harm=0.62, db=-25.0, voices=1.0)
+            self.assertEqual(self.prayer(8, depth=0.18, harm=0.2, db=-52.0, voices=0.03), "speaking")
+
+    def test_not_known_is_not_none(self):
+        """No model, a slow computer, or no number at all: held by the sound's two measures alone."""
+        for v in (None, "0.1", True, float("nan"), -1, 7):
+            self.setUp()
+            self.assertEqual(self.prayer(8, **self.ROOM, voices=v), "prayer", v)
+
+    def test_a_noise_in_an_empty_room_is_nobody_held_back(self):
+        """Muted by hand: the Mic pulses for a voice, not for a chair."""
+        self.cmd(self.a, "mic.set", mode="singing", t=self.t)
+        self.prayer(6, depth=1.4, harm=0.2, db=-60.0, voices=0.1)
+        self.assertFalse(self.m.state()["held_back"])
+        self.prayer(3, depth=1.4, harm=0.2, db=-60.0, voices=0.9)
+        self.assertTrue(self.m.state()["held_back"])
+
+    def test_the_thresholds(self):
+        """So a change to them has to change this test too. The others are in tests/mic_cases.py."""
+        self.assertEqual((mic.PG_VOICES, mic.PG_ONE_N), (0.5, 5))
 
 
 class TheInputsLevel(Engine):

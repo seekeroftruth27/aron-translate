@@ -43,7 +43,7 @@ class Schema(unittest.TestCase):
         m = settings.migrate
         self.assertEqual(m({"pace": "0"})["pace"], 1)         # before the Soniox stop: Pronto
         self.assertEqual(m({"pace": "2"})["pace"], 3)
-        self.assertEqual(m({"pace": "0", "paceV": 2})["pace"], 1)
+        self.assertEqual(m({"pace": "0", "paceV": 2})["pace"], 0)      # Soniox's own pieces, as that stop had it and this one has
         self.assertEqual([m({"sent": x})["pace"] for x in ("600", "1300", "2500")], [1, 2, 3])
         self.assertEqual(m({"model": "none"})["model"], "none-fast")
         self.assertEqual(m({"model": "gemini-3.6-flash+hears"})["model"], "gemini-3.6-flash")
@@ -57,7 +57,7 @@ class Schema(unittest.TestCase):
         self.assertEqual(settings.migrate({"gain": "nan", "tts": True}), {"tts": True})
 
     def test_refused(self):
-        for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 0},
+        for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 4},
                    {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es,de,fr,it"}, {"langs": "EN"}, {"device": "x" * 300},
                    {"model": "a\nb"}, {"ears": "x"}, {"ears": ["x"] * 9}, {"ears": [1]}, {"cloneStrength": "huge"},
                    {"voiceDelay": 5}, {"voiceFit": "fast"}, {"voiceFit": 2}, {"nope": 1}, {}, [], None,

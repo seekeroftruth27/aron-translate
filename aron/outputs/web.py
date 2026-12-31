@@ -140,7 +140,7 @@ class WebText:
 
     def caption(self, c, a):
         if a.get("web") is True:
-            self.out.put({"id": c["cap"], "text": c["text"], "done": True,      # band: three languages or more
+            self.out.put({"id": c["cap"], "text": c["text"], "done": c["kind"] != "early",      # band: three languages or more
                           **{k: c[k] for k in ("lang", "src", "t", "band") if k in c}}, key=c["cap"])
 
     def clear(self):

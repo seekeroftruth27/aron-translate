@@ -63,7 +63,7 @@ class TheRule(unittest.TestCase):
 class WhereWordsStand(unittest.TestCase):
     def test_a_row_has_where_its_words_began_and_a_caption_where_its_own_did(self):
         """A caption of two halves of rows: kept with the row its last word is in, it says that it began in the one before."""
-        b = Placed(**THREE)
+        b = Placed(**THREE, pace=2)                                           # whose comma, after six words, ends no unit
         b.do("soniox", msg={"tokens": timed("Nu voi duce lipsă de nimic, niciodată.", 1000) + timed("Apoi", 5000)}, audio=(6000, 0))
         b.do("lane_soniox", lang="en", msg={"tokens": timed("Nu voi duce lipsă", 1000) + xl("I shall not want")}, audio=(6000, 0))
         b.do("lane_soniox", lang="en", msg={"tokens": timed("de nimic, niciodată. Apoi", 2200) + xl("for anything, ever. Then")}, audio=(6000, 0))

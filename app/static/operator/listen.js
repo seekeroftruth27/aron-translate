@@ -1,9 +1,9 @@
 // Start and Stop on the operator page: the button and the clock, and what the microphone's stream
 // (shared/capture.js) asks of this page and tells it.
-import {$, deviceSel, gainEl, keyHint, levelEl, listenBtn, paceEl, statusEl, sxModelSel} from './dom.js';
+import {$, deviceSel, gainEl, keyHint, levelEl, listenBtn, statusEl, sxModelSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {renderServices, setLight, sonioxWritesAll} from './lights.js';
+import {renderServices, setLight} from './lights.js';
 import {caps} from './caps.js';
 import {dirLabel} from './languages.js';
 import {gatesInCharge, micHeldHere, micListen, renderInput, translatingNow} from './mic.js';
@@ -102,6 +102,5 @@ function tickClock(){
   $('liveClock').textContent=[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,'0')).join(':');
 }
 setInterval(tickClock,1000);
-export function paceName(){ return sonioxWritesAll() ? 'Soniox segments' : ['','Pronto','Moderato','Lento'][+paceEl.value]; }
 
 sxModelSel.addEventListener('change',()=>{ sxModelSel.dataset.want=sxModelSel.value; renderRecognizer(); saveSettings(); });

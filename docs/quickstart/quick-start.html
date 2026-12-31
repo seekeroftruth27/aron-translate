@@ -92,10 +92,11 @@ open an account, which you paste into Áron once.</p>
     <span class="pin" style="left:74.5%;top:35%">5</span>
     <span class="pin" style="left:83.3%;top:35%">6</span>
     <span class="pin" style="left:93.2%;top:35%">7</span>
-    <span class="pin" style="left:65.7%;top:16%">8</span>
+    <span class="pin" style="left:62.4%;top:16%">8</span>
     <span class="pin" style="left:18.2%;top:59%">9</span>
     <span class="pin" style="left:60.1%;top:59%">10</span>
-    <span class="pin" style="left:81.5%;top:16%">$</span>
+    <span class="pin" style="left:78.2%;top:16%">$</span>
+    <span class="pin" style="left:83.9%;top:16%">11</span>
     <span class="pin" style="left:93.8%;top:16%">?</span>
   </div>
   <figcaption><span class="n">1</span>Start / Stop · <span class="n">2</span>a tag for each language, <b>+</b> adds one ·
@@ -104,6 +105,7 @@ open an account, which you paste into Áron once.</p>
     <span class="n">7</span><b>Settings</b> for everything else · <span class="n">8</span>the services
     whose keys are in use: grey is idle, green working, orange worth a look, red broken (hold the mouse over one for details) ·
     <span class="n">9</span>what was said · <span class="n">10</span>the translation ·
+    <span class="n">11</span><b>About this service</b>: names it will hear (Part 6) ·
     <span class="n">$</span>what this run has cost so far · <span class="n">?</span><b>Help</b> opens this guide</figcaption>
 </figure>
 
@@ -125,7 +127,7 @@ and 6 add better translation and fewer mistakes, but none of them are needed to 
   <li>Captions on the big screen</li>
   <li>Spoken translation</li>
   <li>Better translation: add an AI model</li>
-  <li>Fewer mistakes: the Decision Router and extra ears</li>
+  <li>Fewer mistakes: a few names, the Decision Router and extra ears</li>
   <li>Fine-tuning</li>
   <li>What it costs</li>
   <li>Keeping the service</li>
@@ -312,10 +314,14 @@ and Claude Haiku 16. Any one provider is enough.</p>
 greyed out. Its provider is among the chips at the top, and turns green as the model answers.</p>
 
 <!-- ============================================================ -->
-<h2 class="newpage"><span class="part">6</span>Fewer mistakes: the Decision Router and extra ears</h2>
-<p>Both need an <b>OpenAI</b> key.</p>
+<h2 class="newpage"><span class="part">6</span>Fewer mistakes: a few names, the Decision Router and extra ears</h2>
+<h3>About this service</h3>
+<p>Áron does not know your people. Click the <b>first button at the top right</b> and write what the service is and which
+names will be said, for example <i>A vigil for Mary Novak, whom the children call Nana. Pastor: Daniel Novak. Musicians:
+Ruth, Caleb</i>. Those names are then heard and written right far more often. The button is gold while something is in the
+box, and it stays there until you change it. Write facts and names only: it cannot tell Áron how to write.</p>
 <h3>The Decision Router</h3>
-<p>Turn it on under <b>Settings → Translator</b>, right under <b>Model</b> (picture in Part 5). Soniox's quick
+<p>It needs an <b>OpenAI</b> key. Turn it on under <b>Settings → Translator</b>, right under <b>Model</b> (picture in Part 5). Soniox's quick
 translation of each phrase goes on screen straight away — the fastest captions Áron can give — but a small, fast AI
 (gpt-6-luna) checks every phrase first, in about a fifth of a second. When it doubts one — a clumsy or wrong
 translation, an unsuitable word, or a word that was probably misheard — that phrase goes to the model chosen in
@@ -341,13 +347,17 @@ Start with <b>Gemini Live</b> alone: it was the most helpful single ear.</div>
 <h3>Pace — how much text is translated at a time</h3>
 <table>
   <tr><th>Stop</th><th>Words per piece</th><th>Good for</th></tr>
-  <tr><td><b>Pronto</b></td><td>about 3–7</td><td>captions as soon as possible</td></tr>
-  <tr><td><b>Moderato</b> (default)</td><td>about 7–10</td><td>most services</td></tr>
-  <tr><td><b>Lento</b></td><td>about 10–14</td><td>the best translation: the model sees more context</td></tr>
+  <tr><td><b>Soniox</b> (default)</td><td>about 6</td><td>captions as soon as possible</td></tr>
+  <tr><td><b>Pronto</b></td><td>about 6, up to 13</td><td>short captions, cut at full stops and commas</td></tr>
+  <tr><td><b>Moderato</b></td><td>about 8, up to 14</td><td>a balance</td></tr>
+  <tr><td><b>Lento</b></td><td>about 10, up to 16</td><td>the best translation: the model sees more context</td></tr>
 </table>
 <p>Pace is under <b>Settings → Speech-to-text</b> (picture in Part 6). If captions break sentences in odd places, move it
-one step right; if they lag, one step left. Under the Decision Router, Soniox's own phrases set the size and Pace is
-greyed out.</p>
+one step right; if they lag, one step left. Under the Decision Router it is always Soniox, and Pace is greyed
+out. The small figures are seconds from the microphone to the caption: half of the words come within the first, 9 in 10
+within the second.</p>
+<p>With Pronto, Moderato and Lento a sentence that is still going after about six seconds begins to show before it has
+ended, and the rest follows.</p>
 <h3>Gate music</h3>
 <p>Switch on <b>Gate music</b> (Settings → Mic) and Áron mutes itself while the band plays, so worship songs cost
 nothing and nothing odd reaches the screen. The <b>Mic</b> button (<span class="n">3</span>) shows it: <i>Muted</i>
@@ -391,7 +401,7 @@ buttons (Pace, Voice, Wall) open Settings at the right place when clicked.</p>
   <tr><td>+ claude-haiku-4-5 translating every line</td><td>+ about $0.70</td></tr>
   <tr><td>+ gpt-6-sol (fast) translating every line</td><td>+ about $2</td></tr>
   <tr><td>Decision Router with gpt-6-sol redoing the doubtful lines</td><td>+ about $0.60</td></tr>
-  <tr><td>Each extra ear</td><td>+ $0.39 (ElevenLabs), $0.54 (Gemini Live), $1.02 (OpenAI live)</td></tr>
+  <tr><td>Each extra ear</td><td>+ $0.22 (ElevenLabs), $0.54 (Gemini Live), $1.02 (OpenAI live)</td></tr>
 </table>
 <p><b>none, fast</b> and the Router open only the Soniox streams someone needs: EN and ES share one, translating both ways. A guest speaking a language you did not select gets one stream per target until they finish.</p>
 <p class="muted">Single-target estimates from list prices on 10 October 2026, assuming about 130 spoken words a minute. Prompt

@@ -52,7 +52,7 @@ PINS = r"""
 (() => { const [X, Y, W, H] = OVERVIEW; const at = s => { const b = document.querySelector(s).getBoundingClientRect();
     return [s, +((b.x + b.width / 2 - X) / W * 100).toFixed(1), +((b.y + b.height / 2 - Y) / H * 100).toFixed(1)]; };
   return ['#listen', '#langBtn', '#modeInd', '#speakBtn', '#project', '#clearWall', '#setBtn', '.lights',
-          '#costBox', '#dlBtn', '#helpBtn', '#srcHead', '#laneName', '.tag'].map(at); })()
+          '#costBox', '#aboutBtn', '#dlBtn', '#helpBtn', '#srcHead', '#laneName', '.tag'].map(at); })()
 """
 
 TICK = r"""

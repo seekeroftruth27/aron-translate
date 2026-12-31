@@ -60,6 +60,7 @@ import threading
 import time
 import uuid
 
+import early_note
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
 from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, before_line, chat_turns,
@@ -441,11 +442,11 @@ def warm(on_models=None):
 
 
 def _build_payload(text, history, model, target_lang, stream, temperature,
-                   draft=None, pair=None, expressive=False):
+                   draft=None, pair=None, expressive=False, about=""):
     """Chat Completions payload with the shared system prompt and the same
     tagged rolling history translate_claude replays."""
     tag = _tag_for(target_lang)
-    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)))}]
+    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)), about=about, early=bool(early_note.of(draft)))}]
     messages += history_turns(history, tag)
     messages += chat_turns(tag, text, draft)        # a Router clue: its own system message
     payload = {
@@ -531,7 +532,7 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
                      draft: str = None, conv_id: str = None, pair=None,
-                     expressive=False):
+                     expressive=False, about=""):
     """Like translate(), but yields the response text incrementally (SSE
     stream) -- same contract as translate_claude.translate_stream(): raw model
     output only, no meta-suppression (the caller does that on the full text).
@@ -540,7 +541,7 @@ def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
     caption server needs no signature change."""
     import requests
     r = _post(_build_payload(text, history, model, target_lang, True, temperature,
-                             draft, pair, expressive),
+                             draft, pair, expressive, about),
               stream=True, conv_id=conv_id or conv_id_for(target_lang, pair))
     finish = None
     try:

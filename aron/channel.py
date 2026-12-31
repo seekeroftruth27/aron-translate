@@ -41,7 +41,7 @@ from aron.tts import _speak_lines, _speak_push, _voice_can, DEFAULT_TTS_PROVIDER
 from aron.hearing import (_EAR_LANG, _ear_lang_latch, _open_tap, _start_packet_ears, EAR_WAIT_MS,
                           EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL, SONIOX_RT_SET_ASIDE,
                           SONIOX_RT_SET_ASIDE_WHY)
-from aron.translate import (_mt_p50, _pin_status, HEARS_FALLBACK, history_add, history_fix, MT_LATENCY,
+from aron.translate import (_mt_p50, _pin_status, early_draft, HEARS_FALLBACK, history_add, history_fix, MT_LATENCY,
                             quote_check, route_check, ROUTER_TIMEOUT_MS, translate_lines)
 from aron.attendant import _verse_status, _VerseChunker, VERSE_WATCHERS
 from aron.status import _caps, _pipeline_env
@@ -179,15 +179,6 @@ def _wd_report(now=None):
                         **({"ended": e["ended"]} if e.get("ended") else {})})
         return {"gap_s": round(now - _WD["open"]["start"], 1) if _WD["open"] else None,
                 "episodes": eps}
-
-
-def _cut_weights():
-    """app/cut_models.json, for the server's pipeline as the page fetches it; None without it."""
-    try:
-        with open(os.path.join(HERE, "cut_models.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
 
 
 class _Hears:
@@ -387,7 +378,6 @@ def _session_server_info(since=0):
                   "llm_calls": u["claude_calls"]},
         "cost": costs.snapshot(),
         "requests": _req_summary(since),
-        "cut_classifier": bool(_cut_weights()),         # the cut rule's weights loaded: clf0 cuts, else punctuation alone
         "mic_moves": [m for m in MIC.moves if m["at"] >= since],
         "warnings": warnings,
     }
@@ -807,7 +797,7 @@ def _channel_start():
     TRANSCRIPT = aron_transcript.Transcript(
         e, WALL, RECORD, VOICE, MIC, _engine_providers(), _pipeline_env,
         can_say,
-        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights(),
+        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None,
         health=HEALTH, phones=phones, settings=SETTINGS, metrics=metrics)
 
     def readings():
@@ -855,22 +845,22 @@ def _engine_providers():
         return out
 
     def translate(body, dropped):
-        lines = translate_lines(body, time.monotonic(), VOICE)
+        """A line's translation, whole. It may be asked of several at once: the pipeline says which was shown,
+        and is kept for the next (history)."""
+        lines = translate_lines({**body, "keep": False}, time.monotonic(), VOICE)
         try:
             for line in lines:
                 if dropped.is_set():
                     return None
                 m = json.loads(line)
                 if m.get("type") == "final":
-                    _came("router.translator")
-                    return {k: m[k] for k in ("text", "mark", "ears", "cache", "clue_cut", "clue_dropped") if k in m}
+                    return {k: m[k] for k in ("text", "mark", "ears", "cache", "clue_cut", "clue_dropped", "runaway") if k in m}
                 if m.get("type") == "error":
-                    _came("router.translator", ("The doubtful lines are not being translated again: "
-                                                + str(m.get("error") or "failed")[:140], "They stay as Soniox translated them."))
                     return {"error": m.get("error") or ""}
             return None
         finally:
             lines.close()                          # a model still writing is no longer read
+
     def translate_stream(body, dropped):
         """A translator's answer as translate_lines gives it, line by line. Closed when it
         is no longer read: a model still writing stops, and a voice not yet handed on ends."""
@@ -885,7 +875,7 @@ def _engine_providers():
             finally:
                 lines.close()
         return read()
-    return {"route": route, "quote": lambda body, dropped: quote_check(body),
+    return {"route": route, "quote": lambda body, dropped: quote_check(body), "early": lambda body, dropped: early_draft(body),
             "translate": translate, "translate_stream": translate_stream,
             "history": history_add, "history_fix": history_fix}
 

@@ -8,10 +8,13 @@ there. So a caption's last mark is a guess until then, and the next caption brin
   - A caption that Soniox wrote and nobody doubts leaves the mark as Soniox set it.
   - Where the Decision Router doubts the line, or the mark before it, the Model writes the line and
     begins its reply with the mark that belongs before it (scripts/translate_claude.py MARK_RULE).
+  - Where the Model writes every line it is asked for every mark: with the Pace on Soniox and no Router,
+    and at Pronto, Moderato and Lento, whose captions Áron cuts (pump.py). Until 2026-12-30 those had no
+    mark but the Model's own guess: at Pronto one quotation in five was never closed.
 
 Both go up in the same moment. Nothing else on the wall changes: what has been read stays as it was.
 
-The mark is doubted where
+On the Router's way the mark is doubted where
   - Luna, the Router's judge, is shown the join printed each way, beside her other questions
     (scripts/join_judge.py), and thinks it a mistake: above DOUBT;
   - a quotation has just been closed, or is open though Soniox has closed it: whose words are these?
@@ -19,7 +22,7 @@ The mark is doubted where
 
 This keeps what is on the screen of one line of captions, for these questions. A model that is known to
 set marks badly is not asked for them (Config.marks); then they stay as Soniox set them. What was
-measured is in validation/results/2026-12-26-the-mark-first.
+measured is in validation/results/2026-12-26-the-mark-first, and of the three Paces in 2026-12-30-marks-at-pronto.
 """
 import collections
 import re
@@ -153,12 +156,17 @@ class Marks:
         k, old, shut = first(new), first(was), "”" in new
         if k == "." and old in ("?", "!"):
             k = old
-        if (k, shut) == (old, "”" in was):
-            return had
+        if (k, shut) == (old, "”" in was) or was in (["”", ","], ["”", "?"]) and k in ("", old):
+            return had                                   # the second: a few words quoted in the middle of a sentence (What is “grace”?). They do not go on
         if not k or not shut:
             return self.write([x for x in (k, "”" if shut else "") if x])
         order = was if old and "”" in was else new
         return self.write([k, "”"] if order.index("”") > 0 else ["”", k])
+
+    def like(self, t):
+        """What was said, with the marks at its end as this language prints them."""
+        words, had = self.cut(t)
+        return words + self.write(self.kinds(had))
 
 
 _marks = {}
@@ -194,12 +202,23 @@ class _Up:
         return self._text if self.cap is None else self.cap.text
 
 
+class Line:
+    """What the Model writes a caption of, where Áron cut it (pump.py, early.py), as a segment of Soniox's comes here from
+    the Router. en: the words said, whose marks at the end are Soniox's. anew, wall: it begins a text of its own; when it
+    came (epoch ms)."""
+    __slots__ = ("lang", "said", "wall", "anew", "en")
+    join = None                                          # Luna is not asked: the Model says of every mark whether it stays
+
+    def __init__(self, lang, said, wall, anew, src):
+        self.lang, self.said, self.wall, self.anew, self.en = lang, said, wall, anew, marks(lang).like(src)
+
+
 class Joins:
-    """What is on the screen of one line of captions (the pipeline's own, or a language's own stream's), and
-    the mark at its end."""
+    """What is on the screen of one line of captions (the pipeline's own, or one language's), and the mark at its
+    end."""
 
     def __init__(self, pipe, host, tag=""):
-        """host: whose captions these are, for their quotation marks and their Router."""
+        """host: whose captions these are: their quotation marks, and whether one is on its way up (still)."""
         self._p, self._h, self._tag = pipe, host, tag
         self._small, self._large = collections.defaultdict(set), collections.defaultdict(set)   # words as this service shows them inside a line
         self._caps, self._new = [], None                 # those that are up; the one that just went up
@@ -219,7 +238,7 @@ class Joins:
         self._caps = [*self._caps, self._new][-KEEP:]
 
     def wrote(self, s, model, note):
-        """...and this is what the Router had of it. model: the Model wrote it. note: for the record."""
+        """...and this is what it was made from (a segment, or a Line). model: the Model wrote it. note: for the record."""
         x, self._new = self._new, None
         if x is None:
             return
@@ -232,21 +251,21 @@ class Joins:
             self._p.kept(x.cap.row, x.lang, x.cap.band).setdefault("joins", []).append(note)     # a row may hold two captions
             self._p.touch(x.cap.row)
 
-    def anew(self):
-        """Does a packet that comes now begin a text of its own? Once after each `over`."""
-        begins, self._break = self._break, False
+    def anew(self, peek=False):
+        """Does a packet that comes now begin a text of its own? Once after each `over`. peek: it has not come yet."""
+        begins, self._break = self._break, self._break and peek
         return begins
 
     def over(self, gone=False):
-        """Nothing goes on from what was said until now: Stop, a hold, the Router off; gone: its language.
-        What the Router is still checking belongs to it."""
+        """Nothing goes on from what was said until now: Stop, a hold, a Model that sets no marks; gone: its language.
+        What is still on its way up belongs to it."""
         self._break = self._ends = True
         if gone:
             self._pay()
         self.settle()
 
     def settle(self):
-        if self._ends and self._h.router.idle():
+        if self._ends and self._h.still():
             self._ends = False
             self._pay()
 
@@ -342,8 +361,8 @@ class Joins:
         return {"text": m.gap.join(x.text for x in self._caps[at:]), "mark": m.cut(a.text)[1].strip(), "quote": quote}
 
     def put(self, s, line, mark):
-        """The packet goes up as `line`: the mark before it with it. mark: what the Model says belongs there; None:
-        it was not asked, or did not say. Returns what is noted of it in the record."""
+        """The packet (or the Line) goes up as `line`: the mark before it with it. mark: what the Model says belongs
+        there; None: it was not asked, or did not say. Returns what is noted of it in the record."""
         a, note = self._before(s), {} if s.join is None else {"doubt": s.join}
         if a is None:
             self._pay()
@@ -353,14 +372,22 @@ class Joins:
         was, new = m.kinds(had), had
         w = m.first(line)
         begins = line[:1] in m.open + "‘\"" or bool(w and w[0].isupper() and w != "I" and self._sure(w, s.lang))     # a sentence, or somebody's words: no name
+        begins = begins or m.kinds(mark or "") == ["”"] and line[:1].isupper()       # it says where the quotation ends, and of the stop nothing
+        if isinstance(s, Line) and "?" in m.kinds(mark or "") and "?" not in was + m.kinds(m.cut(a.theirs)[1]):
+            # Nobody has asked anything: it is the mark of the line itself ("Right? He goes on"), six times of six (2026-12-30).
+            mark = "".join(k for k in was if k != "”") + "”" * ("”" in m.kinds(mark))
         if mark is not None:
             new = m.settle(had, mark)
             his = m.cut(a.theirs)[1].strip() if self._his_stop(a) else had
             if (begins or m.closed(words)) and (m.stops(his) or ":" in m.kinds(his)) and not m.stops(new) and ":" not in m.kinds(new):
                 # "It goes on", and then it begins, or its verb has closed it: the stop stays. Whose words they are is the Model's to say.
                 new = his if line[:1] in m.open else m.settle(his, next(k for k in m.kinds(his) if k in ".?!:") + "”" * ("”" in m.kinds(new)))
+            if isinstance(s, Line) and "," in was and not set(m.kinds(new)) - {"”"}:
+                new = m.settle(had, "," + "”" * ("”" in m.kinds(new)))       # its own comma: of 128 that Terra took off for nothing half belonged there
             if "”" in m.kinds(new) and "”" not in was and not self._quoted():
                 new = m.settle(had, "".join(k for k in m.kinds(new) if k != "”"))        # nothing is open that it could close
+        elif isinstance(s, Line):
+            pass                                         # the Model set the one that is there, and says nothing of it now
         elif self._his_stop(a) and not starts_small(line) or a.model and not was and set(m.kinds(m.cut(a.theirs)[1])) & set(",:;"):
             new = m.cut(a.theirs)[1].rstrip()            # both as Soniox wrote them, had the Model not left its line open: so is the mark
         if new != had and not words.endswith(("–", "—", "-")):

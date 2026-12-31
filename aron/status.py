@@ -4,6 +4,7 @@ of the pipeline's settings.
 import os
 import time
 
+import early_note
 import ears as extra_ears
 import join_judge
 import languages
@@ -41,6 +42,11 @@ if TONGUE_GATE not in ("drop", "watch", "off"):
 # The translator that also hears each caption's audio (gemini-3.6-flash + audio)
 # left the Model menu 2026-10-29; CT_GEMINI_AUDIO=1 offers it again.
 GEMINI_AUDIO = _env_on("CT_GEMINI_AUDIO", "0")
+# Who writes a line that the Model is late with, or fails (aron/service.py BACKUPS): a model of the menu, or off.
+BACKUP_MODEL = (os.environ.get("CT_BACKUP_MODEL") or "").strip().lower()
+# A sentence that goes on for long begins to show before it has ended (aron/pipeline/early.py), with the Models that
+# can go on with a caption that is up already.
+EARLY_MODELS = early_note.MODELS if _env_on("CT_EARLY_START", "1") else ()
 
 
 def _caps(saved_model=None):
@@ -61,7 +67,9 @@ def _caps(saved_model=None):
         router_pronoun=ROUTER_PRONOUN,                 # named in the session record
         quote_judge=QUOTE_JUDGE if HAS_OPENAI_KEY else "off",   # on | log | off (CT_QUOTE_JUDGE)
         join_judge=JOIN_JUDGE if HAS_OPENAI_KEY else "off",     # on | off (CT_JOIN_JUDGE)
-        mark_models=join_judge.MODELS,                 # the Models that set a doubtful mark themselves
+        mark_models=join_judge.MODELS,                 # the Models that set the mark before a line themselves
+        early_models=EARLY_MODELS,                     # those a long caption begins early with (CT_EARLY_START)
+        backup_model=BACKUP_MODEL,                     # "": the service's own choice (CT_BACKUP_MODEL)
         router_model=router_gate.MODEL,                # named in the session record
         soniox_model=SONIOX_RT_MODEL,                  # the Recognizer menu's default
         soniox_models=SONIOX_RT_CHOICES,               # ... and its choices
@@ -170,6 +178,7 @@ def _pipeline_env():
     """The .env's part of the pipeline's settings (aron/pipeline/model.py), as /caps tells the page."""
     return {"tongue_gate": TONGUE_GATE, "quote_judge": QUOTE_JUDGE if HAS_OPENAI_KEY else "off",
             "join_judge": JOIN_JUDGE if HAS_OPENAI_KEY else "off", "mark_models": list(join_judge.MODELS),
+            "early_models": list(EARLY_MODELS),
             "router_timeout_ms": ROUTER_TIMEOUT_MS, "router_unsure": ROUTER_UNSURE, "ear_wait_ms": EAR_WAIT_MS,
             "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES,
             "heard": sorted(languages.HEARD)}

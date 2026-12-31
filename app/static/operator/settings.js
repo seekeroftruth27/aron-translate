@@ -13,7 +13,7 @@ import {caps, LANG_NAMES, listed} from './caps.js';
 import {mics, outputs} from './devices.js';
 import {buildLangMenu, langs, renderLangUI, setLangs, takeUsed} from './languages.js';
 import {autoMode, autoPrayer, renderInput, renderModeUI, savedGates} from './mic.js';
-import {listening, listenTitle, paceName, renderRecognizer} from './listen.js';
+import {listening, listenTitle, renderRecognizer} from './listen.js';
 import {layVoices} from './player.js';
 import {optText} from './record.js';
 import {recAutoBox, recBox, renderRec} from './recording.js';
@@ -23,6 +23,7 @@ import {cloneMsg, deleteCapturedVoice, reflectCloneButtons, reflectTtsProvider, 
 import {hearing, ownVoice, reflectMatch} from './speaker.js';
 import {renderAsks} from './lanes.js';
 import {projectors, renderPlaces, speakers, takePlaces, webSpeech, webText} from './places.js';
+import {about, takeAbout} from './about.js';
 
 export let earLabels={};         // ear name -> label, from /caps
 let earsWanted=[];        // the ticked ears (saved; applied when available)
@@ -93,12 +94,8 @@ $('setTabs').addEventListener('keydown',e=>{
   if(to===undefined) return;
   e.preventDefault(); showTab(setTabs[(to+n)%n].dataset.tab);
 });
-// Under the Router (and none, fast) the captions follow Soniox's own translation
-// segments, so the Pace bar is greyed out: not while the Model writes one of them, a
-// language Soniox does not.
-// Pace's only reach there would be Soniox's endpoint delay, and Soniox's
-// segments do not follow it: 1300 vs 2200 ms cut 193 of ~198 packets at the same
-// word, sealed 0.59 s after it either way (2026-10-09, validation/results/2026-10-09-ear-sermon).
+// Under the Router (and none, fast) Soniox always cuts, so the Pace bar is greyed out: not while
+// the Model writes one of the languages alone, one Soniox does not.
 export function syncCutLock(){
   paceEl.disabled=sonioxWritesAll();
   renderPaceSeg();
@@ -127,7 +124,7 @@ function readSettings(){
            ttsProv:ttsProv.value,sxVoice:sxVoice.value,exprTags:exprTags.checked,voiceSteady:steadyBox.checked,
            voiceFit:voiceFit.value,voiceprintMatch:!!(voiceprintMatch&&voiceprintMatch.checked),
            cloneAccent:cloneAccent.checked,cloneStrength:cloneStrength.value,
-           rec:recBox.checked,recAuto:recAutoBox.checked,
+           rec:recBox.checked,recAuto:recAutoBox.checked,about,
            webText:webText.slice(),webSpeech:webSpeech.slice(),
            webAsk:$('webAsk').checked,webAskAuto:$('webAskAuto').checked};
 }
@@ -215,7 +212,7 @@ function applySettings(ch){
     exprTags:v=>tick(exprTags,v), voiceSteady:v=>tick(steadyBox,v),
     voiceFit:v=>put(voiceFit,v), voiceprintMatch:v=>tick(voiceprintMatch,v),
     sxModel:v=>put(sxModelSel,v), cloneAccent:v=>tick(cloneAccent,v), cloneStrength:v=>put(cloneStrength,v),
-    rec:v=>tick(recBox,v), recAuto:v=>tick(recAutoBox,v), keys:v=>tick(keysBox,v),
+    rec:v=>tick(recBox,v), recAuto:v=>tick(recAutoBox,v), keys:v=>tick(keysBox,v), about:v=>takeAbout(v),
     ears:v=>{ earsWanted=v; renderEars(); },
   };
   setApplying=true;
@@ -292,21 +289,29 @@ delayEl.addEventListener('input',()=>{ delayEl.dataset.saved='1'; reflectKnobs()
 exprTags.addEventListener('change',reflectKnobs);
 steadyBox.addEventListener('change',()=>{ reflectKnobs(); saveSettings(); });
 voiceFit.addEventListener('change',()=>{ reflectFit(); saveSettings(); });
-// Pace as three stops; the hidden #pace keeps the stop's index into PACE. The
-// Soniox stop (0) left the menu 2026-10-29: the Decision Router follows Soniox's
-// own segments anyway (see syncCutLock).
-const PACE_HELP={Pronto:'Short captions, lowest latency', Moderato:'Balanced', Lento:'Long captions, better translation'};
+// Pace: who cuts what is said into captions. 0 is Soniox, at the pieces it translates in; the others are the
+// server's own rule (aron/pipeline/cut.py PACE), for longer ones and for a language Soniox does not write.
+const PACES=['Soniox','Pronto','Moderato','Lento'], PACE_HELP=['Lowest latency','Short captions','Balanced','Long captions, better translation'];
+// Seconds from the microphone to the caption, p50 / p90 of the words, with Terra fast; and Soniox's under the Router, and with no Model.
+// Four hours of preaching (validation/results/2026-12-28-every-line, and for the other three 2026-12-30-long-captions).
+const PACE_S=['2.0 / 3.4 s','2.4 / 4.7 s','2.7 / 5.0 s','2.9 / 5.2 s'], ROUTER_S='1.9 / 3.3 s', NATIVE_S='1.5 / 2.9 s';
+/** Where every language is one of those, or the Router has the rest, there is nothing left for Soniox to cut. */
+const noneForSoniox=()=>{ const n=(plan.model_only||[]).length; return n>0 && (routerOn() || n===langs.length); };
+/** The Pace in use, which is Soniox's under the Router and none, fast. */
+export const pace=()=>sonioxWritesAll() ? 0 : +paceEl.value || (noneForSoniox() ? 1 : 0);
 const paceSeg=$('paceSeg');
 function renderPaceSeg(){
-  const locked=paceEl.disabled;
+  const locked=paceEl.disabled, now=pace(), others=listed((plan.model_only||[]).map(c=>LANG_NAMES[c]||c));
   paceSeg.classList.toggle('locked',locked);
   for(const b of paceSeg.querySelectorAll('button')){
-    b.setAttribute('aria-pressed',b.dataset.v===String(paceEl.value)?'true':'false');
-    b.disabled=locked;
+    b.setAttribute('aria-pressed',+b.dataset.v===now?'true':'false');
+    b.querySelector('small').textContent = b.dataset.v!=='0' ? PACE_S[b.dataset.v] : nativeMode() ? NATIVE_S : routerOn() ? ROUTER_S : PACE_S[0];
+    b.disabled=locked || b.dataset.v==='0' && noneForSoniox();
   }
-  $('paceHelp').textContent=locked ? 'Not used with '+(nativeMode()?'none, fast':'the Decision Router')
-    : routerOn() ? 'Only for '+listed((plan.model_only||[]).map(c=>LANG_NAMES[c]||c)) : PACE_HELP[paceName()]||'';
-  paceV.textContent=paceName();
+  $('paceHelp').textContent=locked ? 'Always Soniox with '+(nativeMode()?'none, fast':'the Decision Router')
+    : routerOn() ? 'Only for '+others
+    : PACE_HELP[now]+(!now && others ? '. Pronto for '+others : '');
+  paceV.textContent=PACES[now];
 }
 for(const b of paceSeg.querySelectorAll('button')) b.addEventListener('click',()=>{
   if(paceEl.disabled || paceEl.value===b.dataset.v) return;
@@ -397,6 +402,7 @@ export function syncRouterUI(rebuild=true){
     : !plan.router_available ? 'Soniox can’t write these languages'
     : plan.router && plan.marks===false ? 'Only doubtful lines go to the model. Sol 6.2 and Terra also mend punctuation'
     : 'Faster and cheaper, only doubtful lines go to the model';
+  $('backupRow').classList.toggle('hide',!plan.backup); $('backupV').textContent=plan.backup||'';
   syncCutLock();
   renderServices();
   // What this Model can write comes first -- rebuilt on a Model change, not

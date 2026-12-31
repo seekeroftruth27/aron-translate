@@ -21,11 +21,11 @@ const PARTS={
   stt:{name:'Speech-to-text', does:()=>sxModel(), ill:/^stream/},
   ear:{name:'Extra ears', does:key=>selectedEars().filter(n=>n.split('-')[0]===key).map(n=>earLabels[n]||n).join(', ')},
   router:{name:'Decision Router', does:()=>caps.router_model, ill:/^router$/},
-  llm:{name:'Translator', does:()=>modelSel.value+(plan.hears_audio?' + audio':''), ill:/^translator$/},
+  llm:{name:'Translator', does:()=>modelSel.value+(plan.hears_audio?' + audio':''), ill:/^translator(\.|$)/},
   tts:{name:'Voice', does:voiceLabel, ill:/^voice$/},
 };
 // ...and what is paid for beside them, by its line in the costs.
-const ASIDE={Punctuation:'full stops between captions', Quotations:'quotation marks', 'Voice shortener':'keeping the voice on time',
+const ASIDE={Backup:'lines the model was late with', Punctuation:'full stops between captions', Quotations:'quotation marks', 'Voice shortener':'keeping the voice on time',
              'Voice director':'expression tags', Verses:'the Attendant', 'Verses gate':'the Attendant'};
 const RANK=['','live','held','fallback','reconnecting','error'];
 const worse=(a,b)=>RANK.indexOf(b[0])>RANK.indexOf(a[0]) ? b : a;

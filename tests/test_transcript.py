@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import types
 import unittest
@@ -311,6 +312,45 @@ class TheRouter(Base):
         cap = self.events("transcript.caption")[-1]
         self.assertEqual(cap["by"], "gpt-6-sol")
         self.assertEqual(self.t.state()["router"]["sent"], 1)
+
+    def test_the_model_writes_every_line(self):
+        """Pace on Soniox. Nobody is asked first; the page names who wrote a line only where it was another; and a click corrects it."""
+        self.open(every=True, model="gpt-6-sol", backups={"en": "claude-haiku-4-5"}, voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}})
+        self.stream(base=0.0)
+        self.say(src("Una"), xl("One"))
+        self.assertEqual([(w, body["model"]) for w, body in self.asked], [("translate", "gpt-6-sol")])
+        cap = self.events("transcript.caption")[-1]
+        self.assertEqual((cap["text"], "by" in cap, cap["editable"], self.voice.said[0]["text"]), ("The model's", False, True, "The model's"))
+        self.assertEqual(self.history[-1]["tgt"], "The model's")         # kept as it was shown
+        self.assertEqual(self.t.snapshot()["editable"], {1: "s1"})
+        self.cmd("transcript.edit", cap="s1", text="The first")
+        self.assertEqual((self.caps()[-1], self.rec.get(S)["rows"][0]["tgt"]), (("s1", "edit", "The first"), "The first"))
+        ask = self.t._providers["translate"]
+        self.t._providers["translate"] = lambda body, dropped: {"text": "Haiku's"} if body["model"].startswith("claude") else (ask(body, dropped), {"error": "HTTP 500"})[1]
+        self.say(src("Doi"), xl("Two"))
+        self.assertEqual(self.events("transcript.caption")[-1]["by"], "claude-haiku-4-5")
+        row = self.rec.get(S)["rows"][1]
+        self.assertEqual((row["by"], row["late"]["why"], row["packets"][0]["by"]), ("claude-haiku-4-5", "HTTP 500", "claude-haiku-4-5"))
+        self.assertIsNone(self.issue("translator.model"))                # once is nothing
+        self.say(src("Trei"), xl("Three"))
+        light = self.issue("translator.model")
+        self.assertEqual((light["level"], light["text"]), ("warn", "gpt-6-sol is failing (HTTP 500). claude-haiku-4-5 writes its lines meanwhile"))
+        self.t._providers["translate"] = ask
+        self.say(src("Patru"), xl("Four"))
+        self.assertEqual((self.caps()[-1][2], self.issue("translator.model")), ("The model's", None))
+        self.assertIn("gpt-6-sol answers in time again", [x["msg"] for x in self.events("log")])
+
+    def test_what_the_light_says_goes_with_the_service(self):
+        self.answers["translate"] = {"error": "HTTP 401: no such key"}
+        self.open(every=True, model="gpt-6-sol")                         # nobody to step in
+        self.stream()
+        for word in ("Una", "Doi"):
+            self.say(src(word), xl("One"))
+        self.assertEqual((self.caps()[-1][2], self.issue("translator.model")["text"]),
+                         ("One", "gpt-6-sol is failing (HTTP 401: no such key). Soniox translates its lines meanwhile"))
+        self.e.post("audio", ev="stop", src=self.src, why="stop")
+        self.drain()
+        self.assertIsNone(self.issue("translator.model"))
 
     def test_a_full_stop_in_mid_sentence_is_taken_off_everywhere(self):
         """The mark before a line comes with it, from the Model: on the wall, the page and the website, in the record, and in
@@ -1114,7 +1154,6 @@ class ATranslator(Streamed):
         """The header's "· 1 waiting": a unit queued behind a call still out, until the next
         call takes it."""
         self.unit()
-        self.say(src("Nimic nu-mi va lipsi."))
         self.say(src("El mă paște în pășuni verzi."))
         self.assertEqual(max(m["waiting"] for m in self.events() if m["type"] == "transcript.state"), 1)
         self.answer({"type": "final", "text": "The Lord is my shepherd.", "seconds": .6})
@@ -1166,6 +1205,77 @@ class ATranslator(Streamed):
         self.assertEqual((self.bodies, self.caps()), ([], []))
         self.assertEqual([m["spoke"] for m in self.events("voice.done") if m["cap"] == vid], [False])
 
+    def late(self, **more):
+        """A unit whose translator has not said a word: it was asked again beside it, and one of the two is another's thread."""
+        self.open(model="gpt-6-sol", router=False, langs=["en"], voice={"on": True, "params": {"tts_provider": "soniox", "sx_voice": "v"}}, **more)
+        self.stream(base=0.0)
+        self.ended = []
+        self.e.on("voice_done", lambda cap, spoke, err: self.ended.append((cap, spoke, err)))
+        self.say(src("Domnul este păstorul meu."))
+        self.clock.advance(1.3)
+        self.drain()
+        return [m["voice"] for m in self.events("transcript.voice")]
+
+    def test_the_one_let_go_has_no_voice(self):
+        """A late call is asked again beside it (aron/pipeline/pump.py), each with a voice the page keeps a place for. That of the one
+        let go is over at once: it waits for its provider, 25 s maybe, and the next captions would wait for it."""
+        one, two = self.late()
+        slow = self.runs.pop(0)
+        self.assertEqual(self.ended, [])
+        self.answer({"type": "delta", "text": "The Lord is "})
+        self.assertEqual(self.ended, [(one, False, "")])
+        self.assertEqual((self.bodies[0]["voice_cap"], self.bodies[0]["tts"]), (two, True))
+        slow()
+        self.drain()
+        self.assertEqual((len(self.bodies), self.caps()), (1, [("s1", "partial", "The Lord is ")]))
+
+    def test_unless_it_is_being_heard(self):
+        """It stopped in the middle, a sentence of it already on its way: that is said to its end."""
+        one, two = self.late()
+        for fn in self.voice.watchers:
+            fn(one, {"i": 0, "text": "The Lord is my shepherd."})
+        self.runs.pop(0)
+        self.answer({"type": "delta", "text": "The Lord is "})
+        self.assertEqual((self.ended, self.bodies[0]["voice_cap"], self.caps()), ([], two, [("s1", "partial", "The Lord is ")]))
+
+    def test_another_model_steps_in_and_says_it(self):
+        self.late(backups={"en": "claude-haiku-4-5"})
+        self.clock.advance(1.0)
+        self.drain()
+        haiku = self.events("transcript.voice")[-1]["voice"]
+        self.runs[:2] = []
+        self.answer({"type": "final", "text": "The Lord is my shepherd."})
+        self.assertEqual((self.bodies[0]["model"], self.bodies[0]["voice_cap"], len(self.ended)), ("claude-haiku-4-5", haiku, 2))
+        self.assertTrue(self.events("transcript.caption")[-1]["voiced"])
+        self.assertEqual(self.voice.said, [])                            # not a second time
+        row = self.rec.get(S)["rows"][0]
+        self.assertEqual((row["by"], row["packets"][0]["by"], row["late"]), ("claude-haiku-4-5",) * 2 + ({"of": "gpt-6-sol", "again": 1300, "backup": 2300},))
+
+    def test_a_silent_provider_does_not_keep_the_other_waiting(self):
+        """A request that was let go has its thread until the provider says a word, or 25 s are over: with five languages 50 of them and
+        more (2026-12-28). The next is asked all the same."""
+        t = transcript.Transcript(self.e, self.wall, self.rec, self.voice, self.mic, {}, log=lambda *a, **k: None, health=self.health)
+        silent, asked = threading.Event(), threading.Event()
+        self.addCleanup(silent.set)
+        for _ in range(150):
+            t._run(silent.wait)
+        t._run(asked.set)
+        self.assertTrue(asked.wait(5))
+
+    def test_nobody_steps_in(self):
+        self.open(model="gpt-6-sol", router=False, langs=["en"])
+        self.stream(base=0.0)
+        for ro in ("Domnul este păstorul meu.", "El mă paște în pășuni verzi."):
+            self.say(src(ro))
+            for _ in range(2):
+                self.answer({"type": "error", "error": "HTTP 401: no such key"})
+                self.clock.advance(.3)
+                self.drain()
+        light = self.issue("translator.model")
+        self.assertEqual((light["level"], light["text"]), ("warn", "gpt-6-sol is failing (HTTP 401: no such key). Captions come late, or are missing"))
+        self.assertIn("gpt-6-sol is failing (HTTP 401: no such key), and nobody stands in for it", [x["msg"] for x in self.events("log")])
+        self.assertIn("Captions may be missing", self.issue("translator")["hint"])
+
     def test_a_draft_and_a_failure_name_their_language(self):
         """The page has a cell for each: with two languages it went by the row's, which is not
         known until its caption is (2026-12-15)."""
@@ -1181,7 +1291,7 @@ class ATranslator(Streamed):
         """The caption of a call still out goes nowhere once another service begins: until 2026-12-15
         its voice was made all the same, for the room and the website."""
         self.unit()
-        out = next(iter(self.t._calls.values()))
+        out, _ = next(iter(self.t._calls.values()))
         self.open(src=Src(), client="B", session="session-2026-11-25_11-00-00", model="gpt-6-sol")
         self.assertTrue(out.is_set())
         self.runs.pop(0)()                               # it had waited for a thread: it is not asked
@@ -1479,15 +1589,15 @@ class OwnStreams(Base):
         self.open(model="none-fast", langs=["en", "hu"], targets_only=True, shared_target="en")
         self.stream(base=0)
         self.lane("hu", "open", base=0)
-        self.say(src("Amin."), xl("Amen."))
-        self.lane_say("hu", src("Amin."), said_in("Ámen.", "hu"))
+        self.say(src("Amin"), xl("Amen"))                # no full stop: it is no unit yet
+        self.lane_say("hu", src("Amin"), said_in("Ámen", "hu"))
         self.heard("lost", why="network", tries=1, wait_ms=250)
         self.assertLess(self.src.since, 400)
         self.stream(base=self.src.since)
-        self.say(src("Amin."), xl("Amen."))
+        self.say(src("Amin"), xl("Amen"))
         self.e.post("audio", ev="stop", src=self.src, why="stop")
         self.drain()
-        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Amin."])
+        self.assertEqual([r["src"] for r in self.rec.get(S)["rows"]], ["Amin"])
         self.assertEqual([a["lang"] for a in self.wall.put_], ["en", "hu"])
 
     def test_a_stream_for_each_its_captions_and_the_voice_on_the_first_band(self):
@@ -1787,8 +1897,8 @@ class TwoTimers(Streamed):
         waited for the next ones, or for Stop."""
         self.open(model="gpt-6-sol", langs=["en"])
         self.stream()
-        for _ in range(30):
-            for part in ("Domnul este", "păstorul meu."):
+        for i in range(30):                              # two by turns: the same one over and over is held (gate.py)
+            for part in ("Domnul este", ("păstorul meu.", "ajutorul meu.")[i % 2]):
                 self.say(src(part))
                 self.clock.advance(.5)
                 self.drain()
@@ -1948,7 +2058,8 @@ class TheReverseShadow(Base):
         self.assertEqual([w for w, _ in got], [None], got)
         self.assertIn("8 captions", got[0][1])
 
-    def test_a_translators_session_too(self):
+    def test_a_translators_session_is_not_laid_beside_the_page(self):
+        """The page cut by another rule (aron/pipeline/cut.py, since 2026-12-30)."""
         import tempfile
         from aron import journal
         from mic_page import MiniRacer
@@ -1997,5 +2108,5 @@ class TheReverseShadow(Base):
         j.close()
         got = pipeline_replay.engined(os.path.join(tmp, S))
         self.assertEqual([w for w, _ in got], [None], got)
-        self.assertIn("5 captions", got[0][1])
+        self.assertIn("another rule", got[0][1])
         self.assertEqual(self.rec.get(S)["rows"][1]["edits"][0]["to"], "I shall not want.")

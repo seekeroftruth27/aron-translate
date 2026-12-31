@@ -4,7 +4,7 @@ The page sends its microphone (/stt-stream), and what goes to Soniox is measured
 level it had before the page's Gain. Each reading reaches the engine as a sensor of the page that
 listens:
 
-    prayer      {depth, harm, db}                      every second, over the last two
+    prayer      {depth, harm, db, voices}              every second, over the last two
     music       {music, speech, drums, emb, top}       every half second, over the last one
     voiceprint  {p, speech, music, db}                 every four seconds, when they are speech
 
@@ -14,7 +14,6 @@ the same measurements. They run on a thread of their own, so a slow computer's r
 and its captions do not.
 """
 import base64
-import collections
 import io
 import math
 import os
@@ -75,11 +74,13 @@ class Windows:
 #          talker dips to near nothing between syllables; fifty fill each other's gaps.
 #   harm   how clean the pitch is (best normalised autocorrelation at 75-400 Hz, median over 40 ms
 #          frames). One voice is periodic; a crowd is not.
-# Each over a 2 s window, once a second. validation/results/2026-11-04-prayer-gate/.
+# Each over a 2 s window, once a second, and both are ratios: how loud it is does not matter. An empty
+# room (hiss, a hum, people sitting down) measures like a praying one, so a reading says as well whether
+# there are voices in it (voices(), below). Until 2026-12-27 what was 26 dB under the loudest of the last
+# five minutes was taken for empty: after a loud song that was the congregation praying, and Soniox wrote
+# "Amin." 206 times. validation/results/2026-11-04-prayer-gate/ and 2026-12-27-prayer-after-a-song/.
 WIN, HOP, FRAME, ENV_STEP = 2 * SR, SR, 640, 160
-# Quieter windows are not judged (silence, hiss). The line follows this feed's own level, the 90th
-# percentile of the last 5 minutes: input gain differs from church to church.
-FLOOR_DB, TOP_N, SILENT_RMS = 26, 300, 0.0001
+SILENT_RMS = 10 ** (-90 / 20)                      # digital silence: nothing to measure (a praying room on a feed 30 dB low: -85)
 
 
 def _filter(kind, f0, q=0.707):
@@ -113,7 +114,6 @@ class Prayer:
         self.new = np.zeros(0)
         self.heard, self.loud = np.zeros(len(BAND) - 1), np.zeros(len(SWELL) - 1)    # what the filters remember
         self.raw, self.env = np.zeros(0), np.zeros(0)
-        self.tops = collections.deque(maxlen=TOP_N)
 
     def feed(self, x):
         """16 kHz sound in; the readings it completes."""
@@ -133,9 +133,7 @@ class Prayer:
     def _window(self):
         rms = math.sqrt(float(self.raw @ self.raw) / WIN)
         db = 20 * math.log10(rms + 1e-6)
-        self.tops.append(db)
-        top = sorted(self.tops)[int(len(self.tops) * 0.9)]
-        harm = self._pitch(rms) if rms >= SILENT_RMS and db >= top - FLOOR_DB else None
+        harm = self._pitch(rms) if rms >= SILENT_RMS else None
         if harm is None:
             return {"depth": None, "harm": None, "db": db}
         level = float(self.env.mean())
@@ -189,6 +187,22 @@ def yamnet(net, x):
     packed = np.floor(v / top * 255 + 0.5) if top > 0 else np.zeros(len(v))
     return {**{kind: float(scores[:, at].max()) for kind, at in YAM_CLASSES.items()},
             "emb": base64.b64encode(packed.astype(np.uint8).tobytes()).decode("ascii"), "top": top}
+
+
+# ---- voices, one or many --------------------------------------------------------------------------
+SURE, LEVEL = 0.5, 10 ** (-25 / 20)           # a speaker's level, of full scale
+
+
+def voices(net, runs, x):
+    """How sure YAMNet is that there are voices in what was heard last (0 to 1). Its newest runs (their
+    readings) say so for a speaker, and for a praying room that is loud enough. In a quiet one its scores
+    fade, so it is asked once more, of the newest second x brought to a speaker's level. Not under music."""
+    heard = max((r["speech"] for r in runs), default=0.0)
+    rms = math.sqrt(float(x @ x) / len(x))
+    if heard >= SURE or rms < SILENT_RMS or any(r["music"] >= SURE for r in runs):
+        return heard
+    scores = net(np.clip(x * (LEVEL / rms), -1, 1).astype(np.float32))[0]
+    return max(heard, float(scores[:, YAM_CLASSES["speech"]].max()))
 
 
 # ---- a voice ------------------------------------------------------------------------------------
@@ -358,7 +372,7 @@ class Listener:
         if take is None:
             return
         x = take.down(np.frombuffer(pcm, "<i2") / self._full)
-        for what, fn in (("prayer", self._prayer), ("music", self._music), ("voiceprint", self._voice)):
+        for what, fn in (("music", self._music), ("prayer", self._prayer), ("voiceprint", self._voice)):
             self._guarded(what, fn, take, x)
 
     def _heard(self, take, name, reading):
@@ -368,7 +382,14 @@ class Listener:
 
     def _prayer(self, take, x):
         for reading in take.prayer.feed(x):
-            self._heard(take, "prayer", reading)
+            self._heard(take, "prayer", {**reading, "voices": self._guarded("music", self._voices_in, take)})
+
+    def _voices_in(self, take):
+        """None when nobody can say: no model, or this computer is too far behind to ask it."""
+        net = self.models.yamnet()
+        if net is None or self._q.qsize() > self.BEHIND:
+            return None
+        return voices(net, [r for end, r in take.runs[-2:] if end > take.yamnet.end - SR], take.prayer.raw[-YAM_WIN:])
 
     def _music(self, take, x):
         net = self.models.yamnet()

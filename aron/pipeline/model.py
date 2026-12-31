@@ -13,12 +13,17 @@ class Config:
                                    # []: a pair translated both ways by the one stream (two_way)
         self.langs, self.auto_flip = ["en"], True
         self.model, self.router = "none-fast", False
-        self.pace, self.min_chars = 2, 25                # the Pace bar's stop (cut.PACE), and its shortest unit
+        self.every = False                               # the Model writes every caption, at the pieces Soniox cuts (router.py)
+        self.backups = {}                                # language -> who writes a line that the Model is late with, or fails
+        self.pace, self.min_chars = 2, 25                # the Pace bar's stop (cut.PACE), and the letters it tells a unit's language by
+        self.early = False                               # a long caption begins while its sentence is being said (early.py)
+        self.early_models = None                         # ...these can go on from what is up; None: any
         self.tongue_gate, self.quote_judge = "drop", "off"
         self.join_judge = "off"                          # the Model sets the mark before a line it writes (joins.py): on | off
         self.mark_models = None                          # ...these do it well enough; None: any
         self.router_timeout_ms, self.router_unsure = 1200, 0
         self.ears, self.ear_labels, self.ear_wait_ms = [], {}, 700
+        self.about = ""                                  # what the church says of this service: whoever is asked about a line is told
         self.names = {}                                  # language -> its name
         self.heard = []                                  # what Soniox hears and translates into (scripts/languages.py
                                                          # HEARD); none named: every language is
@@ -43,31 +48,47 @@ class Config:
         band of its own (Direction.targets)."""
         return len(self.langs) >= (2 if self.targets_only else 3)
 
+    def told(self):
+        """What goes with every question about a line, to the Router's checker or a translator."""
+        return {"about": self.about} if self.about else {}
+
     def none(self):
         """No translator Model: Soniox's own translation is the caption ("none, fast")."""
         return self.model in ("none", "none-fast")
 
-    def soniox_writes(self):
-        """Soniox writes the captions: "none", or the Router."""
-        return self.none() or bool(self.router)
+    def in_line(self):
+        """What Soniox translates is not a caption yet: it is checked first, or the Model writes it anew (router.py)."""
+        return bool(self.router or self.every)
+
+    def soniox_cuts(self):
+        """A caption is a segment of Soniox's own translation: as Soniox wrote it ("none"), or as the Router's line has it."""
+        return self.none() or self.in_line()
+
+    def sets_marks(self, model):
+        """It sets the mark before a line better than Soniox does."""
+        return self.mark_models is None or model in self.mark_models
+
+    def goes_on(self, model):
+        """Can it go on with a caption that is up already?"""
+        return self.early_models is None or model in self.early_models
 
     def marks(self):
-        """A doubtful mark between two captions is the Model's to set (joins.py)."""
-        return self.join_judge == "on" and bool(self.router) and (self.mark_models is None or self.model in self.mark_models)
+        """The mark between two captions is the Model's to set, where it writes the second (joins.py)."""
+        return self.join_judge == "on" and not self.none() and self.sets_marks(self.model)
 
     def two_way(self):
         """Two targets, both heard, and nobody speaking a third: one stream translates the pair both
         ways and its segments make every caption, as with one target (Service.plan)."""
-        return self.targets_only and self.sx_targets == [] and self.soniox_writes() and len(self.langs) == 2
+        return self.targets_only and self.sx_targets == [] and self.soniox_cuts() and len(self.langs) == 2
 
     def by_segments(self):
         """The original stream's own segments make the captions."""
-        return self.soniox_writes() and (not self.several() or self.two_way())
+        return self.soniox_cuts() and (not self.several() or self.two_way())
 
     def own_streams(self):
         """Multi-target Soniox caption readers, including the one sharing the original. Only the targets
         someone may need now have one: not the language being spoken (Service.plan)."""
-        if not self.soniox_writes() or not self.several() or self.two_way():
+        if not self.soniox_cuts() or not self.several() or self.two_way():
             return []
         return [x for x in self.speakable() if self.sx_targets is None or x in self.sx_targets]
 

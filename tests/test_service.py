@@ -148,10 +148,12 @@ class Resolve(unittest.TestCase):
             self.assertEqual(self.s.snapshot(), before)
 
     def test_who_sets_the_marks_between_captions(self):
-        """The Model, with the Router on, if it does it well enough; else they are Soniox's. The page and the record say so."""
-        for judge, model, router, theirs in (("on", "gpt-6-sol", True, True), ("on", "gpt-6-sol", False, False), ("on", "gpt-6-luna", True, False)):
+        """The Model, at every Pace, if it does it well enough; else they stay as they come. The page and the record say so."""
+        for judge, model, router, pace, theirs in (("on", "gpt-6-sol", True, 2, True), ("on", "gpt-6-sol", False, 0, True), ("on", "gpt-6-sol", False, 2, True),
+                                                   ("on", "gpt-6-luna", True, 0, False), ("on", "gpt-6-luna", False, 0, False), ("on", "gpt-6-luna", False, 2, False),
+                                                   ("on", "none-fast", False, 0, False)):
             self.s.service = service(join_judge=judge)
-            self.s.set(dict(router=router, model=model))
+            self.s.set(dict(router=router, model=model, pace=pace))
             plan = self.s.service.plan(self.s.values)
             self.assertEqual((plan["marks"], self.s.service.operator(plan)["marks"], self.s.service.wall(self.s.values, plan)["mark_waits"]), (theirs,) * 3)
             self.assertEqual(self.s.service.describe(self.s.values, plan)["Marks between captions"], model if theirs else "Soniox")
@@ -213,9 +215,61 @@ class Resolve(unittest.TestCase):
         # A language Soniox does not write has no stream and changes nothing.
         p = plan("en,cy", rest="en")
         self.assertEqual((p["two_way"], p["soniox_targets"]), ([], ["en"]))
-        # A translator writes every caption: one stream, only hearing.
+        # A translator writes every caption: at Soniox's pieces, the same streams; at a Pace of ours one, only hearing.
         p = svc.plan(svc.resolve(dict(model="gpt-6-sol", langs="en,ro")), rest="en")
+        self.assertEqual((p["two_way"], p["soniox_targets"], Service.recognition(p, 16000)["pair"]), (["en", "ro"], [], True))
+        p = svc.plan(svc.resolve(dict(model="gpt-6-sol", langs="en,ro", pace=2)), rest="en")
         self.assertEqual((p["two_way"], p["soniox_targets"], Service.recognition(p, 16000)["translate_to"]), ([], [], None))
+
+    def test_pace_on_soniox(self):
+        """The Model writes every caption at the pieces Soniox translates in. A language that it does not write is cut for the
+        Model alone, as at Pronto; and under the Router, or with no Model, Pace says nothing."""
+        svc = service()
+        plan = lambda **v: svc.plan(svc.resolve(dict(dict(model="gpt-6-sol", langs="en,ro"), **v)))   # noqa: E731
+        says = lambda **v: svc.describe(svc.resolve(dict(dict(model="gpt-6-sol", langs="en,ro"), **v)), plan(**v))["Pace"]      # noqa: E731
+        self.assertEqual(svc.defaults["pace"], 0)
+        for v, every, router, pace, name in ((dict(), True, False, 2, "Soniox"), (dict(pace=1), False, False, 1, "Pronto"), (dict(router=True), False, True, 2, "Soniox"),
+                                             (dict(model="none-fast"), False, False, 2, "Soniox"), (dict(langs="en,hy"), True, False, 1, "Soniox"),
+                                             (dict(langs="hy,cy"), False, False, 1, "Pronto"), (dict(langs="en,hy", router=True), False, True, 1, "Pronto"),
+                                             (dict(langs="en,hy", router=True, pace=3), False, True, 3, "Lento")):
+            with self.subTest(**v):
+                p = plan(**v)
+                self.assertEqual((p["every"], p["router"], p["pace"], says(**v)), (every, router, pace, name))
+                self.assertEqual(p["all_native"], v.get("model") == "none-fast" or v == dict(router=True))       # the page greys Pace out
+        self.assertEqual(plan(langs="en,ro,es")["soniox_targets"], ["en", "ro", "es"])
+
+    def test_who_writes_a_line_that_the_model_is_late_with(self):
+        """Another company's model where there is a key for one, else another of the same; never the same on another tier."""
+        def backup(model, lang="en", v={}, **caps):
+            svc = service(**{**dict(anthropic=False, openai=False, xai=False), **{k: True for k in caps.pop("keys", ())}, **caps})
+            return svc.plan(svc.resolve(dict(dict(model=model, langs=lang), **v)))["backups"].get(lang, "")
+        every = ("anthropic", "openai", "xai", "gemini")
+        self.assertEqual(backup("gpt-6.1-terra-fast", keys=every), "claude-haiku-4-5")
+        self.assertEqual(backup("gpt-6.1-terra-fast", keys=("openai", "xai", "gemini")), "grok-4.20-non-reasoning")
+        self.assertEqual(backup("gpt-6.1-terra-fast", keys=("openai", "gemini")), "gemini-3.5-flash-lite")
+        self.assertEqual(backup("gpt-6.1-terra-fast", keys=("openai",)), "gpt-6.2-sol-fast")
+        self.assertEqual(backup("gpt-6.1-terra", keys=("openai",)), "gpt-6.2-sol-fast")
+        self.assertEqual(backup("gpt-6.2-sol", keys=("openai",)), "gpt-6.1-terra-fast")
+        self.assertEqual(backup("claude-haiku-4-5", keys=every), "gpt-6.1-terra-fast")
+        self.assertEqual(backup("claude-sonnet-5-5", keys=("anthropic",)), "claude-haiku-4-5")
+        self.assertEqual(backup("claude-haiku-4-5", keys=("anthropic",)), "")                 # it is asked again all the same
+        # Whoever cuts, with the Router and without; and none where no Model is asked.
+        for v in (dict(pace=0), dict(pace=2), dict(pace=3, router=True)):
+            self.assertEqual(backup("gpt-6.1-terra", keys=every, v=v), "claude-haiku-4-5", v)
+        self.assertEqual(backup("none-fast", keys=every), "")
+        # One that Soniox does not write is the Model's alone, and has one too.
+        self.assertEqual(backup("gpt-6.1-terra", "ro", keys=every, heard_languages=["en"]), "claude-haiku-4-5")
+        # Only one that writes the language; and .env has the last word.
+        table = {"default": ["en", "ro"], "none-fast": ["en", "ro"], "claude-haiku-4-5": ["en"]}
+        self.assertEqual([backup("gpt-6.1-terra", lang, keys=every, model_languages=table) for lang in ("en", "ro")], ["claude-haiku-4-5", "grok-4.20-non-reasoning"])
+        self.assertEqual(backup("gpt-6.1-terra", keys=every, backup_model="off"), "")
+        self.assertEqual(backup("gpt-6.1-terra", keys=every, backup_model="gpt-6.2-sol"), "gpt-6.2-sol")
+        self.assertEqual(backup("gpt-6.1-terra", keys=("openai",), backup_model="claude-haiku-4-5"), "gpt-6.2-sol-fast")      # no key for it
+        svc = service(anthropic=True)
+        v = svc.resolve(dict(model="gpt-6-sol", langs="en,ro"))
+        self.assertEqual((svc.operator(svc.plan(v))["backup"], svc.describe(v, svc.plan(v))["Backup translator"]), ("claude-haiku-4-5",) * 2)
+        v = svc.resolve(dict(model="none-fast", langs="en,ro"))
+        self.assertEqual((svc.operator(svc.plan(v))["backup"], svc.describe(v, svc.plan(v))["Backup translator"]), ("", "none"))
 
     def test_voice_wait_and_fallbacks(self):
         self.s.set(dict(tts=True, voiceDelay=6, exprTags=True, voiceprintMatch=True))
@@ -335,13 +389,14 @@ class Readings(unittest.TestCase):
         miss = dict(state="off", prompt=100)
         self.assertIsNone(m.cache.observe(miss, "gpt-a"))
         self.assertIsNone(m.cache.observe(miss, "gpt-b"))
+        self.assertIsNone(m.cache.observe(miss, "gpt-b"))                # its first line, and the first with a mark before it
         self.assertIn("consecutive", m.cache.observe(miss, "gpt-b"))
         self.assertIn("claude-", m.cache.observe(miss, "claude-a"))
         for _ in range(30):
             m.cache.observe(dict(state="hit", prompt=100, read=80), "gpt-a")
         m.cache.observe(None, "gpt-a")
         sample = m.read()["cache"]
-        self.assertEqual((sample["hits"], sample["reported"], sample["n"]), (29, 29, 35))
+        self.assertEqual((sample["hits"], sample["reported"], sample["n"]), (29, 29, 36))
         self.assertIsNone(sample["last"])
         self.assertEqual(sample, m.read()["cache"])
         m.clear()
@@ -366,6 +421,24 @@ class Readings(unittest.TestCase):
         self.assertEqual(d["words"]["w_wall"]["recent"]["avg"],465)
         clock.advance(31)
         self.assertIsNone(m.read()["words"]["w_wall"]["recent"])
+
+    def test_the_words_of_a_beginning_were_ready_with_it(self):
+        """A long caption that begins while its sentence is being said (aron/pipeline/early.py)."""
+        clock = FakeClock()
+        m, now = Metrics(clock), clock.wall_ms()
+        m.caption(dict(kind="early", cap="s1", text="A rich"))
+        m.reveal(now, [["s1", 0], ["s1", 1]])
+        clock.advance(2)
+        m.caption(dict(kind="early", cap="s1", text="A rich man"))
+        clock.advance(3)
+        m.caption(dict(kind="final", cap="s1", text="A rich man had", said=[now-400, now-300, now-200, now-100]))
+        m.arrived(dict(cap="s1", at=now+5010))
+        w = m.read()["words"]
+        self.assertEqual(sorted(m.words["w_ready"].values), [300, 400, 2200, 5100])
+        self.assertEqual(sorted(m.words["w_cap"].values), [300, 400, 2200, 5110])
+        self.assertEqual((w["w_wall"]["all"]["n"], w["w_wall"]["all"]["avg"]), (2, 350))
+        m.caption(dict(kind="early", cap="s2", band=1, text="ignored"))
+        self.assertNotIn("s2", m.pending)
 
     def test_a_second_languages_words_drawn_by_a_clock_that_is_ahead(self):
         # Two projectors: only the first language's captions have times. 2026-12-25: the figures stood still from then on.

@@ -39,6 +39,7 @@ import sys
 import threading
 import time
 
+import early_note
 import openai_socket
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
@@ -206,11 +207,11 @@ def warm():
 
 
 def _build_payload(text, history, model, target_lang, stream, draft=None, pair=None,
-                   expressive=False):
+                   expressive=False, about=""):
     """Chat Completions payload with the shared system prompt and the same
     tagged rolling history translate_claude replays."""
     tag = _tag_for(target_lang)
-    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)))}]
+    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)), about=about, early=bool(early_note.of(draft)))}]
     messages += history_turns(history, tag)
     messages += chat_turns(tag, text, draft)        # a Router clue: its own system message
     real = FAST_TIER.get(model, model)
@@ -320,19 +321,19 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
-                     draft: str = None, pair=None, expressive=False):
+                     draft: str = None, pair=None, expressive=False, about=""):
     """Like translate(), but yields the response text incrementally (over the
     WebSocket, else an SSE stream) -- same contract as translate_claude.translate_stream():
     raw model output only, no meta-suppression (the caller does that on the full text)."""
     import requests
-    payload = _build_payload(text, history, model, target_lang, True, draft, pair, expressive)
+    payload = _build_payload(text, history, model, target_lang, True, draft, pair, expressive, about)
     if payload["model"] in ON_SOCKET:
         try:
             yield from openai_socket.stream(_as_response(payload), _note_response)
             return
         except openai_socket.Unanswered as exc:
             if str(exc):
-                print(f"[openai] asked again over HTTPS: {exc}", file=sys.stderr)
+                openai_socket.tell(payload, f"asked again over HTTPS: {exc}")
     r = _post(payload, stream=True)
     finish = None
     try:

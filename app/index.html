@@ -51,7 +51,7 @@
   svg.i { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8;
           stroke-linecap:round; stroke-linejoin:round; flex:none; }
   svg.i.f { fill:currentColor; stroke:none; color:inherit; min-height:0; }      /* filled; .f alone is a row of the settings */
-  button:focus-visible, select:focus-visible, input:focus-visible {
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
     outline:2px solid var(--gold-bg); outline-offset:2px; }
 
   /* The header: the name, how long the service has run, and a chip for each service whose
@@ -129,7 +129,7 @@
   .hpanel .hid { margin-left:auto; height:28px; padding:0 10px; border-radius:8px; border:1px solid var(--border);
                  background:var(--bg-input); color:var(--text-soft); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
   .hpanel .hid:hover { color:var(--text); border-color:var(--text-2); }
-  .utils { display:flex; gap:6px; }
+  .utils { position:relative; display:flex; gap:6px; }
   .vsep { width:1px; height:28px; background:var(--border); flex:none; }
   /* idle (grey) / live (green) / held (amber: worth a look) / reconnecting (pulsing amber) /
      fallback (orange: Soniox per segment) / error (red) */
@@ -247,6 +247,16 @@
   .opt[disabled] { opacity:.45; cursor:default; }
   .opt[disabled]:hover { background:transparent; color:var(--text-soft); }
   .opt .k { margin-left:auto; font-size:12px; color:var(--text-2); }
+
+  /* About this service (about.js): a few lines about it, under the buttons at the top right. */
+  .menu.about { width:min(400px, calc(100vw - 2*var(--m))); padding:14px 16px; }
+  .about label { display:block; margin-bottom:10px; font-size:14px; font-weight:700; color:var(--text); }
+  .about textarea { display:block; width:100%; min-height:148px; padding:10px 12px; border-radius:9px; border:1px solid var(--border);
+                    background:var(--bg-input); color:var(--text); font:inherit; font-size:14px; line-height:1.5; resize:vertical; }
+  .about textarea::placeholder { color:var(--text-3); opacity:1; }
+  .about .help { margin:8px 0 12px; }
+  .about .stat { font-variant-numeric:tabular-nums; }
+  .about .stat.full { color:var(--warn); }
 
   /* Under the ribbon, read-only: the input and its level, then what Pace, Voice
      and Wall are set to (each opens Settings at its section). */
@@ -367,10 +377,17 @@
   .seg { display:grid; gap:2px; padding:3px; border-radius:12px; background:var(--bg-input); border:1px solid var(--border); }
   .seg.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .seg.three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .seg.four { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .seg button { height:34px; border:0; border-radius:9px; background:transparent; color:var(--text-2);
                 font-size:14px; font-weight:600; cursor:pointer; }
   .seg button[aria-pressed="true"] { background:var(--bg-raised); color:var(--text); box-shadow:0 0 0 1px var(--border); }
+  .seg small { display:block; margin-top:1px; font-size:11.5px; font-weight:500; line-height:1.2; color:var(--text-2); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .seg:has(small) button { height:46px; line-height:1.2; padding:0 2px; }
+  @media (max-width:440px) { .seg.four button { font-size:12px; } .seg.four small { font-size:10.5px; } }
+  .lead { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+  .lead small { font-size:12px; font-weight:400; color:var(--text-2); }
   .seg.locked { opacity:.4; }
+  .seg:not(.locked) button:disabled { opacity:.4; cursor:default; }
   .seg.locked button { cursor:default; }
   /* Switches are real checkboxes, so every reader of .checked keeps working. */
   input[type=checkbox].sw { appearance:none; -webkit-appearance:none; position:relative; flex:none; width:46px;
@@ -696,6 +713,14 @@
     </div>
     <span class="vsep"></span>
     <div class="utils">
+      <button id="aboutBtn" class="btn ico sm" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="aboutPanel"
+              aria-label="About this service"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 5H6.5a2 2 0 0 0-2 2v10.5a2 2 0 0 0 2 2H17a2 2 0 0 0 2-2v-5"/><path d="M17.4 4.1a1.8 1.8 0 0 1 2.5 2.5L12.6 14l-3.3.8.8-3.3z"/></svg></button>
+      <div id="aboutPanel" class="menu about" role="dialog" aria-label="About this service" hidden>
+        <label for="aboutText">About this service</label>
+        <textarea id="aboutText" maxlength="500" spellcheck="false" aria-describedby="aboutHelp" placeholder="A vigil for Mary Novak, whom the children call Nana&#10;Pastor: Daniel Novak&#10;Musicians: Ruth, Caleb, Lidia"></textarea>
+        <p class="help" id="aboutHelp">Facts and names, not instructions. Kept until changed</p>
+        <div class="btnrow"><span id="aboutN" class="stat"></span><button type="button" id="aboutDone" class="btn sm">Done</button></div>
+      </div>
       <div class="dlwrap">
         <button id="dlBtn" class="btn ico sm" type="button" aria-haspopup="true" aria-expanded="false"
                 aria-label="Download" title="Download"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg></button>
@@ -734,7 +759,7 @@
     <div class="meter" title="Input level, −60 to 0 dB"><div id="level"></div></div>
     <span id="hearChip" role="status" aria-live="polite" hidden></span>
     <span class="sdiv"></span>
-    <button class="info" type="button" data-sec="stt" title="Change in Settings">Pace <b id="paceV">Moderato</b></button>
+    <button class="info" type="button" data-sec="stt" title="Change in Settings">Pace <b id="paceV">Soniox</b></button>
     <button class="info" type="button" data-sec="voice" title="Change in Settings">Voice <b id="voiceInfo">off</b></button>
     <span id="drift" title="Spoken audio behind live speech. ×N = sped-up playback."></span>
     <button class="info" type="button" data-sec="wall" title="Change in Settings">Wall <b id="wallInfo">3 lines</b></button>
@@ -811,10 +836,10 @@
     <label class="f"><div>Recognizer<p class="help" id="sxModelHelp"></p></div>
       <b id="sxModelV"></b><select id="sxModel" class="hide"></select></label>
     <div class="f"><span>Spoken language</span><b>Auto-detect</b></div>
-    <div class="f col"><span>Pace</span>
-      <input type="hidden" id="pace" value="2">
-      <div class="seg three" id="paceSeg" role="group" aria-label="Pace">
-        <button type="button" data-v="1">Pronto</button><button type="button" data-v="2">Moderato</button><button type="button" data-v="3">Lento</button></div>
+    <div class="f col"><span class="lead">Pace<small title="Seconds a word takes: half are there by the first, 9 in 10 by the second. Measured on 4 hours of preaching, with Terra fast.">mic → caption, p50 / p90</small></span>
+      <input type="hidden" id="pace" value="0">
+      <div class="seg four" id="paceSeg" role="group" aria-label="Pace">
+        <button type="button" data-v="0">Soniox<small></small></button><button type="button" data-v="1">Pronto<small></small></button><button type="button" data-v="2">Moderato<small></small></button><button type="button" data-v="3">Lento<small></small></button></div>
       <p class="help" id="paceHelp"></p></div>
     <div class="f col hide" id="earsRow">
       <span>Extra ears<span class="exp">Experimental</span></span>
@@ -829,6 +854,7 @@
     </label>
     <label class="f hide" id="routerWrap"><div>Decision Router<p class="help" id="routerHelp"></p></div>
       <input type="checkbox" class="sw" id="routerBox"></label>
+    <div class="f hide" id="backupRow"><div>Backup<p class="help">Steps in when the model is late</p></div><b id="backupV"></b></div>
   </section>
 
   <section class="dsec" id="sec-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>

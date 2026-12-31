@@ -83,6 +83,7 @@
     <option value="all">every row</option>
     <option value="routed">sent on by the Router</option>
     <option value="llm">translated by a model</option>
+    <option value="late">whose translator was late or failed</option>
     <option value="ears">with an extra ear's reading</option>
     <option value="joins">whose mark before it was changed</option>
     <option value="edited">edited by hand</option>
@@ -149,6 +150,10 @@ let cards=card(shown.length,'captions shown',Object.entries(byCount).sort((a,b)=
 if(checked||routed.length) cards+=card(routed.length+' of '+checked,'sent on by the Router ('+pct(routed.length,checked)+')',
   Object.entries(reasons).map(([k,n])=>k+' '+n).join(' · ')+(kept?' · '+kept+' kept Soniox (translator slow)':'')+(timeouts?' · '+timeouts+' checks timed out':'')
   +(clueCut?' · '+clueCut+' copied the clue (cut)':''));
+const late=rows.map(r=>[r,...bandsOf(r).map(([,m])=>m)].find(m=>m.late)).filter(Boolean);
+if(late.length) cards+=card(late.length,'lines the translator was late with, or failed',
+  [['asked again',late.filter(m=>m.late.again!=null).length],['written by another model',late.filter(m=>m.by!==m.late.of&&m.by!=='Soniox').length],['by Soniox',late.filter(m=>m.by==='Soniox').length]]
+    .filter(([,n])=>n).map(([k,n])=>k+' '+n).join(' · '));
 if(withEars.length) cards+=card(withEars.length,'rows with an extra ear\'s reading',earsSent.length+' given to the translator');
 if(lags.length) cards+=card(sec(quant(lags,.5)),'spoken → on screen, median','per row, its middle word · p90 '+sec(quant(lags,.9)));
 cards+=card(edited.length,'edited by hand');
@@ -212,6 +217,11 @@ function tags(r){
     const f=v=>v==null?'–':(+v).toFixed(2);
     if(!x.timeout&&!x.error) out.push('<div class="meta">bad '+f(x.bad)+' · mis-hear '+f(x.sl)+' · cuss '+f(x.sens)+(x.div!=null?' · pronoun '+f(x.div):'')+(x.ms!=null?' · '+x.ms+' ms':'')+'</div>');
   }
+  // One request was not enough (aron/pipeline/router.py): why, and who was asked besides, so long after the first.
+  if(r.late){
+    const x=r.late, asked=[x.again!=null&&'asked again after '+sec(x.again), x.backup!=null&&'another model asked '+(x.backup?'after '+sec(x.backup):'at once')].filter(Boolean);
+    out.push('<span class="chip why">'+esc(x.of+(!x.why||x.why==='late'?' was late':': '+x.why))+'</span>'+(asked.length?'<div class="meta">'+esc(asked.join(' · '))+'</div>':''));
+  }
   if(r.quote) out.push('<span class="chip'+(r.quote.act?' why':'')+'">quote judge: still quoted '+(+r.quote.qin).toFixed(2)
     +(r.quote.act?(r.quote.done?' · closed on the line before':r.quote.late?' · too late to close':' · would close on the line before'):'')+'</span>');
   // Where a caption of this row meets the one before it (aron/pipeline/joins.py): shown once it was judged or changed. `mark`: what
@@ -257,7 +267,7 @@ function capHtml(m,own){
   return esc(m.tgt||(m.joined||own?'':m.error)||'')+(m.joined?'<span class="none">translated with row '+m.joined+'</span>':'')
     +(m.went_up?'<span class="was sx">went up as: '+esc(m.went_up)+'</span>':'')    // before a join was mended
     +(m.edits&&m.edits.length?'<span class="was">'+esc(m.edits[0].from)+'</span>':'')
-    +(own&&m.soniox_en?'<span class="was sx">Soniox: '+esc(m.soniox_en)+'</span>':'');
+    +(own&&m.soniox_en&&(m.why!=='every'||m.late)?'<span class="was sx">Soniox: '+esc(m.soniox_en)+'</span>':'');
 }
 function lineHtml(rs){
   const r=rs[0], z=rs.at(-1), by=new Map();                 // a language -> what these rows have in it
@@ -277,6 +287,7 @@ const keep={
   all:()=>true,
   routed:r=>r.route&&r.route.sent,
   llm:r=>r.by&&r.by!=='Soniox',
+  late:r=>r.late||bandsOf(r).some(([,m])=>m.late),
   ears:r=>(r.ears&&Object.keys(r.ears).length)||(r.ears_sent&&Object.keys(r.ears_sent).length),
   joins:r=>[r,...bandsOf(r).map(([,m])=>m)].some(x=>(x.joins||[]).some(j=>j.did||j.would)),
   edited:r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length),

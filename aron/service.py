@@ -12,6 +12,11 @@ MODELS = {
 AUDIO_MODEL = "gemini-3.6-flash"
 VOICE_LABELS = {"soniox": "Soniox v2", "eleven_v4": "ElevenLabs v4", "eleven_v4_turbo": "ElevenLabs v4 Turbo"}
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google"}
+# Who writes a line that the Model is late with, or fails: the first here that there is a key for and
+# that writes the language, of another company than the Model's where there is one (its servers may be the trouble).
+# All answer in half a second. Of 50 captions, read blind beside the others' (2026-12-28), right: Terra 49, Sol 48,
+# Haiku and Grok 45, Flash-Lite 44; Soniox's own text 38. Not Luna (43): OpenAI's filter refused her one.
+BACKUPS = ("claude-haiku-4-5", "gpt-6.1-terra-fast", "grok-4.20-non-reasoning", "gpt-6.2-sol-fast", "gemini-3.5-flash-lite")
 # What the voice says to be heard before a service (Romans 1:7); another language hears the English.
 SOUNDCHECK = {"en": "Grace and peace to you from God our Father.",
               "ro": "Har și pace vouă de la Dumnezeu, Tatăl nostru.",
@@ -36,6 +41,11 @@ SOUNDCHECK = {"en": "Grace and peace to you from God our Father.",
 PLAYBACK = dict(rate_steps=[[4, 1.1], [10, 1.25], [16, 1.4]], drop_at=25, drop_to=12, safety=45)
 
 
+def whose(model):
+    """The key a model is asked with."""
+    return next((key for key, models in MODELS.items() if model in models), "gemini" if model == AUDIO_MODEL else "xai")
+
+
 def turn(langs, spoken):
     """The language a projector, or an output of the voice, has now: the first of its languages that is not
     the one being spoken. Two take turns, so neither ever shows or says two at once; with one alone there is
@@ -57,7 +67,7 @@ class Service:
             ["eleven_v4_turbo", "eleven_v4"] if "elevenlabs" in providers else [])
         default_voice = "soniox" if c["tts_provider"] == "soniox" else "eleven_v4_turbo"
         bright = c["projector_highlight"]
-        self.defaults = dict(model=self.models[0], langs="en", sxModel=c["soniox_model"], pace=2, ears=[],
+        self.defaults = dict(model=self.models[0], langs="en", sxModel=c["soniox_model"], pace=0, ears=[],
                              router=False, projectors={"0": ["en"]}, speakers={"en": ""}, webText=[], webSpeech=[],
                              webAsk=False, webAskAuto=False, webAsked=[], langsUsed=[], webstream=False,
                              wallWps=8, wallLines=c["projector_lines"], wallHighlight=bright if bright in (1, 2, 3) else 12,
@@ -65,7 +75,7 @@ class Service:
                              rec=c["record_on"], recAuto=c["record_autosave"], tts=False,
                              ttsProv=default_voice if default_voice in self.voices else next(iter(self.voices), ""),
                              speed=100, voiceDelay=None, voiceFit="condense", voiceSteady=False,
-                             exprTags=False, voiceprintMatch=False, sxVoice="", elVoice="",
+                             exprTags=False, voiceprintMatch=False, sxVoice="", elVoice="", about="",
                              cloneAccent=False, cloneStrength="medium")
 
         self.targets = c.get("target_languages", c["model_languages"]["default"])
@@ -122,6 +132,7 @@ class Service:
         c, provider = self.c, params["tts_provider"]
         speakable = [lang for lang in self.targets if c["tts"] and self.can_say(params, lang)]
         return dict(keys=self.keys(plan), native=plan["native"], router=plan["router"], router_available=plan["router_available"],
+                    backup=next(iter(plan["backups"].values()), ""),
                     marks=plan["marks"] if c.get("join_judge") == "on" else None,          # None: .env has turned it off, whatever the Model
                     all_native=plan["all_native"], out=plan["out"], room=plan["room"], playback=plan["playback"],
                     targets=self._allowed(model), models=[m for m in self.models if all(x in self._allowed(m) for x in langs)],
@@ -137,7 +148,6 @@ class Service:
         """Whose key does what in the service as it is set: {key: its parts}, for the chips at the top of the page. What
         asks only now and then (the Attendant, the voice's shorter lines) is there once it has asked: costs.used."""
         uses, voice = {}, plan["voice"]
-        whose = {model: key for key, models in MODELS.items() for model in models} | {AUDIO_MODEL: "gemini"}
 
         def use(key, part, when=True):
             if when:
@@ -146,7 +156,7 @@ class Service:
         for ear in plan["ears"]:
             use(ear.split("-")[0], "ear")                # elevenlabs, openai-live, gemini-live
         use("openai", "router", plan["router"])
-        use(whose.get(plan["model"], "xai"), "llm", not plan["native"])
+        use(whose(plan["model"]), "llm", not plan["native"])
         aloud = voice["on"] and any(self.can_say(voice["params"], x) for x in plan["room"]["speakers"])
         use(voice["params"]["tts_provider"], "tts", aloud or plan["out"]["speech"])
         return uses
@@ -244,11 +254,20 @@ class Service:
             return [x for x in heard if x != rest]
         return list(heard)
 
+    def _backup(self, model, lang):
+        """Who writes a line in this language that the Model is late with, or fails; "": nobody. .env may name one, or none."""
+        want, kind = self.c.get("backup_model") or "", lambda m: m.removesuffix("-fast")       # its fast tier is the same model
+        able = [m for m in (want, *BACKUPS) if m and self.c.get(whose(m)) and lang in self._allowed(m) and kind(m) != kind(model)]
+        return "" if want == "off" else next((m for m in able if m == want or whose(m) != whose(model)), next(iter(able), ""))
+
     def plan(self, v, rest=None, wide=False):
         c, langs = self.c, v["langs"].split(",")
         heard = [x for x in langs if x in c["heard_languages"]]
         native = v["model"] == "none-fast"
         router = bool(c["router"] and v["router"] and heard and not native)
+        every = bool(v["pace"] == 0 and heard and not native and not router)      # Soniox cuts, and the Model writes each piece
+        # Where Áron cuts the captions a long one begins before its end, with a Model that can (aron/pipeline/early.py).
+        early = not native and not ((router or every) and heard == langs) and v["model"] in c.get("early_models", ())
         sx = v["ttsProv"] == "soniox"
         clauses = c["sx_voice_mode" if sx else "el_voice_mode"] == "clauses"
         styled = clauses and v["exprTags"] and c["voice_director"] != "off"
@@ -268,19 +287,21 @@ class Service:
         room = dict(screens={k: [x for x in langs if x in on] for k, on in v["projectors"].items()
                              if k != "pp" or c["propresenter"] and not c.get("propresenter_follow_mic")},
                     speakers={x: v["speakers"][x] for x in langs if x in v["speakers"]})
-        translations = heard if native or router else []
+        translations = heard if native or router or every else []
         all_native = native or router and heard == langs
-        pace = 2 if all_native else v["pace"]
+        # The rows of the Original where Soniox cuts every caption; else a unit for the languages it does not write.
+        pace = 2 if all_native or every and heard == langs else v["pace"] or 1
         own = self.layout(langs, translations, rest, wide) if len(langs) > 1 else translations
         pair = translations if translations and not own else []
-        marks = router and c.get("join_judge") == "on" and v["model"] in c.get("mark_models", ())      # it sets a doubtful mark itself
-        return dict(langs=langs, targets_only=True, auto_flip=True, model=v["model"], router=router, marks=marks,
+        marks = not native and c.get("join_judge") == "on" and v["model"] in c.get("mark_models", ())             # it sets the mark before its line
+        backups = {x: m for x in langs if not native and (m := self._backup(v["model"], x))}
+        return dict(langs=langs, targets_only=True, auto_flip=True, model=v["model"], router=router, every=every, marks=marks, backups=backups, about=v["about"],
                     router_available=bool(c["router"] and heard and not native),
                     streams=max(1, len(own)), soniox_targets=own, two_way=pair,
                     sx_targets=own if len(langs) > 1 else None,
                     hints=heard if len(heard) >= 2 else [],
                     shared_target=own[0] if own and len(langs) > 1 else None,
-                    min_chars=PACE[pace]["min"], pace=pace, sx_model=v["sxModel"], ears=v["ears"],
+                    min_chars=PACE[pace]["min"], pace=pace, early=early, sx_model=v["sxModel"], ears=v["ears"],
                     voice=voice, out=out, room=room, playback=PLAYBACK, native=native, all_native=all_native)
 
     @staticmethod
@@ -293,7 +314,7 @@ class Service:
         targets = plan["soniox_targets"] or pair
         into = targets[0] if targets else None
         return dict(sample_rate=rate, hints=list(plan.get("hints") or pair), pair=bool(pair), endpoint_ms=3000,
-                    sx_model=plan["sx_model"], translate_to=into, ears=plan["ears"])
+                    sx_model=plan["sx_model"], translate_to=into, ears=plan["ears"], about=plan["about"])
 
     def wall(self, v, plan):
         """What the projectors are told. The picture and the strip are .env's."""
@@ -309,14 +330,16 @@ class Service:
         result = {"Source language": "Auto-detect", "Target languages": " + ".join(plan["langs"]),
                   "Gate music": v["autoMode"], "Talk over music": v["musicGate"],
                   "Gate prayer (experimental)": v["autoPrayer"], "Attendant": v["attendant"],
-                  "Keyboard shortcuts": bool(v.get("keys")),
-                  "Pace": "Soniox segments" if plan["all_native"] else PACE[plan["pace"]]["name"], "Speech-to-text": "Soniox " + v["sxModel"],
-                  "Soniox streams": plan["streams"], "Soniox translation": plan["native"] or plan["router"],
+                  "Keyboard shortcuts": bool(v.get("keys")), "About this service": v["about"] or "nothing",
+                  "Pace": "Soniox" if plan["all_native"] or plan["every"] else PACE[plan["pace"]]["name"],
+                  "Early start": plan["early"], "Speech-to-text": "Soniox " + v["sxModel"],
+                  "Soniox streams": plan["streams"], "Soniox translation": plan["native"] or plan["router"] or plan["every"],
                   "Decision Router": c["router_model"] if plan["router"] else "off",
                   "Quote judge": c["quote_judge"],
                   "Marks between captions": plan["model"] if plan["marks"] else "Soniox",
                   "Extra ears": ", ".join(plan["ears"]) or "none",
                   "Wait for ears": str(c["ear_wait_ms"]) + " ms", "Translator": plan["model"],
+                  "Backup translator": ", ".join(dict.fromkeys(plan["backups"].values())) or "none",
                   "Translator hears the audio": plan["model"] == AUDIO_MODEL,
                   "Wall typing": v["wallWps"], "Wall bright": v["wallHighlight"], "Wall lines": v["wallLines"],
                   "Projectors": "; ".join(f"{port + int(k)}: {' + '.join(langs)}" for k, langs in screens.items()

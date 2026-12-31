@@ -333,18 +333,16 @@ class Served(unittest.TestCase):
         self.assertEqual(check(bad=.1, sl=None, err="no answer from OpenAI"), "")                  # half an answer is one
         self.assertEqual([check(err="x"), check(err="x"), check(bad=.1, sl=.1), check(err="x"), check(err="x")], [""] * 5)
 
-    def test_a_translator_that_fails_is_too(self):
-        s = self.server(OPENAI_API_KEY="k")
-        ch, on = s.parts.channel, threading.Event()
+    def test_a_line_is_translated_and_not_kept_by_the_translator(self):
+        """Several may be asked for one line: the pipeline says which was shown, and is the context of the next."""
+        ch, on, asked = self.server(OPENAI_API_KEY="k").parts.channel, threading.Event(), []
 
         def redo(**line):
-            with mock.patch.object(ch, "translate_lines", lambda *a: (x for x in [json.dumps(line)])):
-                got = ch._engine_providers()["translate"]({}, on)
-            return got, (self.light(s, "router.translator") or {}).get("text", "")
-        bad = dict(type="error", error="OpenAI API: HTTP 404: no such model")
-        self.assertEqual([redo(**bad)[1] for _ in range(3)],
-                         ["", "", "The doubtful lines are not being translated again: OpenAI API: HTTP 404: no such model"])
-        self.assertEqual(redo(type="final", text="One."), ({"text": "One."}, ""))
+            with mock.patch.object(ch, "translate_lines", lambda body, *a: (asked.append(body), (x for x in [json.dumps(line)]))[1]):
+                return ch._engine_providers()["translate"]({"text": "Una."}, on)
+        self.assertEqual(redo(type="error", error="OpenAI API: HTTP 404: no such model"), {"error": "OpenAI API: HTTP 404: no such model"})
+        self.assertEqual(redo(type="final", text="One.", seconds=.5, mark=".", runaway=True), {"text": "One.", "mark": ".", "runaway": True})
+        self.assertEqual(asked, [{"text": "Una.", "keep": False}] * 2)
 
     def test_a_refused_key_is_on_the_light_from_the_start(self):
         from aron import first_run

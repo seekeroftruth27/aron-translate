@@ -1,18 +1,18 @@
 """From what Soniox says to captions (V3-DESIGN.md §5). Ported from the page that decided
 (validation/v2/index.html).
 
-Where Soniox's own translation is the caption ("none, fast", and the Router), it translates in
-segments: a segment's final words, then their translation in one message, then the next
-segment's words. So each translation belongs to exactly the words finalised before it, and a
-caption is committed beside them at once. Nothing tentative is ever shown, so no word on the
-wall changes.
+Soniox translates in segments: a segment's final words, then their translation in one message,
+then the next segment's words. So each translation belongs to exactly the words finalised before
+it. Under "none, fast" that is a caption, committed beside its words at once. With the Router it is
+checked first, and with Pace on Soniox the Model writes each anew (router.py). Nothing tentative
+is ever shown, so no word on the wall changes.
 
-With a translator, what is heard is cut into units (cut.py), from the finals and the tentative
+With another Pace, what is heard is cut into units (cut.py), from the finals and the tentative
 tail (wet.py), and the units go to the translator one call at a time (pump.py). With three
 languages or more, each unit goes to every language but the spoken one, each by a translator of
 its own (pump.Lane), each into a band of its own (direction.py).
 
-With multiple targets under "none, fast" or the Router, each supported target has one Soniox
+With multiple targets where Soniox cuts the captions, each supported target has one Soniox
 stream (sxlane.py). The first also supplies the original words, cut into rows as with a translator.
 
 A setting may change at any word. Where each stream stands in the page's audio is known
@@ -26,7 +26,7 @@ ms), and gives back what is to be done, in order:
                                                                  here: not cleared from the transcript;
                                                                  note "": its words are heard again; ats: where
                                                                  each word ends, as a row has it (packets.py)
-    ("caption", "final" or "fix" or "partial" or "edit", cap, text, lang, src, t, n)
+    ("caption", "final" or "fix" or "partial" or "edit" or "early", cap, text, lang, src, t, n)
                                                                  the wall and every output; n: whose row
     ("caption", ..., n, band)                                    three languages or more: its band, and
                                                                  its language always
@@ -36,6 +36,8 @@ ms), and gives back what is to be done, in order:
     ("revised", seq, text)                                       a row's words as Soniox finalised them
     ("say", cap, text, lang, t) ("shown", cap, said)             the voice; when its words were said
     ("ask", call, what, body) ("drop", call)                     what: route, translate, quote; drop: not waited for
+    ("trouble", model, why, backup)                              it is late or fails time and again, and who writes its
+                                                                 lines meanwhile ("": nobody); why "": it is well again
     ("timer", name, ms) ("cancel", name)
     ("history", body) ("history_fix", body)                      the translator's context; a line of it set right
     ("packet", seq, text, prev)                                  the ears
@@ -54,12 +56,13 @@ import re
 from .. import js
 from . import cut, fillers, quotes
 from .direction import Direction
+from .early import VERB_LAST, Said
 from .gate import Gate
 from .joins import Joins
 from .model import Cap, Config, Row
 from .packets import Packets
 from .pump import Lane, Pump
-from .router import Router
+from .router import EVERY, Answers, Router
 from .seams import Commits, patch
 from .stream import AGAIN, BARE_WORDS, DRY_WAIT_MS, NEAR, TIMES, begins, behind, unsure
 from .sxlane import SxLane
@@ -109,19 +112,17 @@ class Cut:
 
 
 class Pipeline:
-    def __init__(self, cfg=None, home="", caps=0, models=None):
-        """home: the room's language, from services before. caps: the last caption's number.
-        models: the cut classifier's weights (app/cut_models.json), or None: then every stop
-        cuts on punctuation, as the page does without them."""
+    def __init__(self, cfg=None, home="", caps=0):
+        """home: the room's language, from services before. caps: the last caption's number."""
         self.cfg, self.now, self.wall, self.placed = cfg or Config(), 0, 0, False
-        self._fx, self._calls, self._call, self._armed = [], {}, 0, set()
-        self.cutter = cut.Cutter(self.cfg, models)
+        self._fx, self._calls, self._call, self._rests, self._armed = [], {}, 0, 0, set()
+        self.cutter = cut.Cutter(self.cfg)
         self.tail_toks, self.audio_ms, self.bare_words = [], 0, BARE_WORDS
         self._idle, self._depth, self._xl_run, self.editable = None, 0, False, {}
         self.units, self.wet, self.pump = 0, Wet(self), Pump(self)
         self.lanes, self._lane_calls = {}, {}            # three languages or more: each's translator; their calls
         self.sx = {}                                     # ...where Soniox writes them: each's own stream (sxlane.py)
-        self.gate, self.direction, self.router = Gate(home), Direction(), Router(self)
+        self.gate, self.direction, self.router, self.answers = Gate(home), Direction(), Router(self), Answers()
         self.quotes, self.commits, self.joins = quotes.Quotes(self._edit, self.log), Commits(), Joins(self, self)
         self.lines, self.rows = [], {}                   # every row as the record has it; those in the transcript
         self.page, self.dead = 0, 0                      # counts the clears; the newest caption wiped
@@ -189,16 +190,19 @@ class Pipeline:
         self._call += 1
         return self._call
 
-    def rest(self, ms, done):
-        """done(None, True) after `ms`, unless unask comes first."""
-        call = self.new_call()
+    def rest(self, ms, done, call=None):
+        """done(None, True) after `ms`, unless unask comes first. Where nobody is asked anything meanwhile, its number
+        is below nought."""
+        if call is None:
+            self._rests -= 1
+            call = self._rests
         self._calls[call] = done
         self.emit("timer", f"call {call}", ms)
         return call
 
     def ask(self, what, body, ms, done):
         """done(answer, late) once: the provider's answer, or None; late when `ms` ran out."""
-        call = self.rest(ms, done)
+        call = self.rest(ms, done, self.new_call())
         self.emit("ask", call, what, body)
         return call
 
@@ -206,7 +210,8 @@ class Pipeline:
         """It is not waited for any more."""
         if self._calls.pop(call, None):
             self.emit("cancel", f"call {call}")
-            self.emit("drop", call)
+            if call > 0:
+                self.emit("drop", call)
 
     def arm(self, name, ms):
         self._armed.add(name)
@@ -233,8 +238,8 @@ class Pipeline:
         return [self.pump, *(lane.pump for lane in self.lanes.values())]
 
     def waiting(self):
-        """Units waiting for a translator: the most any one has."""
-        return max(len(p.pending) for p in self.pumps())
+        """Units waiting for a translator, or lines for their turn before the wall: the most any one has."""
+        return max(*(len(p.pending) for p in self.pumps()), *(r.waiting() for r in (self.router, *(x.router for x in self.sx.values()))))
 
     def lane(self, lang):
         if lang not in self.lanes:
@@ -265,7 +270,8 @@ class Pipeline:
         if what == "call":
             done = self._calls.pop(int(n), None)
             if done:
-                self.emit("drop", int(n))
+                if int(n) > 0:
+                    self.emit("drop", int(n))
                 done(None, True)
         elif what == "idle":
             self._idle_rang()
@@ -274,6 +280,8 @@ class Pipeline:
         elif what == "wet":
             if self.wet_on():
                 self._cut("size", keep_idle=True)        # the idle timer's count goes on
+        elif what == "early":
+            self.begin_early()
         else:
             self.pump_of(int(n)).timer(what, int(n))
 
@@ -281,6 +289,7 @@ class Pipeline:
     def _forget(self):
         """What was half said is gone with the stream it was said on. Its row, if nothing is in it, is
         the next words'."""
+        self._end_early()
         empty = [r for r in (*self._refill, self._live) if r is not None and r.upto is None and not r.captioned()] if self.placed else ()
         self.words, self._live, self.tap = Words(), None, None       # _live: the row of what is being heard
         self._replies = []
@@ -308,16 +317,28 @@ class Pipeline:
     def wet_on(self):
         return not self.caption_mode()
 
-    def soniox_writes(self):
-        """Soniox writes the captions: "none", or the Router. Each caption goes by the language its
-        words were in (band_for), so the language spoken follows the speaker with Auto off too:
-        held by hand, it would only mislabel them (2026-12-14)."""
-        return self.cfg.soniox_writes()
+    def soniox_cuts(self):
+        """The captions are Soniox's own segments. Each goes by the language its words were in
+        (band_for), so the language spoken follows the speaker with Auto off too: held by hand, it
+        would only mislabel them (2026-12-14)."""
+        return self.cfg.soniox_cuts()
+
+    def named(self, by):
+        """Who wrote a caption, where the page says it: always with the Router; where the Model writes
+        them all, only of one that it did not write."""
+        return by if self.cfg.router or self.cfg.every and by != self.cfg.model else ""
+
+    def wrote(self, cap, why, by, alone, tag=""):
+        """A segment's caption went up. Where a Model writes them all, one can be corrected with a click, as with
+        a unit's; alone: its row has no other (keep)."""
+        self.log("info", f"{tag}{'Soniox' if why == 'soniox' else by if why == EVERY else 'Router → ' + why} caption [{js.length(cap.text)}c] {js.clip(cap.text, 60)}")
+        if why == EVERY and alone and cap.text:
+            self.editable[cap.id] = cap
 
     # ---- each language's own stream (sxlane.py) ---------------------------------------------------
     def sx_on(self):
         """Multiple targets, with Soniox writing at least one of them by a stream of its own."""
-        return self.soniox_writes() and self.cfg.several() and not self.cfg.two_way()
+        return self.soniox_cuts() and self.cfg.several() and not self.cfg.two_way()
 
     def sx_langs(self):
         """The languages with a stream of their own, in the order ticked."""
@@ -457,6 +478,7 @@ class Pipeline:
         self.spoke_at = self.now
         self.direction.reset(self.cfg)
         self.held, self.listening = False, True
+        self.answers.forget()
         if self.mode == "speaking":
             self.emit("stream", "open")
         else:
@@ -562,7 +584,7 @@ class Pipeline:
         for pump in self.pumps():                        # a Model's caption on its way is the last it makes of them
             if any(self._maker(new, lang) != "model" for lang in pump.calling()):
                 return False
-            places += pump.unbegun() if new.soniox_writes() else []      # Soniox hears these again (_give_over)
+            places += pump.unbegun() if new.soniox_cuts() else []      # Soniox hears these again (_give_over)
         return end - min(places) <= BACK_MS
 
     def _unhear(self):
@@ -582,6 +604,8 @@ class Pipeline:
             self._since = None
         self._cancel_idle()
         self.wet.reset()
+        for pump in self.pumps():
+            pump.early.again()
         if self.cfg.shared_target and self.words.text:
             self._arm_idle()                             # no new words may come after a disconnect
 
@@ -735,8 +759,12 @@ class Pipeline:
             self._in_run = False                         # a segment's translation is all in one message
             if self._xl_src is not None:
                 self._commit()
+        elif final and caption and self._owes():
+            self._ahead()
         if active and js.trim(self.words.text + (self.wet.tail if wet else "")):
             self._arm_idle()                             # the backstop, once speech stops
+        if self.cfg.early:
+            self.begin_early()
 
     def _said(self, tk, audio):
         """When a token's last sound was made: epoch ms, from where it ends in the stream's audio."""
@@ -835,7 +863,7 @@ class Pipeline:
             return
         if not self._in_run:
             self._in_run, self._xl_src = True, self.words.end
-            if self._src_at:
+            if self._src_at and self.router.waits():
                 self.lat("sxmt", self.now - self._src_at)
         self._xl += tx
 
@@ -899,23 +927,24 @@ class Pipeline:
             text = f"{into['tgt']} {text}"
         into["tgt"] = js.trim(text)
 
-    def done(self, row, spoken, lang, band, tgt=None, cap="", begun=(), src="", **o):
+    def done(self, row, spoken, lang, band, tgt=None, cap="", begun=(), src="", named="", **o):
         """A row's caption settled, or (no tgt) it failed: who made it and how (the page's jDone). cap, begun
-        and src: as keep has them."""
+        and src: as keep has them. named: who wrote it, where the page says so."""
         j, into = row.j, self.kept(row, lang, band)
         if into is not j:
             o["band"] = band                             # kept under its language
         elif tgt is not None:
             o["lang"] = lang
         if tgt:
-            self.keep(into, row, lang, tgt, cap, begun, src)
+            self.keep(into, row, lang, tgt, cap, begun, src, named)
         for k, v in o.items():
             if v is not None and v != "":
                 into[k] = v
         into["shown"] = shown = js.js_round(self.wall)
         w = sorted(t for t in spoken or () if t is not None)
-        if w:
-            j["spoke"], into["word_lag_ms"] = js.js_round(w[0]), js.js_round(shown - w[len(w) >> 1])
+        if w:                                            # early: [[when, how much of it was up]], for a caption that was begun (early.py)
+            up = next((at for at, n in o.get("early") or () if n >= len(js.unit_spans(tgt or "")) / 2), shown)
+            j["spoke"], into["word_lag_ms"] = js.js_round(w[0]), js.js_round(up - w[len(w) >> 1])
         self.touch(row)
 
     def revised(self, seq, text):
@@ -941,6 +970,11 @@ class Pipeline:
         self._seq += 1
         row = self.rows[self._seq] = self.add_row(seq=self._seq)
         return row
+
+    def live_row(self):
+        """The row of what is being said."""
+        self._live = self._live or self._open_row()
+        return self._live
 
     def _show_live(self, tail):
         if js.trim(self.words.text + tail):
@@ -1003,7 +1037,7 @@ class Pipeline:
         """A language's own stream has captioned some of what is being heard, or its caption is being
         checked: what that was is kept with it. With none, what was half said goes with its stream."""
         self._fill_replies()
-        if self._live is not None and (self._live.captioned() or self._live.upto is not None):
+        if self._live is not None and (self._live.captioned() or self._live.upto is not None or any(x.early.up for x in self.pumps())):
             self._cut("stop")
 
     def note_spoken(self, cap, lang):
@@ -1045,6 +1079,13 @@ class Pipeline:
             self.touch(row)
 
     # ---- a segment ---------------------------------------------------------------------------
+    def _ahead(self):
+        """Its words are final: the Model may begin on them (Router.ahead)."""
+        w, n, langs = self.words, len(self.words.text), self.cfg.langs
+        spoken = majority(w.word_langs(n))
+        into = next((x for x in langs if x != spoken), langs[0])         # of a pair, the other one
+        self.router.ahead(js.trim(w.text), w.said(n), w.span(n, self.tap), into, w.conf(n))
+
     def _commit(self):
         w, n, text = self.words, self.words.cut(self._xl_src), fillers.drop(js.trim(self._xl))
         self._xl, self._xl_src = "", None
@@ -1066,6 +1107,8 @@ class Pipeline:
             self._turn(src, [x for x in langs if x], "segment")   # Soniox translates both ways: the speaker, followed
         if self.cfg.targets_only and not held:
             held = self.gate.same_language(src, langs, self.cfg)
+        if src and not held:
+            held = self.gate.repeats(src, said, self.wall)
         if row:
             self._own_words(row, held)
         if held:
@@ -1076,7 +1119,7 @@ class Pipeline:
             lang = self._lang or self.cfg.langs[0]
             if self.placed and (lang not in self.cfg.langs or end is not None and end <= self.got.get(lang, -1) + NEAR):
                 pass                                     # not ticked any more, or its captions have these words already
-            elif self.cfg.router:
+            elif self.cfg.in_line():
                 self.router.commit(src, text, row, said, span, lang, conf, begun=begun)
             else:
                 self.show(text, row, said, lang, "soniox", src=src, begun=begun)
@@ -1103,19 +1146,20 @@ class Pipeline:
         fin = w.text
         pend = fin + wet.eligible(reason)
         heard = cut.Heard(w, wet.tail, self.tail_toks, wet.skip_chars, self.audio_ms)
-        n = self.cutter.cut(reason, pend, heard)
+        n, why = self.cutter.cut(reason, pend, heard), self.cutter.why
         if n > 0 and self._live is not None and self._live.upto:     # a language's own stream captioned so much of it already
             if NEAR < self._live.upto - heard.last() < AHEAD_MS and reason not in ("stop", "hardidle"):
                 return                                   # and is ahead of this one: the row's last words are about to be heard
             n = max(n, heard.upto(pend, self._live.upto + NEAR))
         # A unit holds one speaker's: what the next says in another language is a unit of its own, or it
         # goes where the first one's goes, and one language's readers never get it; or is held with a
-        # stranger's. And it goes as the next is heard: a sentence too short to go alone waited for the
-        # other's to end. (On the recorded services 23 of 7,761 units, an interpreter's line after the
-        # preacher's, are two with it. The comparison with the v2 page is without.)
+        # stranger's. And it goes as the next is heard: a word or two would wait for the other's sentence
+        # to end. (The comparison with the v2 page is without.)
         turn = cut.turn(pend, heard.letters(pend, len(pend)), self._going) if self.placed else 0
-        if turn:
+        if turn and js.letters(pend[:turn]) >= self.cutter.floor:
             n = min(n, turn) if n > 0 else turn
+        else:
+            turn = 0
         if n <= 0:
             return
         text = js.trim(pend[:n])
@@ -1123,7 +1167,7 @@ class Pipeline:
         langs, letters, ats = heard.langs(pend, n), heard.letters(pend, n), heard.places(pend, n)
         first, after = heard.first(-1), self._took(max((x for x in ats if x is not None), default=None))
         owed = pend[len(fin):n] if n > len(fin) else ""  # what of it was the tail's
-        del wet.words[:len(js.words(fin if owed else fin[:n]))]
+        del wet.words[:len(wet.pieces(fin if owed else fin[:n]))]
         w.take(min(n, len(fin)))                         # the cursor first: it is the whole defence against saying twice
         if not js.has_letter(text):
             if owed:
@@ -1144,14 +1188,14 @@ class Pipeline:
         self.segments += 1
         if owed:
             wet.book(owed, row.seq, fin)
-        algo = self.cutter.algo()
-        self.log("info", f"Soniox unit [{lang or '?'}] ({reason}{'' if algo == 'pace' else ' · rule ' + algo}, {js.length(text)}c"
+        self.log("info", f"Soniox unit [{lang or '?'}] ({reason}{' · ' + why if why else ''}, {js.length(text)}c"
                  + (f", {js.length(js.trim(owed))}c wet" if owed else "")
                  + f", held {'NaN' if held_ms is None else js.js_round(held_ms)}ms"
                  + (f", {js.js_round(tail_ms)}ms of it waiting for the pause" if tail_ms is not None and tail_ms >= 50 else "")
                  + f") · {js.clip(text, 50)}")
         on = self.mode == "speaking"
-        held = (self._tongues(letters, conf) or self.gate.same_language(text, langs, self.cfg)) if on else {"code": self.mode, "note": HELD[self.mode]}
+        held = (self._tongues(letters, conf) or self.gate.same_language(text, langs, self.cfg)
+                or self.gate.repeats(text, said, self.wall)) if on else {"code": self.mode, "note": HELD[self.mode]}
         self._own_words(row, held)
         if held:
             self._hold_row(row, held, text)
@@ -1160,12 +1204,13 @@ class Pipeline:
                             self.told(heard.starts(pend, n, js.word_spans))))
         if on:
             self._heard(langs)
+        self._end_early()                                # those begun that no translator was given
         left = js.trim(w.text + (wet.tail if self.wet_on() else ""))
         if not left:
             w.langs = []
         self._unit_at = now if left else 0              # what is left has waited since now
-        if left and (turn or reason == "size" and algo == "clf0") and self._depth < 6:
-            self._depth += 1                             # the next speaker's; and the classifier decides gap by gap: one burst can close two
+        if left and (turn or self.cutter.again(reason)) and self._depth < 6:
+            self._depth += 1                             # the next speaker's; and one burst can close two
             try:
                 self._cut(reason, keep_idle)
             finally:
@@ -1178,6 +1223,8 @@ class Pipeline:
             if self.target():
                 self._give(u, self.target())
         elif self.pump.fresh(u.text, u.said):
+            if u.src in self.lanes:
+                self.lanes[u.src].joins.over()           # who reads that language reads this as it was said: what comes after it does not go on from before
             for band, lang in enumerate(self.direction.targets(self.cfg)):
                 if lang not in self.sx and not self.cfg.none():   # its own stream makes its captions; "none": no translator
                     self._give(u, lang, band)
@@ -1190,6 +1237,36 @@ class Pipeline:
 
     def _pump(self, lang):
         return self.lane(lang).pump if self.cfg.several() else self.pump
+
+    # ---- a long one begins before its end (early.py) ---------------------------------------------
+    def begin_early(self):
+        """Something was heard, an answer came, or it is time: each translator into another language sees to its
+        caption of what is being said. Not where another speaker may have begun: the language is not that of the unit before."""
+        self.cancel("early")
+        heard = self._pending()
+        if (not self.cfg.early or not self.wet_on() or not self.listening or self.held or self.mode != "speaking"
+                or not js.has_letter(heard.full)):
+            return
+        lang = majority([t.lang for _, _, t in heard.segs[-8:]])
+        if not lang or lang != self._going or lang in VERB_LAST:
+            return
+        said = Said(heard)
+        waits = [x for x in (pump.early.look(said, target, band) for pump, target, band in self._translators(lang)) if x is not None]
+        if waits:
+            self.arm("early", max(10, min(waits)))
+
+    def _translators(self, spoken):
+        """[(translator, into what, its band)] for a unit in this language, as _queue gives it to them."""
+        if not self.cfg.several():
+            return [(self.pump, self.target(), None)] if self.target() not in ("", spoken) else []
+        return [(self._pump(x), x, band) for band, x in enumerate(self.direction.targets(self.cfg))
+                if x not in self.sx and not self.cfg.none() and x != spoken and self.got.get(x, 0.0) <= self.taken + NEAR]
+
+    def _end_early(self):
+        """What was being said is a unit now, or gone: a caption begun that nobody goes on with ends as it is."""
+        for pump in self.pumps():
+            pump.early.over()
+        self.cutter.floor = 0
 
     def _arm_idle(self):
         self._cancel_idle()
@@ -1217,7 +1294,7 @@ class Pipeline:
         self.cancel("wet")
         if not self.wet_on() or not js.trim(self.wet.tail):
             return
-        hold, wait = self.cutter.stop()["hold"], 0
+        hold, wait = self.cutter.stop().get("hold", 0), 0
         for _, heard in self.wet.words:
             wait = max(wait, hold - (self.now - heard))
         if wait > 0:
@@ -1229,7 +1306,7 @@ class Pipeline:
 
     def _turn(self, text, langs, reason):
         d, c = self.direction, self.cfg
-        turned = d.consider(text, langs, c, self.now, always=self.soniox_writes())
+        turned = d.consider(text, langs, c, self.now, always=self.soniox_cuts())
         if turned:
             self.log("info", f"direction → {c.name(d.src)} → {self._into()} (whole packet, {js.js_round(turned[0] * 100)}% of {turned[1]} tokens"
                      + (f", after {js.js_round(self._gap)}ms pause" if self._gap else "") + f" · {reason})")
@@ -1243,8 +1320,9 @@ class Pipeline:
         j, times = row.j, sorted(t for t in said or () if t is not None)
         band, by = self.band_of(lang, j.get("src_lang")), by or "Soniox"    # a band: it waited for its check as a third language was ticked
         into, shown = self.kept(row, lang, band), js.js_round(self.wall)    # the page's Math.round(epochNow())
+        alone = not into.get("tgt")
         if text:
-            self.keep(into, row, lang, text, f"s{self.caps + 1}", begun, src, by if self.cfg.router else "")
+            self.keep(into, row, lang, text, f"s{self.caps + 1}", begun, src, self.named(by))
         into.update(by=by, shown=shown, **({"why": why} if why else {}), **({"band": band} if into is not j else {"lang": lang} if lang else {}))
         if times:
             j["spoke"], into["word_lag_ms"] = js.js_round(times[0]), js.js_round(shown - times[len(times) >> 1])
@@ -1262,7 +1340,7 @@ class Pipeline:
         self.emit("shown", cap.id, said)
         self.segments += 1
         self.emit("reason", why)
-        self.log("info", ("Soniox" if why == "soniox" else "Router → " + why) + f" caption [{js.length(text)}c] {js.clip(text, 60)}")
+        self.wrote(cap, why, by, alone)
         if not band:
             self.emit("say", cap.id, text, lang, j.get("spoke"))
         self.joins.up(cap, src)
@@ -1304,7 +1382,11 @@ class Pipeline:
             self.touch(cap.row)
 
     def _all_joins(self):
-        return [self.joins, *(x.joins for x in self.sx.values())]
+        return [self.joins, *(x.joins for x in (*self.sx.values(), *self.lanes.values()))]
+
+    def still(self):
+        """No caption of the one line is on its way up."""
+        return self.router.idle() and self.pump.still()
 
     def _end_joins(self):
         """What comes next does not go on from the captions that are up."""
@@ -1379,18 +1461,22 @@ class Pipeline:
         """reach: where in the page's audio a language began that the streams opened now are for
         (Transcript._spoken): they hear it from there, so its first words are translated too."""
         c, was = self.cfg, self.cfg.but()
+        if any(x.early.up for x in self.pumps()) and any(getattr(c, k, None) != v for k, v in changes.items()):
+            self._cut("hardidle")                        # a caption that is begun is finished by those who began it
         lines = self._give_over(c.but(**changes), reach) if self.placed else ()
         c.set(**changes)
+        if was.model != c.model and self.answers.well(was.model):
+            self.emit("trouble", was.model, "", "")      # nobody asks it any more
         if "langs" in changes:
             self.direction.set_langs(was.langs, c)
             if self.placed:
                 self.gate.ticked.update(was.langs)
         for router in lines:
             router.flush()                               # in the bands as they are now
-        if not c.router:
-            self._end_joins()
-        elif not c.by_segments():
-            self.joins.over()                            # each language has its own from here on
+        apart = c.several() and not c.two_way()          # each language has its marks to itself, or one line has them all
+        for joins in self._all_joins():
+            if not c.marks() or (joins is self.joins) == apart:
+                joins.over()
         self._sync_sx()
         if self.placed:
             self._take_over(was)
@@ -1403,7 +1489,7 @@ class Pipeline:
         """Who makes a language's captions with these settings, or "": nobody."""
         if lang not in c.langs:
             return ""
-        if not c.soniox_writes():
+        if not c.soniox_cuts():
             return "model"
         if not c.several() or c.two_way():
             return "segments"
@@ -1421,7 +1507,7 @@ class Pipeline:
         gone = [x for x in c.langs if x not in new.langs]
         for router, langs in [(self.router, c.langs)] + [(x.router, [x.lang]) for x in self.sx.values()]:
             router.drop(gone)
-            if not new.router or any(self._maker(c, x) != self._maker(new, x) for x in langs if x not in gone):
+            if not new.in_line() or any(self._maker(c, x) != self._maker(new, x) for x in langs if x not in gone):
                 lines.append(router)
         for pump in self.pumps():
             for lang in pump.langs():
@@ -1456,7 +1542,7 @@ class Pipeline:
     def _take_over(self, was):
         """The settings were `was`: those who make the captions now begin."""
         c = self.cfg
-        if (c.langs == was.langs and c.soniox_writes() == was.soniox_writes()
+        if (c.langs == was.langs and c.soniox_cuts() == was.soniox_cuts()
                 and c.own_streams() == was.own_streams() and c.by_segments() == was.by_segments()):
             return
         live = self.listening and not self.held
@@ -1548,6 +1634,9 @@ class Pipeline:
 
     def _wipe(self):
         self._forget_joins()                             # a mark they owe is put first, for the record
+        for pump in self.pumps():
+            pump.early.forget()                          # what was begun is off it: the rest comes whole
+        self.cutter.floor = 0
         self.dead = self.caps                            # what is in flight stays off it too
         self.router.clear()
         for x in self.sx.values():

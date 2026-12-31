@@ -146,10 +146,10 @@ One that a phone asked for is for the phones alone. A language taken away and pu
 - **The Decision Router** uses the same streams and sends doubtful captions to the Model, in
   their language; it checks each language's lines. A language Soniox does not write keeps its
   translator lane.
-- Under **none, fast** and the Router the **Pace** is greyed out, as with one or two languages: Soniox's
-  segments set the captions, and each stream cuts its own. With a language Soniox does not write it
-  is used for that one alone. All the streams agree on when each word was said, so Áron knows which
-  words a caption was made of (`aron/pipeline/packets.py`).
+- With **Pace** on **Soniox** the Model writes every caption, from the same streams. Under **none, fast** and
+  the Router Pace is greyed out, for it is always Soniox there. Each stream cuts its own. A language Soniox
+  does not write is cut as **Pronto** has it, or as the other Pace you choose. All the streams agree on when
+  each word was said, so Áron knows which words a caption was made of (`aron/pipeline/packets.py`).
 
 **Any of this may change in the middle of a service,** and of a sentence: a language added or taken
 away, the Model, the Decision Router, the input, another window taking over.
@@ -240,19 +240,37 @@ result, and the latency cost is made explicit (a knob, a default, a comment)
 rather than silently spent:
 
 - The **sentence assembler** (`aron/pipeline/cut.py`, the `Cutter`) decides where Soniox's
-  running transcript is cut into packets for the translator. It prefers a whole
-  sentence; failing that, a clause mark the speaker actually paused after; and a
-  run-on that Soniox never punctuates is cut anyway at a word count. The **Pace**
-  bar is the operator's lever on this trade, and as of v2.11.0 **it is the
-  parser**: a small classifier scores every word gap, and each Pace stop is the
-  word range it cuts within — **Pronto** (~3–7 words a piece), **Moderato**
-  (7–10, the default), **Lento** (10–14), plus a far-left **Soniox** stop that
-  cuts on Soniox's punctuation alone for a speaker it punctuates well. Each stop
-  also sets Soniox's own endpoint silence. (The old experimental Cut rule menu
-  is gone — the classifier cut is now the only rule; without its weights the
-  assembler falls back to the punctuation rule. The removed candidates remain
-  replayable in the lab harness.) What each number measures, and how it was set:
-  `validation/PARAMETERS.md`. The translator is told packets arrive mid-thought
+  running transcript is cut into packets for the translator. It goes by Soniox's full stops
+  and commas, the moment they are there: a full stop ends a packet of three words or more, a
+  comma one that is long enough. Where neither comes, a number of words ends it, after the
+  longest of them, for short words lean on what follows and long ones land. That holds in
+  every language and script, so apart from a few words no sentence ends on, titles and initials
+  ("Dr. King", "C. S. Lewis"), nothing is known of a language there. The **Pace** bar is the
+  operator's lever: **Pronto** cuts at a comma from 3 words on, **Moderato** from 7, **Lento** from
+  10, and without a mark at 18 words, Lento at 24. (Until 2026-12-30 a small classifier scored
+  every gap between two words. It had learned Romanian and English.) The first stop,
+  **Soniox**, is the default, and leaves the cutting to Soniox: the Model writes the pieces
+  Soniox translates in, about six words each. They come sooner. Over four hours of preaching,
+  with Terra fast, half the words had their caption within 2.0 s and 9 in 10 within 3.4, against
+  2.4 and 4.7 s at Pronto. More of them end in mid-sentence, which a Model that also sets the
+  mark before its line joins up again ([Sol 6.2, Terra](#catching-mis-hears--the-decision-router-and-extra-ears-optional)).
+  What each number measures, and how it was set: `validation/PARAMETERS.md`.
+- **Early start** (`aron/pipeline/early.py`) is a safety net under those three, for the sentences that
+  go on and on. A caption of 18 words has to wait for the 18th before anyone can read the first. So
+  once a word has waited 5.5 s, the Model writes the caption of what has been said so far, and all
+  of it but the last word goes up, never ending on a short word. When the sentence has ended the
+  Model writes the rest. It stays one caption, one row and one clip of the voice, and nothing people
+  have read is changed. In ten minutes of preaching people waited more than seven seconds for a
+  caption 12 times at Pronto, 15 at Moderato and 20 at Lento; with it, it is less than once. It
+  touches 7 of 100 captions at Pronto, 12 at Moderato and 17 at Lento. Such a sentence has to go on
+  from where it was begun, so at Pronto about 4 of 100 passages read a little worse for it, and 2
+  better. With Terra fast it costs 20 to 35 cents more an hour, for each language it writes. It does
+  nothing where the verb comes last (German, Hungarian, Turkish, Korean, Japanese, Hindi and
+  others), nor with a Model that cannot go on from what is on the screen: it takes Terra, Sol,
+  Sonnet 5.5, Haiku 4.5, or Gemini 3.6 or 3.8 Flash. ProPresenter and YouTube get a caption when it
+  is whole. `CT_EARLY_START=off` in `.env` turns it off. How it was measured:
+  `validation/results/2026-12-30-long-captions/`.
+- The translator is told packets arrive mid-thought
   and stitches them (a caption that starts lower-case also drops the previous
   caption's full stop).
 - Captions always keep the **full** translation; only the optional spoken-audio
@@ -317,21 +335,58 @@ cuss word — for a closer look, keeping Soniox's own reading for the rest. Each
 caption carries a small **router chip** and a who-translated label so the
 operator can see what happened, and the check's own latency shows in the tooltip of
 **OpenAI**'s chip at the top and in the Diagnostics waterfall. Soniox's own segments set the captions
-while it is on, so Pace is not used. The offensive-words check is narrowed to actual
+while it is on, so Pace is always **Soniox**. The offensive-words check is narrowed to actual
 swearing — Bible and preaching language passes (on a whole sermon it sent on
 ~16% of segments, down from ~24% when it flagged anything sensitive). The whole
 check runs under one deadline (`CT_ROUTER_TIMEOUT_MS`, default 1200 ms); past
 it, Soniox's text stands. `CT_ROUTER_MODEL` can pin the checker to a model other
 than the caption's.
 
+**Or the Model writes every line.** With the Router off and **Pace** on **Soniox**, nobody is asked first: Soniox
+still cuts, and the Model writes each piece, with the mark before it. It begins as soon as the words are final, and
+does not wait for Soniox's own translation of them. It reads better and costs more. Of 120
+passages read blind, with Terra both times, 49 were better this way, 21 with the Router, 50 as good. On ten
+recordings it set 69 marks wrong of 1,884, the Router's way 90. An hour of a service costs about $1.36 with
+Terra fast against $0.87 ($0.68 against $0.53 on the standard tier), and a caption comes 0.1 s later: the Model
+takes longer than Luna's check (`validation/results/2026-12-28-every-line/`).
+
+**Which to choose.** 200 passages of ten recordings, as each way captioned them, read blind by language models
+(`validation/results/2026-12-31-router-and-paces/`):
+
+| | from a word said to its caption, half / 9 in 10 | passages without a fault |
+|---|---|---|
+| Decision Router, `gpt-6.1-terra` | 2.1 / 3.7 s | 65% |
+| Pace on Soniox, `gpt-6.1-terra` | 2.3 / 3.9 s | 79% |
+| **Pace on Soniox, `gpt-6.2-sol`** | 2.1 / 3.7 s | 88% |
+| Pronto, `gpt-6.1-terra` | 2.9 / 5.2 s | 84% |
+| Moderato, `gpt-6.1-terra` | 3.2 / 5.4 s | 88% |
+| Lento, `gpt-6.1-terra` | 3.4 / 5.8 s | 90% |
+
+All on the standard tier. `gpt-6.2-sol` costs what `gpt-6.1-terra-fast` does, and is about as quick. The wrong meaning is
+rare everywhere, 1 or 2 passages in 100: what differs is how it reads.
+
+**When the Model is late.** No line hangs on one request, with the Router or without it, at any Pace. Now and
+then OpenAI leaves a single request waiting: 7 of 500 took over 1.4 s, while the connection was well and the next
+one as quick as ever. So a line that takes twice as long as usual, about a second with Terra fast, is asked for
+again over another connection. A second later another company's model is asked, and at once where the Model
+fails, refuses or leaves the line untranslated. The first good answer goes up. After two such lines in a row both
+are asked at the same moment, until the Model answers in time again, and the light beside Áron's name says so.
+Soniox's own text goes up only where nobody has answered after about three seconds. With **Pronto**, **Moderato**
+or **Lento**, and in a language Soniox does not write, it has no text for the line. There a line that nobody has
+answered after about six seconds is left out, and the captions go on; and an untranslated one is told by its words:
+while an answer only repeats what was said, nobody sees or hears it. (Terra does that about three times an hour. If
+the second model leaves the words alone too, they are names, and go up.) Who steps in is named under the Model (**Backup**): `claude-haiku-4-5` with an Anthropic key, else
+Grok, else Flash-Lite, else another of OpenAI's. `CT_BACKUP_MODEL` in `.env` names another, or `off`. The session
+record says which lines were late, and why.
+
 **The mark between two captions.** Soniox ends a sentence wherever the preacher pauses, so one is
-often cut in two: "Let us do this. With all our hearts,". Whether a full stop is right, only the next
-words tell. So with the Decision Router on, `gpt-6-luna` also looks at the mark before each new line.
-Where she doubts the line or that mark, the **Model** writes both in one call, and they go up together: a
-comma, no mark, or it stays. On the projector, a caption's last mark is not shown before the next words
-come, or for six seconds (three for a question mark), so what has been read almost never changes: about
-three times an hour, after a longer pause. A quotation
-that Soniox closed at a pause ends where the quoted words end. The website, the transcript and what the
+often cut in two: "Let us do this. With all our hearts,". Whether a full stop is right, or whether a
+quotation is over, only the next words tell. So with the Decision Router on, `gpt-6-luna` also looks at the
+mark before each new line. Where she doubts the line or that mark, the **Model** writes both in one call, and
+they go up together: a comma, no mark, or it stays. With the Router off every line is written so, at every
+**Pace**. On the projector, a caption's last mark is not shown before the next words come, or for six seconds
+(three for a question mark), so what has been read almost never changes: about three times an hour, after a
+longer pause. A quotation that Soniox closed at a pause ends where the quoted words end. The website, the transcript and what the
 translator is told was said get the same marks; the voice says the clip as it was, and ProPresenter keeps
 the text it was sent. It works in every language Soniox writes, with that language's own marks
 («…», 。, ।, ؟), except Thai, which is written without full stops.
@@ -376,7 +431,7 @@ The **≈ $** at the top is this server run's estimated spend across
 every API, at the list prices in `config/prices.json` (hover for the
 breakdown). Token counts are the providers' own; audio and characters are what
 was sent. Rough hourly costs: Soniox speech-to-text $0.12, Soniox voice $0.70,
-a cached `gpt-6-sol` (fast) caption ~$0.002, ears $0.39–1.02 each. Prompt
+a cached `gpt-6-sol` (fast) caption ~$0.002, ears $0.22–1.02 each. Prompt
 caching is on for every translator (Diagnostics shows it for the last caption, and how
 often it was hit).
 
@@ -458,6 +513,21 @@ its stream at its five-hour limit with nothing captioned for an hour.
 
 The page says a few words about each setting: what it gains, what it costs, or when to use it. This is the rest.
 
+**About this service** (the first button at the top right)
+
+- **What to write:** what the service is, and the names you expect: whom a vigil or a wedding is for, what the family
+  calls her, the pastor, the musicians. Write names with their capitals. 500 characters, on as many lines as you like.
+- **What it does:** Soniox gets the words, and the names in them to listen for. The Decision Router's checks and the
+  Model, or its backup, are told what the service is. On a vigil on 27 December 2026 that put 17 to 19 of 45 wrong captions
+  right; without it 7. The longer note did best: a pet name that is written down is heard. An ordinary Sunday gains less,
+  and a note left over from another service did no harm.
+- **What it does not do:** say how captions are written. It ranks below every rule of the prompt, so "use capital letters"
+  or "leave the names out" in it is passed over. People and books of the Bible keep their own names, whoever else bears one.
+- It is kept with the settings until you change it, and written into the session record. Changed in the middle of a
+  service, it counts from the next pause. With **none, fast** only Soniox is told.
+- `scripts/about_note.py` has the wording each of them is given. For a new model run
+  `validation/scripts/about_orders.py`, which tries to give it orders that way.
+
 **Mic**
 
 - **Gain** boosts a quiet input before anything listens to it. Raise it if the level bar barely moves.
@@ -465,8 +535,10 @@ The page says a few words about each setting: what it gains, what it costs, or w
   yours until you tap **Auto**. Under it, **Talk over music**: *Tight* mutes for any music; *Loose* keeps the
   Mic on for someone talking over soft music, and still mutes for songs and for music with drums. *Loose* has
   learnt from one church's services so far.
-- **Gate prayer** mutes the Mic while many voices pray aloud at once. It is measured from the sound itself,
-  and was tuned on one service so far.
+- **Gate prayer** mutes the Mic while many voices pray aloud at once, however quiet they are in the feed. It is
+  measured from the sound itself. It takes about eight seconds to be sure, so the first words of a prayer still
+  get through, and it lets go as the next speaker begins. A prayer everyone says together, the same words at the
+  same time, is muted too. It was checked on 20 services of one church.
 - **Keyboard shortcuts** are off, because Áron shares its keyboard with whatever else runs the service: a KVM
   switch, a presenter remote, a control deck. On, Space starts and stops listening, 1 puts the Mic on, 2 mutes
   it, 3 hands it back to Auto, W clears the wall, H downloads the transcript and A the spoken audio. Esc closes
@@ -478,9 +550,15 @@ The page says a few words about each setting: what it gains, what it costs, or w
   try, and then there is a menu.
 - **Spoken language:** Soniox finds out by itself which of its 60 languages is being spoken. The languages on
   the page, two or more, are its hints.
-- **Pace** is how many words go into a caption: *Pronto* about 3–7, *Moderato* 7–10, *Lento* 10–14. Fewer reach
-  the wall sooner; more give the translator context. Under the Decision Router and **none, fast**, Soniox's own
-  segments set it instead, except for a language Soniox does not write.
+- **Pace** is who cuts what is said into captions, and so how many words go into one. *Soniox* takes the pieces
+  it translates in, about six words: the quickest, and best with a Model that joins them up (Sol 6.2, Terra).
+  *Pronto* (6 words, 9 in 10 captions up to 13), *Moderato* (8, up to 14) and *Lento* (10, up to 16) cut at the full
+  stops and commas Soniox hears: later on the wall, with more context for the translator. There a sentence that is still
+  going after about six seconds begins to show before it has ended (Early start, above). Under the Decision Router and
+  **none, fast** it is always Soniox. A language Soniox does not write is cut at one of the other three. The figures are
+  the seconds from the microphone to the caption, for half of the words and for 9 in 10 (p50 / p90): four hours of
+  preaching, with Terra fast. Under the Router and **none, fast** Soniox's is theirs. Typing a caption out on the
+  projector adds about half a second, at 8 words a second.
 - **Extra ears** listen beside Soniox, to catch misheard words. Each needs a key of its own and, once ticked, is
   billed for the whole service ([more](#catching-mis-hears--the-decision-router-and-extra-ears-optional)).
 
@@ -504,7 +582,10 @@ The prices are in `config/prices.json`.
 - **Decision Router:** `gpt-6-luna` checks each line and only the doubtful ones go to the Model, so most
   captions come at Soniox's speed and cost. Sol and Terra also mend the punctuation between two captions
   ([which models do](#catching-mis-hears--the-decision-router-and-extra-ears-optional)). A language Soniox
-  does not write goes to the Model line by line, all of it.
+  does not write goes to the Model line by line, all of it. Off, with **Pace** on **Soniox**, every line does.
+- **Backup** is who writes a line that the Model is late with, or fails. Áron picks it by the keys there are;
+  `CT_BACKUP_MODEL` in `.env` names another
+  ([more](#catching-mis-hears--the-decision-router-and-extra-ears-optional)).
 
 **Voice**
 
@@ -640,7 +721,8 @@ page that opens from disk and shows:
   (tagged *sent* where the translator was given that reading), the caption,
   and its tags: who translated it (Soniox or the model id), why the Decision Router
   sent it on (translation / misheard / sensitive / the mark or the quotation before it) with its
-  scores and check time, Soniox's own English when a model replaced it, what became of the mark
+  scores and check time, Soniox's own English when a model replaced it, whether the Model was late with
+  the line or failed it, and who wrote it then, what became of the mark
   before it (and the text as it first went up), the voice tag the translator
   added, a hand edit (time and the text before), errors, and the timings:
   spoken → shown, sealed → shown, translator time. Filters show only the
@@ -1146,6 +1228,8 @@ Earlier measurements: `validation/results/2026-11-09-verse-detector/`.
   phrasing that general knowledge wouldn't already cover. The idioms section
   is empty since 2026-10-19: the current translators know the mined idioms
   unaided, and the Router sends a word-for-word idiom to the translator.
+  In the downloaded program these files are sealed. The names of a service go in
+  **About this service** ([above](#settings-in-detail)), which is there in both.
 
 (Hallucinated modern profanity is handled by the translation prompt itself —
 it treats out-of-place expletives as STT mis-hears — while legitimate graphic
@@ -1216,8 +1300,8 @@ but a conscious decision.
 - [x] A no-model mode that shows only final text, as fast as Soniox segments it
       (**none, fast**).
 - [x] A cut rule that beats fixed word counts without losing clean cuts in a
-      real service — the Pace bar is now the classifier parser, each stop a word
-      range (`validation/results/2026-10-10-pace-words/`, research in
+      real service: Soniox's own full stops and commas, in every language
+      (`validation/results/2026-12-30-long-captions/`; the classifier before it,
       `validation/HANDOFF-cut-rule.md`).
 - [ ] Soundboard/SDI line-in instead of laptop mic (device picker already
       supports it).

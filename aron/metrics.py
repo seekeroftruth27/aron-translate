@@ -44,11 +44,13 @@ class PromptCache:
 
     def __init__(self):
         self.window = deque(maxlen=WINDOW)
-        self.n, self.model, self.last = 0, None, None
+        self.n, self.model, self.last, self.misses = 0, None, None, 0
 
     def observe(self, cache, model):
         state = cache.get("state") if cache else None
-        repeated = self.model == model and self.last and self.last.get("state") == "off"
+        # Two are normal as a service begins: its first line, and the first with the mark before it, whose prompt is another.
+        self.misses = (self.misses if self.model == model else 0) + 1 if state == "off" else 0
+        repeated = self.misses > 2
         self.model, self.last = model, cache
         self.window.append(state)
         self.n += 1
@@ -86,22 +88,31 @@ class Metrics:
             self.stages[name].append(delay)
 
     def caption(self, c):
-        if c.get("band") or c["kind"] != "final" or not c.get("said"):
+        """A caption of the first language; early: its beginning (aron/pipeline/early.py), whose words are ready from then on."""
+        if c.get("band") or c["kind"] not in ("early", "final"):
             return
-        times = [x for x in c["said"] if valid(x)]
         m, now = len(c["text"].split()), self.clock.wall_ms()
+        if c["kind"] == "early":
+            self._entry(c["cap"], now)["early"].append((now, m))
+            return
+        times = [x for x in c.get("said") or () if valid(x)]
         if not m or not times:
             return
         ink = self._entry(c["cap"], now)
         ink.update(times=times, m=m, ready=now)
-        for t in times:
-            self.words["w_ready"].add(now, now-t)
+        for j, t in enumerate(times):
+            self.words["w_ready"].add(now, self._ready(ink, j, now)-t)
         self._score(ink, now)
+
+    @staticmethod
+    def _ready(ink, j, at):
+        """When the j-th word said was ready: with the beginning it was in, or with the caption."""
+        return next((t for t, n in ink["early"] if (j+.5) * ink["m"] / len(ink["times"]) < n), at)
 
     def _entry(self, cap, now):
         if len(self.pending) >= 500 and cap not in self.pending:
             self.pending.pop(next(iter(self.pending)))
-        return self.pending.setdefault(cap, dict(born=now, drawn={}, scored=set()))
+        return self.pending.setdefault(cap, dict(born=now, drawn={}, scored=set(), early=[]))
 
     def arrived(self, data):
         ink = self.pending.get(data.get("cap")) if isinstance(data.get("cap"), str) else None
@@ -109,8 +120,8 @@ class Metrics:
         if not ink or "times" not in ink or "landed" in ink or not valid(at) or abs(now-at) > EXPIRE_MS:
             return
         ink["landed"] = at
-        for t in ink["times"]:
-            self.words["w_cap"].add(now, at-t)
+        for j, t in enumerate(ink["times"]):
+            self.words["w_cap"].add(now, self._ready(ink, j, at)-t)
         self._score(ink, now)
 
     def reveal(self, at, segs):

@@ -129,6 +129,7 @@ import sys
 import threading
 import time
 
+import early_note
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
 from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, before_line, anchored_turn,
@@ -632,7 +633,7 @@ def cache_stats():
 
 
 def _build_payload(text, history, model, target_lang, temperature,
-                   draft=None, pair=None, expressive=False, audio=None):
+                   draft=None, pair=None, expressive=False, audio=None, about=""):
     """Gemini generateContent payload with the shared system prompt and the same
     tagged rolling history translate_claude replays.
 
@@ -652,7 +653,7 @@ def _build_payload(text, history, model, target_lang, temperature,
                                          "data": base64.b64encode(audio).decode("ascii")}})
     contents.append({"role": "user", "parts": parts})
     return {
-        "system_instruction": {"parts": [{"text": system_prompt_for(pair, expressive, before=bool(before_line(draft)))}]},
+        "system_instruction": {"parts": [{"text": system_prompt_for(pair, expressive, before=bool(before_line(draft)), about=about, early=bool(early_note.of(draft)))}]},
         "contents": contents,
         "generationConfig": {
             "temperature": temperature,
@@ -788,7 +789,7 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
-                     draft: str = None, pair=None, expressive=False, audio=None):
+                     draft: str = None, pair=None, expressive=False, audio=None, about=""):
     """Like translate(), but yields the response text incrementally (SSE
     stream) -- same contract as translate_claude.translate_stream(): raw model
     output only, no meta-suppression (the caller does that on the full text).
@@ -796,7 +797,7 @@ def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
     base model, not the option id."""
     import requests
     r = _post(_build_payload(text, history, model, target_lang, temperature,
-                             draft, pair, expressive, audio), model, stream=True)
+                             draft, pair, expressive, audio, about), model, stream=True)
     finish = None
     usage = None
     try:

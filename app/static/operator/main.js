@@ -24,6 +24,7 @@ import * as attendant from './attendant.js';
 import * as caps from './caps.js';
 import * as devices from './devices.js';
 import * as settings from './settings.js';
+import * as about from './about.js';
 import * as listen from './listen.js';
 import * as sound from './sound.js';
 import * as speaker from './speaker.js';
@@ -32,7 +33,7 @@ import * as outputs from './outputs.js';
 import * as health from './health.js';
 
 window.aron={dom, chan, voice, status, rows, transcript, diag, latency, record, recording, layout, languages, lanes, places, mic,
-             lights, attendant, caps, devices, settings, listen, sound, speaker, player, outputs, health};
+             lights, attendant, caps, devices, settings, about, listen, sound, speaker, player, outputs, health};
 
 dom.$('helpBtn').addEventListener('click',()=>window.open('/help','_blank','noopener'));
 

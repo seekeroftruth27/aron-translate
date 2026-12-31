@@ -38,6 +38,8 @@ import threading
 import time
 import unicodedata
 
+import about_note
+import early_note
 import languages
 import outbound
 
@@ -304,17 +306,20 @@ class MarkBefore:
 
 
 def chat_turns(tag, text, draft=None):
-    """The chat messages that close a request: the user turn, and for a line of the
-    Router's a system message before it with the clue (see above), and one about the
-    mark that belongs before the line."""
-    if isinstance(draft, dict) and (draft.get("en") or "").strip():
-        rule = FLAGGED_RULE.format(en=draft["en"].strip(),
-                                   why=FLAGGED_WHY.get(draft.get("why"), FLAGGED_WHY["translation"]))
-        before = before_line(draft)
-        return [{"role": "system", "content": CLUE_NOTE_HEAD + rule},
-                *([{"role": "system", "content": mark_note(before, tag)}] if before else []),
-                {"role": "user", "content": f"{tag} {text}"}]
-    return [{"role": "user", "content": anchored_turn(tag, text, draft)}]
+    """The chat messages that close a request: the user turn, and before it, each a
+    system message, the clue to a line of the Router's (see above), the note about
+    the mark that belongs before the line, and the one about a caption that is begun
+    before its sentence has ended (early_note.py)."""
+    if not isinstance(draft, dict):
+        return [{"role": "user", "content": anchored_turn(tag, text, draft)}]
+    notes, en, before = [], (draft.get("en") or "").strip(), before_line(draft)
+    if early_note.of(draft):
+        notes.append(early_note.note(early_note.of(draft)))
+    if en:
+        notes.append(CLUE_NOTE_HEAD + FLAGGED_RULE.format(en=en, why=FLAGGED_WHY.get(draft.get("why"), FLAGGED_WHY["translation"])))
+    if before:
+        notes.append(mark_note(before, tag))
+    return [*({"role": "system", "content": x} for x in notes), {"role": "user", "content": f"{tag} {text}"}]
 
 
 def anchored_turn(tag, text, draft=None):
@@ -323,8 +328,8 @@ def anchored_turn(tag, text, draft=None):
     so the prompt cannot drift between them. A dict draft {"en", "why"} is the
     Router's flagged clue (FLAGGED_RULE) instead; the note about the mark before
     the line stands in front of it."""
-    before = before_line(draft)
-    turn = (mark_note(before, tag) + "\n\n" if before else "") + f"{tag} {text}"
+    before, early = before_line(draft), early_note.of(draft)
+    turn = (mark_note(before, tag) + "\n\n" if before else "") + (early_note.note(early) + "\n\n" if early else "") + f"{tag} {text}"
     if isinstance(draft, dict):
         en = (draft.get("en") or "").strip()
         if en:
@@ -658,9 +663,10 @@ class CaptionMarkFilter:
 
 
 def build_system_prompt(prompt_file=PROMPT_FILE, glossary_file=GLOSSARY_FILE,
-                        pair=None, expressive=False):
+                        pair=None, expressive=False, about=""):
     """Editable prompt + injected name/idiom glossary -> system prompt.
-    `expressive` appends VOICE_TAG_NOTE (the Expression box)."""
+    `expressive` appends VOICE_TAG_NOTE (the Expression box). `about`: what the
+    church says of this service (about_note.py)."""
     if os.path.exists(prompt_file):
         with open(prompt_file, encoding="utf-8") as f:
             prompt = f.read()
@@ -702,6 +708,15 @@ def build_system_prompt(prompt_file=PROMPT_FILE, glossary_file=GLOSSARY_FILE,
     note = pair_note(pair)
     prompt = prompt.replace("{pair}", note) if note \
         else re.sub(r"\{pair\}\n{0,2}", "", prompt)
+    # The same for what the church says of the service. In the middle: at the very end
+    # gpt-6.1-terra left 6 of 72 lines untranslated for it, here none (2026-12-29). A
+    # prompt of a church's own that has no {about} gets it after its first paragraph.
+    said = about_note.paragraph(about)
+    if said and "{about}" not in prompt:
+        head, gap, rest = prompt.partition("\n\n")
+        prompt = head + "\n\n{about}" + gap + rest
+    prompt = prompt.replace("{about}", said) if said \
+        else re.sub(r"\{about\}\n{0,2}", "", prompt)
     prompt = prompt.replace("{divine}", divine_note())
     prompt = prompt.replace("{glossary}", glossary).replace("{idioms}", idioms).strip()
     return prompt + "\n\n" + VOICE_TAG_NOTE if expressive else prompt
@@ -1061,30 +1076,33 @@ def clue_tail(text, src, clue):
 SYSTEM_PROMPT = build_system_prompt()
 
 
-@functools.lru_cache(maxsize=16)
-def system_prompt_for(pair=None, expressive=False, marked=False, before=False):
+@functools.lru_cache(maxsize=32)
+def system_prompt_for(pair=None, expressive=False, marked=False, before=False, about="", early=False):
     """marked: the model is to open its caption with CAPTION_MARK. before: with the mark that belongs
-    before it (MARK_RULE)."""
-    base = _system_prompt_for(pair, expressive)
+    before it (MARK_RULE). about: what the church says of this service. early: a caption that is begun
+    before its sentence has ended (early_note.py)."""
+    base = _system_prompt_for(pair, expressive, about)
     if before:
         base = base.replace(_ONLY, _ONLY_MARKED, 1)
         base = _STITCH.sub(lambda m: MARK_RULE, base, count=1) if _STITCH.search(base) else base + "\n\n" + MARK_RULE
+    if early:
+        base += "\n\n" + early_note.RULE
     return base + "\n\n" + caption_mark_note(expressive) if marked else base
 
 
-def _system_prompt_for(pair=None, expressive=False):
-    """The system prompt for a session, memoized per language pair and
-    Expression setting.
+def _system_prompt_for(pair=None, expressive=False, about=""):
+    """The system prompt for a session, memoized per language pair,
+    Expression setting and note about the service.
 
-    Both are constant for a whole service, so this is a handful of distinct
+    All are constant for a whole service, so this is a handful of distinct
     strings at most -- and memoizing matters: the prompt is the CACHED PREFIX of
     every request, so rebuilding it per call would be pointless churn, and a
     prompt whose bytes wobbled between calls would miss the prompt cache
-    entirely. pair=None, expressive=False returns the module-level one-way
-    prompt unchanged."""
-    if not pair and not expressive:
+    entirely. pair=None, expressive=False and no note returns the module-level
+    one-way prompt unchanged."""
+    if not pair and not expressive and not about:
         return SYSTEM_PROMPT
-    return build_system_prompt(pair=pair, expressive=expressive)
+    return build_system_prompt(pair=pair, expressive=expressive, about=about)
 
 # Live captions can't wait on a wedged request (the SDK default timeout is
 # 10 minutes). Connect fails fast (network blips are the common case); read
@@ -1208,7 +1226,7 @@ def warm():
 
 
 def _build_request(text, history, model, temperature, target_lang, draft=None,
-                   pair=None, expressive=False):
+                   pair=None, expressive=False, about=""):
     """Shared setup for translate()/translate_stream(): the message list (with
     rolling history) + the request kwargs (system prompt, thinking/effort
     for Sonnet 5, sampling params where accepted). Split out so the streaming
@@ -1236,7 +1254,8 @@ def _build_request(text, history, model, temperature, target_lang, draft=None,
     # price. The Translation panel's cache light exists to make that visible:
     # see last_cache_stats() above.
     system = [{"type": "text",
-               "text": system_prompt_for(pair, expressive, marked=model in THINKING_MODELS, before=bool(before_line(draft))),
+               "text": system_prompt_for(pair, expressive, marked=model in THINKING_MODELS, before=bool(before_line(draft)), about=about,
+                                         early=bool(early_note.of(draft))),
                "cache_control": {"type": "ephemeral"}}]
     kwargs = dict(model=FAST_MODELS.get(model, model), max_tokens=max_tokens,
                   system=system, messages=messages)
@@ -1298,7 +1317,7 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
-                     draft: str = None, pair=None, expressive=False):
+                     draft: str = None, pair=None, expressive=False, about=""):
     """Like translate(), but yields the response text incrementally (as Claude
     generates it) instead of returning the complete string at once -- lets the
     caller start showing/using partial output (live captions, per-sentence TTS)
@@ -1310,7 +1329,7 @@ def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
     `expressive` is set, a leading voice tag for VoiceTagFilter to take off."""
     import anthropic
     client, kwargs = _build_request(text, history, model, temperature, target_lang,
-                                    draft, pair, expressive)
+                                    draft, pair, expressive, about)
     api = client.beta.messages if "betas" in kwargs else client.messages
     mark = CaptionMarkFilter() if model in THINKING_MODELS else None
     try:

@@ -76,6 +76,8 @@ CAPS_MAX = 2 ** 53 - 1              # the page counts its captions from the time
 LEADING = re.compile(r"^[\s.,;:!?…。，、！？؟،।]+")            # the end of the words before, at the front of these
 INK_KEEP = 50                      # a translator's batches, their words' times, until their captions
 ACCOUNT = re.compile("api key|exhausted", re.I)          # Soniox's words for a key, or an account, it refuses
+CALLS_MAX = 200                    # requests out at once: one let go keeps its thread until its provider says a word, 25 s at most. With
+                                   # 32 threads, five languages and a silent provider its backup waited 11 s for one, and up to 29
 CAPS_KEEP = 500                              # captions whose language, and website, are remembered: a fix comes soon, an edit may not
 
 
@@ -91,8 +93,11 @@ def _page(e):
         return {**({"targets_only": True} if e.get("targets_only") else {}),
                 **({"shared_target": e["shared_target"]} if "shared_target" in e else {}),
                 **({"sx_targets": e["sx_targets"]} if "sx_targets" in e else {}),
+                **({"about": str(e["about"])} if "about" in e else {}),
                 "langs": [str(x) for x in e["langs"]][:MAX_LANGS], "model": str(e["model"]), "router": e["router"] is True,
+                "every": e.get("every") is True, "backups": {str(k): str(x) for k, x in (e.get("backups") or {}).items()},
                 "auto_flip": e["auto_flip"] is True, "min_chars": int(e["min_chars"]), "pace": int(e.get("pace", 2)),
+                "early": e.get("early") is True,
                 "ears": [str(x) for x in e["ears"]][:4]}
     except (KeyError, TypeError, ValueError, AttributeError):
         raise ValueError("engine") from None
@@ -135,13 +140,14 @@ def _advice(why):
 
 class Transcript:
     def __init__(self, engine, wall, record=None, voice=None, mic=None, providers=None, env=lambda: {},
-                 can_say=lambda params, lang: True, journal=None, log=print, run=None, models=None, health=None,
+                 can_say=lambda params, lang: True, journal=None, log=print, run=None, health=None,
                  phones=None, settings=None, metrics=None):
         """providers: {route, quote, translate}(body, dropped) -> the answer, or None for nothing;
         dropped is an Event set when it is no longer waited for. translate_stream(body, dropped):
-        a translator's answer, its lines one by one. history(body), history_fix(body). env(): the .env's
+        a translator's answer, its lines one by one, which it keeps for the next as well; what
+        translate said is kept as it was shown: history(body), history_fix(body). env(): the .env's
         part of the pipeline's Config. can_say(params, lang): the voice can say it. run(fn): where
-        a provider's call is made (a few threads of its own). models: the cut classifier's weights.
+        a provider's call is made (a few threads of its own).
         health: what this says is wrong goes there (aron/health.py). phones: the website's speech for
         a language the room's voice is not saying (aron/outputs/web.py PhoneSpeech), or None."""
         self.settings, self.metrics = settings, metrics
@@ -150,18 +156,18 @@ class Transcript:
         self._e, self._wall, self._record, self._voice, self._mic = engine, wall, record, voice, mic
         self._phones = phones
         self._providers, self._env, self._can_say, self._journal, self._log = providers or {}, env, can_say, journal, log
-        self._models, self._health = models, health
+        self._health = health
         # a translator's call holds a thread to the end of its voice, and five languages may each have
         # a check or two and a call out: with 8 threads the next waited up to 4 s (2026-12-15)
-        self._run = run or ThreadPoolExecutor(32, thread_name_prefix="transcript").submit
+        self._run = run or ThreadPoolExecutor(CALLS_MAX, thread_name_prefix="transcript").submit
         self._said_at, self._segs, self._checked = 0.0, 0, 0.0   # the last caption (or Start, or a hold let go)
         self._failed_at = collections.deque(maxlen=20)             # a translator's failures, when
         self.pipe, self.sid, self.client, self.src, self._conn = None, None, None, None, None
         self._last_src = None                                      # a listening page's last socket, gone: its next goes on from it
         self.listening, self.stopped = False, None
-        self._gen, self._calls, self._said = 0, {}, {}           # gen: which pipeline; its calls; caption -> (voice id, row)
+        self._gen, self._calls, self._said = 0, {}, {}           # gen: which pipeline; its calls -> (dropped?, the voice on it); caption -> (voice id, row)
         self._shown, self._ink = {}, {}                          # a final caption, told once its words' times are known; those times
-        self._spoke, self._voice_n = {}, 0                       # voice id -> (row n, sent, due)
+        self._spoke, self._voice_n = {}, 0                       # voice id -> [row n, sent, when, due, has it been heard]
         self._lag = {}                                           # output -> what its player has still to say (s)
         self.paces = {}                                          # output -> when its voice says each caption, and how fast
         self._out_of = collections.OrderedDict()                 # voice id -> its output
@@ -280,14 +286,14 @@ class Transcript:
         # its captions are numbered on from the last one's, however early this page was opened: a Clear
         # has wiped everything up to there
         caps = max(_int(e.get("caps"), 0, CAPS_MAX), self.pipe.caps if self.pipe is not None else 0)
-        for out in self._calls.values():
+        for out, _ in self._calls.values():
             out.set()                                    # what the last one still asked for goes nowhere: nor is it spoken
         self._gen += 1
         self.sid, self.client, self._calls, self._said, self._spoke, self._shown = session, client, {}, {}, {}, {}
         self._ink, self._announced, self._went = {}, set(), collections.OrderedDict()
         self._say_next, self._own, self._own_id = {}, {}, f"r{self._e.clock.wall_ms() // 1000}"
         self._view, self._live, self._held, self._cells = collections.OrderedDict(), None, {}, {}
-        self.pipe = Pipeline(Config(**cfg), str(e.get("home") or ""), caps, models=self._models)
+        self.pipe = Pipeline(Config(**cfg), str(e.get("home") or ""), caps)
         self.pipe.lines = [copy.deepcopy(r) for r in rows[:n]] + [{} for _ in range(n - len(rows))]
         if self.settings:
             first = max(record.get("cleared_rows", 0), len(rows) - 1000)
@@ -296,7 +302,7 @@ class Transcript:
         if self._journal:
             self._journal("pipe_new", {"gen": self._gen, "session": session, "cfg": cfg, "home": str(e.get("home") or ""),
                                        "caps": self.pipe.caps, "seq": self.pipe._seq, "lines": self.pipe.lines,
-                                       "weights": self._models is not None})     # whether it cut with the classifier
+                                       "cut": "marks"})     # its rule: before 2026-12-30 it was the v2 page's (validation/v2/v2_cut.py)
 
     def _catch_up(self, e):
         """Another socket in this session goes on from what the page has: the rows it decided
@@ -419,7 +425,7 @@ class Transcript:
             self._do("set", **change[0])                 # what is still coming in goes by the settings as they are
         if self.src is not None:
             self.src.shut()
-        for key in ("stream", "quiet"):
+        for key in ("stream", "quiet", "translator.model"):
             self._say_health(key)
 
     # ---- a session left running ----------------------------------------------------------------
@@ -667,13 +673,15 @@ class Transcript:
         c = {"cap": cap, "kind": kind, "text": text, "lang": lang, "n": n, **({"band": band} if band is not None else {})}
         went = self._gone_out(cap, lang)                 # with one language a partial and a fix do not say theirs
         aloud = None
-        if kind in ("partial", "final") or "on" not in went:         # a fix goes where its caption went
+        if kind in ("partial", "early", "final") or "on" not in went:        # a fix goes where its caption went
             went["on"], aloud = self._place(cap, went["lang"], band)
         if kind == "final":
-            if lane and self.pipe.cfg.router:
-                c["by"] = by                             # the Router chose who: the page names it
-            elif not lane and "route" in j and not mine:   # a translator's in a band is not the row's to name
-                c["by"] = j.get("by")
+            if not lane:
+                by = j.get("by")
+            if by and not mine and (self.pipe.named(by) or not lane and "route" in j):
+                c["by"] = by                             # who wrote it, where that is not always the same: the page names them
+            if not mine and cap in self.pipe.editable:
+                c["editable"] = True
             if mine:
                 c["editable"], c["voiced"] = cap in self.pipe.editable, cap in self._announced
             elif page.get("on") is True and self._voice is not None and aloud is not None and self._can_say(page.get("params") or {}, lang):
@@ -688,7 +696,9 @@ class Transcript:
                             **({"src": src} if src else {}), **({"t": t} if t else {}), "on": went["on"],
                             **({"band": band} if band is not None else {}),                      # the website's: a choice of languages
                             **({"web": True} if kind != "partial" and went["web"] else {})})     # a fix goes where its caption went
-        if kind == "partial":
+        if kind in ("partial", "early"):
+            if kind == "early" and self.metrics:
+                self.metrics.caption({**c, "band": 0 if self._first_lang(c) else 1})
             return                                       # the page shows a translation coming from transcript.draft
         if kind == "final":
             self._for_phones(c, cap, text, lang, mine)
@@ -702,16 +712,20 @@ class Transcript:
     def _tell_caption(self, c):
         """To the page. A row can have two captions in a language: what its cell reads then goes too,
         for a page opened since has the row's text and cannot tell them apart."""
-        band, on = c.get("band"), self._gone_out(c["cap"]).get("on")
-        first = self._first(on, band) if on is not None else not band
+        first = self._first_lang(c)
         if self.metrics:
             self.metrics.caption({**c, "band": 0 if first else 1})
-        if first == bool(band):
+        if first == bool(c.get("band")):
             c = {**c, "first": first}
         cell = self._cells.setdefault((c["n"], self._gone_out(c["cap"])["lang"]), {})
         cell[c["cap"]] = c["text"]
         self._e.hub.publish("transcript", "transcript.caption",
                             {**c, "cell": " ".join(filter(None, cell.values()))} if len(cell) > 1 else c)
+
+    def _first_lang(self, c):
+        """Is it the first language's, whose captions are timed?"""
+        band, on = c.get("band"), self._gone_out(c["cap"]).get("on")
+        return self._first(on, band) if on is not None else not band
 
     def _gone_out(self, cap, lang=None):
         """What is remembered of a caption: its language, and whether it went to the website."""
@@ -775,7 +789,20 @@ class Transcript:
         recent = sum(1 for t in self._failed_at if now - t < 300_000)
         if recent >= 3:
             self._say_health("translator", "warn", f"The translator failed {recent} times in 5 minutes",
-                             "Those lines kept Soniox's translation." + self._other_model(), ttl_s=300)
+                             "Captions may be missing." + self._other_model(), ttl_s=300)
+
+    def _fx_trouble(self, model, why, backup):
+        """A model is late with line after line, or fails them; or (no why) no longer. backup: who has them meanwhile."""
+        if not why:
+            self._fx_log("info", f"{model} answers in time again")
+            return self._say_health("translator.model")
+        says = f"{model} is " + ("too slow at the moment" if why == "late" else f"failing ({str(why)[:120]})")
+        if not backup:
+            self._fx_log("warn", f"{says}, and nobody stands in for it")
+            return self._say_health("translator.model", "warn", f"{says}. Captions come late, or are missing", "Áron keeps asking it." + self._other_model())
+        self._fx_log("warn", f"{says}: its lines are {backup}'s until it answers in time")
+        self._say_health("translator.model", "warn", f"{says}. {backup} {'translates' if backup == 'Soniox' else 'writes'} its lines meanwhile",
+                         "Nothing to do: it is asked with every line, and has them back once it answers in time." + (self._other_model() if backup == "Soniox" else ""))
 
     def _other_model(self):
         """Advice, where the page has a menu of translators (Áron Lite has none)."""
@@ -804,7 +831,7 @@ class Transcript:
         if call in self.pipe.pump_of(call).calls:
             return self._ask_stream(call, body)
         dropped = threading.Event()
-        self._calls[call] = dropped
+        self._calls[call] = dropped, None
         gen, fn = self._gen, self._providers.get(what)
 
         def run():
@@ -840,7 +867,7 @@ class Transcript:
             self._pace(aloud).caption(vid, first)
             self._e.hub.publish("transcript", "transcript.voice", {"voice": vid, "out": aloud, "cap": c.seg, "n": c.row.j["n"], "lang": c.target})
         dropped = threading.Event()
-        self._calls[call] = dropped
+        self._calls[call] = dropped, vid
         gen, fn = self._gen, self._providers.get("translate_stream")
 
         def run():
@@ -882,9 +909,12 @@ class Transcript:
         self._tell()
 
     def _fx_drop(self, call):
-        dropped = self._calls.pop(call, None)
+        dropped, voice = self._calls.pop(call, (None, None))
         if dropped is not None:
             dropped.set()
+        if voice is not None and not self._spoke.get(voice, [False])[-1]:
+            # It has said nothing, and will not. It would be over once its provider says a word, 25 s maybe: the next voice waits for that.
+            self._e.post("voice_done", cap=voice, spoke=False, err="")
 
     # The pipeline's timers have names of their own. Until 2026-12-15 its "idle", which sends off the last
     # words before a pause, was also the check for a session left running: each replaced the other, and now

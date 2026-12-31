@@ -20,7 +20,7 @@ export function renderSound(){
      :!m?'(ready, waiting for audio)'
      :'YAMNet music '+pct(m.music)+'  speech '+pct(m.speech)+'  drums '+pct(m.drums)+'  this window '
       +(Math.max(m.music,m.speech)>=0.05?pct(m.music/(m.music+m.speech)):' — (too quiet to judge)')+'   '+sound.ms+' ms a run'+gate(autoMode));
-  diagPrayer.textContent='prayer detector  depth '+n(p&&p.depth)+'  pitch '+n(p&&p.harm)
-    +(p&&p.depth==null?'  (too quiet to judge)':'')+gate(autoPrayer)+'\n'
-    +'  one voice ~1.1 / 0.7; a praying room ~0.3 / 0.4 (the server judges them: aron/mic.py)';
+  diagPrayer.textContent='prayer detector  depth '+n(p&&p.depth)+'  pitch '+n(p&&p.harm)+'  voices '+(p&&p.voices!=null?pct(p.voices):' — ')
+    +(p&&p.depth==null?'  (no sound)':'')+gate(autoPrayer)+'\n'
+    +'  one voice ~1.1 / 0.7; a praying room ~0.3 / 0.4, with voices in it (the server judges them: aron/mic.py)';
 }

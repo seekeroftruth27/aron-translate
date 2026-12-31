@@ -78,7 +78,7 @@ class Direction:
 
     def consider(self, text, langs, cfg, now, always=False):
         """A unit was heard. (its share, of how many) when it turned the direction. always: it
-        follows with Auto off too (Soniox writes the captions: Pipeline.soniox_writes)."""
+        follows with Auto off too (the captions are Soniox's segments: Pipeline.soniox_cuts)."""
         if cfg.targets_only:
             lang, _, n, share = words.lang_stats(langs)
             if not lang or lang == self.src or share <= .5:

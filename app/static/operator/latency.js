@@ -5,10 +5,11 @@ import {$, diagChart, diagLat, inkLat} from './dom.js';
 import {diagOpen} from './diag.js';
 import {nativeMode, routerOn, setStats} from './lights.js';
 import {caps} from './caps.js';
+import {pace, selectedEars} from './settings.js';
 
 // These summaries also back the downloadable record. Reopening a tab keeps the same baseline.
 export let LAT={}, REASONS={}, LAT_WINDOW=30;
-export const RT={checks:0,slow:0,sent:0,why:{},mtFail:0,earAsk:0,earGot:0};
+export const RT={checks:0,slow:0,sent:0,why:{},mtFail:0,again:0,backup:0,earAsk:0,earGot:0};
 let cache={}, WLAT={}, inkReceiptAt=0, inkNotShown=0;
 export function takeLatency(d){
   cache=d.cache||{};
@@ -65,12 +66,15 @@ const stats=(...pairs)=>pairs.filter(p=>p[1]!=null).map(p=>p[0]+' '+p[1]).join('
 // Decision Router counts since Clear. Expired checks past 1 in 10 turn its light
 // amber: it is then mostly showing Soniox unchecked.
 export function routerSlow(){ return RT.slow*10>RT.checks; }
+/** Is Soniox's translation waited for? Not where the Model writes every line: it begins with the words (Router.waits). */
+const sxWaits=()=>nativeMode() || routerOn() || !pace() && selectedEars().length>0;
 export function renderStageLat(){
   const tq=latAvg('tts_queue'), c=cache.last;            // a clip hardly ever queues: said once it does
   setStats({
-    stt:stats(['lag',_avg('stt')],['hold',_avg('accum')],['translation',nativeMode()||routerOn()?_avg('sxmt'):null]),
+    stt:stats(['lag',_avg('stt')],['hold',_avg('accum')],['translation',sxWaits()?_avg('sxmt'):null]),
     router:stats(['check',_avg('route')],['hold',_avg('route_hold')],['sent on',RT.checks?RT.sent+'/'+RT.checks:null],['late',RT.slow||null]),
-    llm:stats(['first word',_avg('mt')],['call held',routerOn()?null:_avg('mt_total')],
+    llm:stats([routerOn()||!pace()?'a line':'first word',_avg('mt')],['call held',routerOn()||!pace()?null:_avg('mt_total')],
+              ['asked again',RT.again||null],['by the backup',RT.backup||null],
               ['from cache',c&&c.prompt?Math.round(100*(c.read||0)/c.prompt)+'%':null]),
     tts:stats(['first byte',_avg('tts')],['queued',tq>=5?_avg('tts_queue'):null]),
   });
@@ -114,8 +118,8 @@ export function renderLatency(){
                +latRow('Router hold','route_hold','   segment final → caption (check + sent-on translation)')+'\n'
                +'router'.padEnd(15)+'sent on '+RT.sent+'/'+RT.checks
                +(RT.sent?' ('+Object.entries(RT.why).map(([k,n])=>k+' '+n).join(', ')+')':'')
-               +(RT.mtFail?' · translator failed '+RT.mtFail:'')
                +(RT.earAsk?' · ear reading in time '+RT.earGot+'/'+RT.earAsk:'')+'\n':'')
+    +(RT.again||RT.backup||RT.mtFail?'late lines'.padEnd(15)+'asked again '+RT.again+' · by the backup '+RT.backup+' · Soniox kept '+RT.mtFail+'\n':'')
     +latRow('Voice 1st byte','tts',(q!=null&&q>=5)?_side('queued',q):'')+'\n'
     +latRow('Unit end→audio','e2e',_side('→ caption',latAvg('e2e_cap')))+'\n'
     +cacheRow()+'\n\n'

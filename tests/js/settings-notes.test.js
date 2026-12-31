@@ -40,13 +40,39 @@ test('the Router and Pace say what they are for, or why they are greyed out', ()
   const cheap='Faster and cheaper, only doubtful lines go to the model';
   set({}); assert.deepEqual(both(), [cheap,false,'Balanced',false]);
   set({pace:3}); assert.equal(text('paceHelp'),'Long captions, better translation');
-  set({router:true},{router:true,marks:true,all_native:true}); assert.deepEqual(both(), [cheap,false,'Not used with the Decision Router',true]);
+  set({router:true},{router:true,marks:true,all_native:true}); assert.deepEqual(both(), [cheap,false,'Always Soniox with the Decision Router',true]);
   set({router:true},{router:true,marks:false}); assert.equal(text('routerHelp'), 'Only doubtful lines go to the model. Sol 6.2 and Terra also mend punctuation');
   set({router:true},{router:true,marks:null}); assert.equal(text('routerHelp'), cheap);                 // .env turned it off: no other would
   set({langs:'en,la',router:true},{router:true,marks:true,model_only:['la']}); assert.deepEqual(both(), [cheap,false,'Only for Latin',false]);
   set({langs:'la'},{router_available:false}); assert.deepEqual(both(), ['Soniox can’t write these languages',true,'Balanced',false]);
   set({model:'none-fast'},{native:true,all_native:true,router_available:false});
-  assert.deepEqual(both(), ['Needs a translation model',true,'Not used with none, fast',true]);
+  assert.deepEqual(both(), ['Needs a translation model',true,'Always Soniox with none, fast',true]);
+});
+
+test('who cuts the captions: Soniox first, and never for a language it does not write', ()=>{
+  const cuts=()=>{ const b=$('paceSeg').querySelectorAll('button'), names=x=>b.filter(x).map(e=>e.childNodes[0].textContent);
+    return [text('paceV'),names(e=>e.getAttribute('aria-pressed')==='true').join(),names(e=>e.disabled),text('paceHelp')]; };
+  set({pace:0},{marks:true}); assert.deepEqual(cuts(), ['Soniox','Soniox',[],'Lowest latency']);
+  set({pace:0},{marks:false}); assert.equal(text('paceHelp'), 'Lowest latency');                        // whichever Model it is
+  set({pace:1},{marks:false}); assert.deepEqual(cuts(), ['Pronto','Pronto',[],'Short captions']);
+  set({pace:0,langs:'en,la'},{marks:true,model_only:['la']}); assert.deepEqual(cuts(), ['Soniox','Soniox',[],'Lowest latency. Pronto for Latin']);
+  set({pace:0,langs:'la'},{model_only:['la'],router_available:false}); assert.deepEqual(cuts(), ['Pronto','Pronto',['Soniox'],'Short captions']);
+  set({pace:0,langs:'en,la',router:true},{router:true,marks:true,model_only:['la']}); assert.deepEqual(cuts(), ['Pronto','Pronto',['Soniox'],'Only for Latin']);
+  // Under the Router it is Soniox, whatever was chosen for later.
+  set({pace:3,router:true},{router:true,marks:true,all_native:true}); assert.deepEqual(cuts(), ['Soniox','Soniox',['Soniox','Pronto','Moderato','Lento'],'Always Soniox with the Decision Router']);
+});
+
+test('each Pace has its delay with it, and Soniox that of who asks', ()=>{
+  const s=()=>$('paceSeg').querySelectorAll('small').map(e=>e.textContent);
+  set({pace:0},{marks:true}); assert.deepEqual(s(), ['2.0 / 3.4 s','2.4 / 4.7 s','2.7 / 5.0 s','2.9 / 5.2 s']);
+  set({pace:2},{marks:true}); assert.equal(s()[0], '2.0 / 3.4 s');
+  set({pace:0,router:true},{router:true,marks:true,all_native:true}); assert.equal(s()[0], '1.9 / 3.3 s');
+  set({model:'none-fast'},{native:true,all_native:true,router_available:false}); assert.equal(s()[0], '1.5 / 2.9 s');
+});
+
+test('who steps in for the Model is named where somebody does', ()=>{
+  set({},{backup:''}); assert.ok(hidden('backupRow'));
+  set({pace:0},{backup:'claude-haiku-4-5'}); assert.deepEqual([hidden('backupRow'),text('backupV')], [false,'claude-haiku-4-5']);
 });
 
 test('every note is a few words, and no tab says what it is', ()=>{

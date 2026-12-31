@@ -10,11 +10,15 @@ import time
 from collections import defaultdict, deque
 
 import costs
+import early_note
 import ears as extra_ears
 import join_judge
 import model_pins
+import openai_socket
 import router_gate
 from aron import voice as aron_voice
+from aron.pipeline.early import after, Onward, units
+from aron.pipeline.seams import as_said, so_far_as_said
 from synthesize import el_takes_tags
 from translate_claude import (_strip_meta as claude_strip_meta, ALLOWED_MODELS, before_line, clue_at, clue_cut_at,
                               clue_tail, DEFAULT_MODEL, DEFAULT_TARGET_LANG, drop_unsure_marks,
@@ -92,6 +96,9 @@ if QUOTE_JUDGE not in ("off", "log", "on"):
 # a doubtful one is set by the Model, which writes the line after it. "off": they stay as Soniox set
 # them. ("log", until 2026-12-26, changed nothing either.)
 JOIN_JUDGE = "off" if (os.environ.get("CT_JOIN_JUDGE") or "on").strip().lower() in ("off", "log", "0") else "on"
+
+# A caption that comes late, or on a dead connection, is told in the session record: was it the line, or OpenAI?
+openai_socket.on_late = lambda model, what: _server_warn(f"{model}: {what}", kind="late")
 
 # Diagnostic: log the INPUT of each translator call (the source text handed to the
 # model), so a runaway can be correlated with its output. Counts are always logged;
@@ -316,28 +323,8 @@ HEARS_FALLBACK = (os.environ.get("CT_HEARS_FALLBACK")
                   or ("gpt-6-sol-fast" if HAS_OPENAI_KEY else DEFAULT_MODEL))
 
 
-def translate_lines(data, t_in, voice=None):
-    """A translator's answer, its NDJSON lines one by one, for a request body `data` that
-    reached this server at `t_in` (time.monotonic()). ValueError: a bad voice_cap."""
-    text = (data.get("text") or "").strip()
-    target_lang = (data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
-    if target_lang not in TARGET_LANGUAGES:
-        target_lang = DEFAULT_TARGET_LANG
-    # `pair` marks a bilingual session and scopes the history + system prompt.
-    # It never decides direction -- target_lang alone does that, already chosen by
-    # the browser's direction engine -- so a pair whose target isn't a member is
-    # incoherent and is dropped rather than second-guessed.
-    pair = parse_hints(data.get("pair"))
-    pair = tuple(pair) if len(pair) == 2 and target_lang in pair else None
-    model = data.get("model") or DEFAULT_MODEL
-    # What the translator is given beside Soniox's text, each its own switch:
-    #   hear     -- the caption's own audio (models that take audio: Gemini)
-    #   readings -- the extra ears' readings of the caption, as text
-    # A saved "<model>+hears" (the first build of this) means hear=True.
-    hear = bool(data.get("hear"))
-    if hears_base(model):
-        model, hear = hears_base(model), True
-    readings_on = bool(data.get("readings")) and EARS_ENABLED
+def _asked(model):
+    """The model a request names, or the default where that one cannot be asked here."""
     # Grok ids come from the LIVE catalogue (/caps), so they cannot be checked
     # against a hardcoded tuple -- is_xai_model covers the whole namespace.
     # Gemini is the opposite case and checked the strict way: its options are a
@@ -360,6 +347,60 @@ def translate_lines(data, t_in, voice=None):
         model = DEFAULT_MODEL   # Grok picked but no key configured -> Claude default
     if is_gemini_model(model) and not HAS_GEMINI_KEY:
         model = DEFAULT_MODEL   # Gemini picked but no key configured -> Claude default
+    return model
+
+
+def _context(target_lang, pair):
+    """The captions already given, as every request replays them: (where they are kept, [(src, tgt, that turn's own
+    target)]). In a pooled bilingual history the turns run both ways, and each must be replayed under the tag it was
+    actually translated with. See translate_claude.history_turns."""
+    hist = HISTORY["-".join(sorted(pair)) if pair else target_lang]
+    now = time.monotonic()
+    with HISTORY_LOCK:
+        while hist and now - hist[0][0] > HISTORY_MAX_AGE_S:
+            hist.popleft()
+        return hist, [(src, tgt, lang) for _, src, tgt, lang in hist]
+
+
+def _stats(fn, heard=()):
+    """Prompt-cache state of the call this thread has just made, for the Translation panel's cache light and the
+    latency panel's cache row. Every backend reports exact per-call counters: Claude via cache_control, Gemini via
+    an explicit cachedContents handle, OpenAI and xAI via prompt_tokens_details.cached_tokens on the usage chunk
+    that stream_options.include_usage asks for. Each keeps its counters thread-local, so this is the answer for
+    THIS request. heard: the hearing call's (another thread's)."""
+    if fn is claude_translate_stream:
+        return claude_cache_stats()
+    if fn is gemini_translate_stream:
+        return heard[0] if heard else gemini_cache_stats()
+    if fn is openai_translate_stream:
+        return openai_cache_stats()
+    return xai_cache_stats() if fn is xai_translate_stream else None
+
+
+def translate_lines(data, t_in, voice=None):
+    """A translator's answer, its NDJSON lines one by one, for a request body `data` that
+    reached this server at `t_in` (time.monotonic()). ValueError: a bad voice_cap."""
+    text = (data.get("text") or "").strip()
+    target_lang = (data.get("target_lang") or DEFAULT_TARGET_LANG).lower()
+    if target_lang not in TARGET_LANGUAGES:
+        target_lang = DEFAULT_TARGET_LANG
+    # `pair` marks a bilingual session and scopes the history + system prompt.
+    # It never decides direction -- target_lang alone does that, already chosen by
+    # the browser's direction engine -- so a pair whose target isn't a member is
+    # incoherent and is dropped rather than second-guessed.
+    pair = parse_hints(data.get("pair"))
+    pair = tuple(pair) if len(pair) == 2 and target_lang in pair else None
+    about = str(data.get("about") or "")            # what the church says of this service (scripts/about_note.py)
+    model = data.get("model") or DEFAULT_MODEL
+    # What the translator is given beside Soniox's text, each its own switch:
+    #   hear     -- the caption's own audio (models that take audio: Gemini)
+    #   readings -- the extra ears' readings of the caption, as text
+    # A saved "<model>+hears" (the first build of this) means hear=True.
+    hear = bool(data.get("hear"))
+    if hears_base(model):
+        model, hear = hears_base(model), True
+    readings_on = bool(data.get("readings")) and EARS_ENABLED
+    model = _asked(model)
     speak = bool(data.get("tts")) and TTS_CAPABLE
     # A wording anchor for the model (translate_claude.anchored_turn). The app no
     # longer sends one -- the Live draft it came from was removed 2026-10-01 --
@@ -367,12 +408,14 @@ def translate_lines(data, t_in, voice=None):
     # Bounded: a runaway anchor must not inflate the prompt.
     draft = (data.get("draft") or "").strip()[:600]
     # The Router's clue: Soniox's translation of a segment its checker doubted,
-    # and why (translate_claude.FLAGGED_RULE). Rides in the draft slot.
+    # and why (translate_claude.FLAGGED_RULE). Rides in the draft slot. A line nobody was asked
+    # about has none: the Model writes them all.
     # `before`: what is on the screen as this line comes, for the mark that belongs between them
     # (translate_claude.MARK_RULE); the answer's `mark` is what the model says of it.
-    fl = data.get("flagged")
-    if isinstance(fl, dict) and (fl.get("en") or "").strip():
-        draft = {"en": str(fl["en"]).strip()[:600], "why": str(fl.get("why") or ""),
+    fl = data.get("flagged") if isinstance(data.get("flagged"), dict) else {}
+    clue = str(fl.get("en") or "").strip()[:600]
+    if clue or before_line(fl):
+        draft = {**({"en": clue, "why": str(fl.get("why") or "")} if clue else {}),
                  **({"before": fl["before"]} if before_line(fl) else {})}
     # Soniox's per-word confidence, one entry per word of `text`. Only the model
     # sees the brackets it produces; history, replay guard and recorder keep `text`.
@@ -419,23 +462,29 @@ def translate_lines(data, t_in, voice=None):
             yield json.dumps({"type": "final", "text": "", "seconds": 0}) + "\n"
         return _empty()
 
-    hist = HISTORY["-".join(sorted(pair)) if pair else target_lang]
-    now = time.monotonic()
-    with HISTORY_LOCK:
-        while hist and now - hist[0][0] > HISTORY_MAX_AGE_S:
-            hist.popleft()
-        # (src, tgt, that turn's own target) -- in a pooled bilingual history the
-        # turns run both ways, and each must be replayed under the tag it was
-        # actually translated with. See translate_claude.history_turns.
-        history = [(src, tgt, lang) for _, src, tgt, lang in hist]
+    hist, history = _context(target_lang, pair)
     # What this reply may not simply restate: the captions already given in this
     # direction. Its head is judged against them before it is shown, spoken or
     # stored -- see translate_claude.ReplayGuard.
     same_way = [(src, tgt) for src, tgt, lang in history if lang == target_lang]
     replay = ReplayGuard([tgt for _, tgt in same_way], text, [src for src, _ in same_way])
+    # A caption that was begun while its sentence was being said (aron/pipeline/early.py): the model writes the rest
+    # of it, and `onward` makes the two one text again, which is what is shown, said and kept.
+    onward = None
+    if isinstance(data.get("early"), dict) and data["early"].get("up"):
+        up = str(data["early"]["up"])
+        onward = Onward(up)
+        draft = {**(draft if isinstance(draft, dict) else {}),
+                 "early": {"screen": early_note.screen([tgt for _, tgt in same_way], up), "up": up, "whole": True}}
     # A reply that copies the Router's clue (FLAGGED_RULE, in this call's user
     # turn) is cut where the clue begins -- see translate_claude.clue_at.
-    clued = isinstance(draft, dict)
+    clued = bool(clue)
+    # keep False: a line may be asked of several at once, and whoever asks says what is kept of it
+    # for the next (history_add).
+    keep = data.get("keep") is not False
+    # A reply that only repeats what was said is no translation, and is neither shown nor spoken: whoever asks has another
+    # model do it (aron/pipeline/pump.py). may_stay: unless one has left the words so already, or they are in that language.
+    may_stay = bool(data.get("may_stay"))
     # The TTS worker's in-queue and its stop flag, reachable from guarded() below.
     tts_ctl = {"in": None, "cancel": threading.Event(), "handed": False}
 
@@ -444,7 +493,7 @@ def translate_lines(data, t_in, voice=None):
         full = ""
         body = ""          # `full` short of the Router's clue, if the model copied it
                            # in: all of the reply that is ever judged, shown or kept
-        skip = None if replay.armed else 0   # leading chars of `body` that replay earlier
+        skip = None if replay.armed and not onward else 0      # leading chars of `body` that replay earlier
                                              # captions; None = not judged yet
         shown = 0          # chars of body[skip:] already emitted as a caption delta
         fed = 0            # chars of body[skip:] already handed to TTS
@@ -573,7 +622,8 @@ def translate_lines(data, t_in, voice=None):
             visible = body[skip:]
             lines = []
             if len(visible) > shown:
-                lines.append(json.dumps({"type": "delta", "text": visible[shown:]}) + "\n")
+                lines.append(json.dumps({"type": "delta", "text": visible[shown:],
+                                         **({"mark": head.mark} if head and head.mark is not None and not shown else {})}) + "\n")
                 shown = len(visible)
             if tts_in is not None and len(visible) > fed:
                 tts_pending += visible[fed:]
@@ -583,6 +633,9 @@ def translate_lines(data, t_in, voice=None):
                     audio_started = True
                     tts_in.put(complete)
             return lines
+
+        def _own():                 # what the model wrote: of a caption that was begun before, what comes after the beginning
+            return after(body[skip:], len(units(onward.up))) if onward else body[skip:]
 
         # Same streaming contract for every provider (yields text chunks, raises
         # RuntimeError on API failure) -- provider is decided by model name.
@@ -614,7 +667,7 @@ def translate_lines(data, t_in, voice=None):
         # output can be read against the size of the input that produced it. A tiny
         # input beside a giant output would point at the model; a giant input beside
         # it points upstream (STT/segmentation). Full source only when asked.
-        _dr = (f", flagged {draft['why']}" if isinstance(draft, dict)
+        _dr = (f", {len(onward.up.split())} words up" if onward else f", flagged {draft['why']}" if clued else ", the mark before it too" if isinstance(draft, dict)
                else f", draft {len(draft)}c" if draft else "")
         _un = model_text.split("\n\n")[0].count("⟦")
         print(f"[mt ] IN [->{target_lang}] {len(text)} chars, {len(text.split())} words, "
@@ -634,7 +687,7 @@ def translate_lines(data, t_in, voice=None):
 
         def _call(fn, txt, m, **extra):
             return fn(txt, history=history, target_lang=target_lang, model=m,
-                      draft=draft, pair=pair, expressive=expressive, **extra)
+                      draft=draft, pair=pair, expressive=expressive, about=about, **extra)
         try:
             stream = None
             if clip is not None:
@@ -666,7 +719,8 @@ def translate_lines(data, t_in, voice=None):
                 chunk = drop_unsure_marks(chunk)
                 if head:
                     chunk = head.feed(chunk)
-                full += tags.feed(chunk) if tags else chunk
+                chunk = tags.feed(chunk) if tags else chunk
+                full += onward.feed(chunk) if onward else chunk
                 # A note of ours, copied in, is never caption text: `body` stops
                 # where it begins, and a tail that may be its first words waits
                 # for the next chunk. The rest of the stream is still read to its
@@ -694,6 +748,8 @@ def translate_lines(data, t_in, voice=None):
                     skip = replay.cut(body, final=False)
                     if skip is None:
                         continue
+                if not (shown or may_stay) and so_far_as_said(_own(), text, within=bool(onward)):
+                    continue                            # the next word tells whether it is translating
                 yield from _reveal()
                 if tts_out is not None:
                     while True:                         # ship finished clips, never wait
@@ -711,13 +767,17 @@ def translate_lines(data, t_in, voice=None):
         if head:
             full += head.flush()
         if tags:
-            full += tags.flush()
+            last = tags.flush()
+            full += onward.feed(last) if onward else last
+        if onward:
+            full += onward.flush()
         # Finished: the English opening words, or a copy in any language by its
         # length (translate_claude.clue_overrun) -- 2026-11-01's was in Romanian.
         body = full[:clue_cut_at(full, text, draft["en"]) if clued else reply_cut_at(full, text)]
         if skip is None:                  # the reply ended while still being judged
             skip = replay.cut(body, final=True)
-        if not suppressed:
+        left = not (suppressed or may_stay) and as_said(_own(), text)
+        if not (suppressed or left):
             yield from _reveal()
         # Cut since it was shown (reply_cut_at): what of it still waits for the voice is not said.
         gone = fed - len(body[skip:])
@@ -726,27 +786,11 @@ def translate_lines(data, t_in, voice=None):
 
         dt = time.time() - t0
         _bump_usage(claude_calls=1)
-        # Prompt-cache state of the call just made, for the Translation panel's
-        # cache light and the latency panel's cache row. Every backend reports
-        # exact per-call counters: Claude via cache_control, Gemini via an
-        # explicit cachedContents handle, OpenAI and xAI via
-        # prompt_tokens_details.cached_tokens on the usage chunk that
-        # stream_options.include_usage asks for. Each backend keeps its counters
-        # thread-local, so this is the answer for THIS request.
-        if translate_fn is claude_translate_stream:
-            stats = claude_cache_stats()
-        elif translate_fn is gemini_translate_stream:
-            stats = heard_cache[0] if heard_cache else gemini_cache_stats()
-        elif translate_fn is openai_translate_stream:
-            stats = openai_cache_stats()
-        elif translate_fn is xai_translate_stream:
-            stats = xai_cache_stats()
-        else:
-            stats = None
+        stats = _stats(translate_fn, heard_cache)
         cache = _cache_state(stats)
         if stats:   # the cost box
             costs.llm(used_model, prompt=stats.get("prompt", stats["input"]), cached=stats["read"],
-                      write=stats["write"], output=stats.get("output", 0))
+                      write=stats["write"], output=stats.get("output", 0), line="Backup" if data.get("backup") else None)
         # From here on the reply IS what follows `skip`: the caption, the history
         # entry and the voice all agree, so the next call is shown exactly what the
         # room was shown -- never a restatement it could learn to repeat.
@@ -793,12 +837,13 @@ def translate_lines(data, t_in, voice=None):
         # caption itself still ships. Rare in practice: ReplayGuard strips the
         # commonest cause above, and the batch cap
         # (BATCH_MAX_CHARS) keeps one call from carrying minutes of sermon.
-        if out and len(out) > RUNAWAY_RATIO * len(text) + RUNAWAY_SLACK:
+        ran_on = bool(out) and len(out) > RUNAWAY_RATIO * len(text) + RUNAWAY_SLACK
+        if ran_on:
             with HISTORY_LOCK:
                 hist.clear()
             print(f"[mt ] WARNING: output {len(out)}c vs source {len(text)}c is "
                   f"disproportionate -- not stored, history cleared (runaway guard)", flush=True)
-        elif out:
+        elif out and keep and not left:                     # the next would be shown how to leave its own untranslated
             with HISTORY_LOCK:
                 hist.append((time.monotonic(), text, out, target_lang))
 
@@ -820,11 +865,15 @@ def translate_lines(data, t_in, voice=None):
                           **({"replayed": len(replayed)} if replayed else {}),
                           **({"clue_cut": len(clue_cut)} if clue_cut else {}),
                           **({"clue_dropped": True} if clue_dropped else {}),
+                          **({"runaway": True} if ran_on else {}),
+                          **({"as_said": True} if left else {}),
                           **({"tag": tags.tag} if tags and tags.tag else {}),
                           **({"mark": head.mark} if head and head.mark is not None else {}),
                           # the ears' readings the translator was given (shown under the source)
                           **({"ears": readings} if readings and used_model == model else {})}) + "\n"
 
+        if left:
+            return                     # guarded() stops the voice, should it have begun
         if speak and out:
             if tts_pending.strip():
                 # Flush whatever tail never hit a terminal (e.g. no trailing
@@ -865,6 +914,44 @@ def translate_lines(data, t_in, voice=None):
     return guarded()
 
 
+def early_draft(data):
+    """How the Model would go on from what is on the wall, of a sentence that is still being said
+    (aron/pipeline/early.py): {"text", "mark"?}, or {"error"}. It is no turn of the context: the whole caption will be."""
+    text = (data.get("text") or "").strip()
+    target_lang = (data.get("target_lang") or "").lower()
+    if not text or target_lang not in TARGET_LANGUAGES:
+        return {"error": "nothing to translate"}
+    pair = parse_hints(data.get("pair"))
+    pair = tuple(pair) if len(pair) == 2 and target_lang in pair else None
+    model, told = _asked(hears_base(data.get("model") or DEFAULT_MODEL) or data.get("model") or DEFAULT_MODEL), data.get("early") or {}
+    _, history = _context(target_lang, pair)
+    up = str(told.get("up") or "")
+    early = {"screen": early_note.screen([tgt for _, tgt, lang in history if lang == target_lang], up), "up": up,
+             "newest": told.get("newest")}
+    flagged = data.get("flagged")
+    head = MarkBefore() if before_line(flagged) else None      # with the mark that belongs before it
+    draft = {"early": early, **({"before": flagged["before"]} if head else {})}
+    fn, t0, out = _provider_for(model), time.time(), ""
+    try:
+        for chunk in fn(text, history=history, target_lang=target_lang, model=model, draft=draft, pair=pair,
+                        about=str(data.get("about") or "")):
+            out += head.feed(chunk) if head else chunk
+        out += head.flush() if head else ""
+    except RuntimeError as exc:
+        return {"error": str(exc)}
+    stats = _stats(fn)
+    if stats:
+        costs.llm(model, prompt=stats.get("prompt", stats["input"]), cached=stats["read"], write=stats["write"],
+                  output=stats.get("output", 0), line="Early start")
+    out = drop_unsure_marks(out).strip()
+    if claude_looks_like_meta(out):
+        out = ""
+    if as_said(out, text):
+        return {"error": "not translated"}
+    print(f"[mt ] {time.time() - t0:.1f}s [->{target_lang}] {model} early, {len(text.split())} words -> {out[-80:]!r}", flush=True)
+    return {"text": out, **({"mark": head.mark} if head and head.mark is not None else {})}
+
+
 def route_check(data):
     """The Router's answer to a segment the engine asks about (aron/transcript.py)."""
     if not HAS_OPENAI_KEY:
@@ -880,7 +967,7 @@ def route_check(data):
     t0 = time.monotonic()
     out = router_gate.decide(ro, en, ctx, timeout=limit, th=ROUTER_TH,
                              conf=conf, unsure=ROUTER_UNSURE, div=ROUTER_PRONOUN,
-                             src=data.get("src_lang") or None, tgt=data.get("lang") or None)
+                             src=data.get("src_lang") or None, tgt=data.get("lang") or None, about=str(data.get("about") or ""))
     if join:
         try:
             out["join"] = (join.result(timeout=max(0.0, limit + 0.2 - (time.monotonic() - t0))) or {}).get("s")

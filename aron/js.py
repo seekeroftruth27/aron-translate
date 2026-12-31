@@ -66,6 +66,21 @@ _UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u
 _UNIT = re.compile(f"[{_UNSPACED}]|[^{SPACES}{_UNSPACED}]+")
 
 
+_NO_SPACES = re.compile(f"[{_UNSPACED}]")
+_LONG_WORDS = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]")      # Thai, Lao, Burmese, Khmer
+
+
+def unspaced(s):
+    """Written in a script that has no spaces between its words?"""
+    return bool(_NO_SPACES.search(s))
+
+
+def measure(s):
+    """How many words a text is. Where a script has no spaces, by its letters: about two to a word in
+    Chinese and Japanese, four in Thai, Lao, Burmese and Khmer."""
+    return sum((letters(w) / (4 if _LONG_WORDS.search(w) else 2) if _NO_SPACES.search(w) else 1) for w in words(s))
+
+
 def unit_spans(s):
     """[(start, end)] of each piece it may be cut at: its words, and where a script has no spaces between them
     (Thai, Lao, Burmese, Khmer, Japanese, Chinese) its characters."""

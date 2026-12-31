@@ -18,6 +18,8 @@ from aron import js                                                   # noqa: E4
 from aron.pipeline.core import Pipeline                               # noqa: E402
 from aron.pipeline.model import Config                                # noqa: E402
 from mic_page import MiniRacer, cut, page_source                      # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "validation", "v2"))
+from v2_cut import page_cuts, weights                                 # noqa: E402
 
 BROWSER = r"""
 var NOW=1000, FX=[], timers=[], tid=0, socks=[], asks=[], askN=0;
@@ -167,8 +169,7 @@ var PIPE={
 """
 
 
-with open(os.path.join(ROOT, "app", "cut_models.json"), encoding="utf-8") as _f:
-    MODELS = json.load(_f)                         # the cut classifier's weights, which the page fetches
+MODELS = weights()                                 # the cut classifier's, which the page fetched
 LONE = re.compile("[\ud800-\udfff]|\\\\ud[89a-f][0-9a-f]{2}")        # half a character, where a log line was cut
 
 
@@ -252,6 +253,18 @@ class PagePipe:
         return json.loads(self.js.eval("PIPE.state()"))
 
 
+def as_the_page(pipe, models=None):
+    """The line before the wall as the page had it: one request a line and 4 s for it, whatever it says is the caption, and
+    the server kept what the Model wrote for the next (aron/pipeline/router.py does otherwise since 2026-12-28). And cut as
+    the page did, with these weights of its classifier or none (validation/v2/v2_cut.py)."""
+    page_cuts(pipe, models)
+    router, remember = pipe.router, pipe.router._remember
+    pipe.answers.patience = lambda model, wait=0: (None, 4000)
+    router._unfit = lambda s, text: ""
+    router._remember = lambda s, got: None if got else remember(s, got)
+    return pipe
+
+
 class PortPipe:
     """The server's pipeline, its effects and state as the page's are told."""
 
@@ -265,7 +278,7 @@ class PortPipe:
     def do(self, t, call, *args):
         self.t = t
         if self.pipe is None:              # its settings are known when it is made, as the page's are when it loads
-            self.pipe = Pipeline(Config(**args[0]), self.home, models=self.models)
+            self.pipe = as_the_page(Pipeline(Config(**args[0]), self.home), self.models)
             return []
         names = {"mic": ("mode", "why"), "tap": ("tap",), "ear": ("seq", "name", "text"), "answer": ("call", "data"),
                  "line": ("call", "line"), "end": ("call",), "edit": ("cap", "text")}
@@ -319,7 +332,7 @@ class PortPipe:
                 out.append(["stream", "open"])
             elif e[0] == "light" and isinstance(e[2], str) and e[2].endswith("responding"):
                 pass                                     # the page's harness does not tell these
-            elif e[0] not in ("row", "live", "held", "direction", "auto_flip", "draft", "failed", "revised") and e != ("stream", "close"):
+            elif e[0] not in ("row", "live", "held", "direction", "auto_flip", "draft", "failed", "revised", "trouble") and e != ("stream", "close"):
                 out.append(json.loads(json.dumps(e)))
         return out
 
@@ -333,17 +346,19 @@ class PortPipe:
         return self._took(self.pipe.handle(at, at, "timer", name=name))
 
     def rows(self):
-        return json.loads(json.dumps(self.pipe.lines))
+        return [{k: v for k, v in j.items() if k != "late"} for j in json.loads(json.dumps(self.pipe.lines))]
 
     def state(self):
         p, w, q = self.pipe, self.pipe.words, self.pipe.quotes.open
         return json.loads(json.dumps({
-            "pending": w.text, "lang": p._lang, "src": p.direction.src, "auto": p.cfg.auto_flip, "home": p.gate.home, "tally": p.router.tally,
+            "pending": w.text, "lang": p._lang, "src": p.direction.src, "auto": p.cfg.auto_flip, "home": p.gate.home,
+            "tally": {k: v for k, v in p.router.tally.items() if k not in ("again", "backup")},
             "commits": p.commits._newest, "segments": p.segments, "last": p.last and [p.last.id, p.last.lang, p.last.text],
             "open": q and [q.cap.id, q.n, q.words, q.cap.lang], "ctx": p.router._ctx, "bare": [p._bare, p._run, p._dry_at], "held": p.held,
             "tap": p.tap, "langs": w.langs, "live": p._live.seq if p._live else 0,
             "caps": sorted(t for k, (t, _) in self.timers.items() if k.split(" ")[0] in ("call", "audio", "retry")),   # the page's that abort
-            "queue": [[u.seq, u.text, u.row, u.target] for u in p.pump.pending], "gate": p.pump.translating, "tries": p.pump.tries,
+            "queue": [[u.seq, u.text, u.row, u.target] for u in p.pump.pending], "gate": p.pump.translating,
+            "tries": int(bool(p.pump.retry) or any("again" in c.asked.whom and not c.committed and not c.old for c in p.pump.calls.values())),
             "retry": f"s{p.pump.retry[2]}" if p.pump.retry else None, "cursor": w.sent, "audio": p.audio_ms, "idle": bool(p._idle),
             "sent": [d[0] for d in p.pump.dispatched._newest],
             "wet": [p.wet.debt, p.wet.tail, p.wet.skip_words, js.length(p.wet.partial[:p.wet.skip_chars]), p.wet.said, p.wet.got, p.wet.cuts, p.wet.revised,

@@ -299,8 +299,8 @@ class ProPresenter:
         self.out = Output("propresenter", self._do, latest=True, log=log, retry_s=RETRY_S if follow_mic else 0.0)
 
     def caption(self, c, a):
-        if self._follow or c["kind"] == "fix" or "pp" not in (c.get("on") or ()):
-            return                                       # following the Mic, it takes no text
+        if self._follow or c["kind"] in ("fix", "early") or "pp" not in (c.get("on") or ()):
+            return                                       # following the Mic, it takes no text; and it only ever takes whole lines
         if (c["cap"], c["text"]) == self._last:
             return                                       # the same line, sent again
         self._last = (c["cap"], c["text"])

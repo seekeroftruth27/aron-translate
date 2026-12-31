@@ -11,8 +11,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from support import load_server, need_flask                          # noqa: E402
+from test_early import Speaking                                      # noqa: E402
 from test_pipeline import Box, src, xl                               # noqa: E402
-from aron.pipeline import joins                                      # noqa: E402
+from aron.pipeline import joins, quotes                              # noqa: E402
+from aron.pipeline.early import after                                # noqa: E402
 import join_judge as judge                                           # noqa: E402
 import translate_claude as tc                                        # noqa: E402
 
@@ -105,8 +107,7 @@ class Stops(unittest.TestCase):
         b.says("He gave them bread.")
         b.says("So that none went hungry.", LATE, score=1)
         self.assertEqual(b.caps(), ["He gave them bread."])
-        name = next(n for n, ms in reversed(b.of("timer")) if ms == 4000)
-        b.do("timer", name=name)
+        b.do("timer", name=f"call {b.of('ask')[-1][0]}")
         self.assertEqual(b.caps(), ["He gave them bread.", "So that none went hungry."])
 
     def test_a_doubted_line_says_what_is_before_it_too(self):
@@ -652,6 +653,142 @@ ASK = {"lang": "en", "src_lang": "ro", "earlier": "They sat down.", "on": "He ga
        "new": "So that none went hungry.", "new_src": "Ca nimeni să nu flămânzească.", "ways": [["keep", "bread. So"], ["comma", "bread, so"], ["none", "bread so"]]}
 
 
+class Cut(unittest.TestCase):
+    """Pronto, Moderato and Lento: Áron cuts, one Model writes every caption, and is asked for the mark before each (pump.py)."""
+    CFG = {"model": "m", "pace": 1, "join_judge": "on", "langs": ["en"], "targets_only": True, "min_chars": 5}
+    OVER = [('Zice el: "Merg acasă acum.', None, "He says, “I am going home now."), ("Vreau să vă spun ceva.", ".”", "I want to tell you something.")]
+    ON = [("El le-a dat pâine.", None, "He gave them bread."), ("Ca nimeni să nu flămânzească.", ",", "that none might go hungry.")]
+
+    def said(self, lines, **kw):
+        """lines: [(what is said, the mark before it as the Model has it, its caption)]; a word every 300 ms."""
+        there = {src: (mark, line) for src, mark, line in lines}
+        return Speaking(" ".join(src for src, _, _ in lines), every=300, writes=lambda text, up, to: there[text], **{**self.CFG, "early": False, **kw})
+
+    def wall(self, s, to=None):
+        """The captions as the room ends up reading them."""
+        out = {}
+        for c in s.of("caption", to):
+            out[c[2]] = c[3]
+        return list(out.values())
+
+    def flags(self, s):
+        return ["flagged" in body for _, body in s.asked("translate")]
+
+    def test_a_quotation_that_was_over_is_closed(self):
+        """Nobody knew it before the next words were there. Both go up in one moment."""
+        s = self.said(self.OVER)
+        self.assertEqual(self.wall(s), ["He says, “I am going home now.”", "I want to tell you something."])
+        fix, final = s.of("caption")[-2:]
+        self.assertEqual((fix[0], fix[1], final[1]), (final[0], "fix", "final"))
+        rows = [j for j in s.p.lines if j.get("src")]
+        self.assertEqual(([j["tgt"] for j in rows], rows[1]["joins"]), (self.wall(s), [{"did": ["closed"], "mark": ".”"}]))
+        self.assertEqual(s.of("history_fix")[0][1], {"src": self.OVER[0][0], "tgt": "He says, “I am going home now.”", "target_lang": "en"})
+
+    def test_without_it_the_opening_mark_goes(self):
+        """As it was at all three until 2026-12-30: nothing closes it, and many words on it is taken back."""
+        more = [(f"Acesta este cuvântul numărul {i} din multe.", None, "And so he went on for a long while.") for i in range(quotes.MAX_WORDS // 8 + 1)]
+        for judge, one in (("off", "He says, I am going home now."), ("on", "He says, “I am going home now.”")):
+            s = self.said([*self.OVER, *more], join_judge=judge)
+            self.assertEqual((self.wall(s)[0], self.flags(s)[1]), (one, judge == "on"))
+
+    def test_what_the_model_is_told_of_the_screen(self):
+        s = self.said([("El a zis:", None, "He said:"), ('"Veniți la Mine.', ":", "“Come to Me."), ('Eu vă voi odihni."', ".", "I will give you rest.")])
+        self.assertEqual([b.get("flagged") for _, b in s.asked("translate")], [
+            None, {"before": {"text": "He said:", "mark": ":", "quote": False}}, {"before": {"text": "“Come to Me.", "mark": ".", "quote": True}}])
+        self.assertEqual(self.wall(s), ["He said:", "“Come to Me.", "I will give you rest.”"])          # Stop: it is over as Soniox has it
+
+    def test_a_sentence_that_goes_on(self):
+        for mark, line, one in ((",", "that none might go hungry.", "He gave them bread,"), ("", "that none might go hungry.", "He gave them bread"),
+                                (None, "None went hungry.", "He gave them bread."), (".", "None went hungry.", "He gave them bread.")):
+            self.assertEqual(self.wall(self.said([self.ON[0], (self.ON[1][0], mark, line)])), [one, line], mark)
+
+    def test_a_question_mark_only_where_a_question_was_heard(self):
+        """Where the next caption begins with a question the Model may give its mark, and not the one before it."""
+        for said, had, mark, now in (("Acesta este adevărul.", "This is the truth.", "?", "This is the truth."), ("Acesta este adevărul?", "This is the truth.", "?", "This is the truth?"),
+                                     ("Acesta este adevărul,", "This is the truth,", "?", "This is the truth,"), ('Zice: "Acesta este adevărul.', "He says, “This is the truth.", "?”", "He says, “This is the truth.”")):
+            s = self.said([(said, None, had), ("Bine? Mergem mai departe.", mark, "Right? Let us go on.")])
+            self.assertEqual(self.wall(s)[0], now, (said, mark))
+
+    def test_a_few_words_quoted_in_a_sentence_do_not_go_on(self):
+        """The closing mark that stands before the comma, or the question mark, closes them."""
+        for had, mark, now in (("He sang “Joy to the World”,", ",", None), ("He sang “Joy to the World”,", "", None), ("What is “grace”?", "?", None),
+                               ("He said, “Come to Me.”", ".", "He said, “Come to Me."), ("He said, “Come to Me,”", ",", "He said, “Come to Me,")):
+            s = self.said([("Vedeți ce scrie aici.", None, had), ("Mergem mai departe acum.", mark, "Let us go on now.")])
+            self.assertEqual(self.wall(s)[0], now or had, (had, mark))
+
+    def test_a_comma_is_not_taken_off_for_nothing(self):
+        """The Model set it itself, and is right more often then than when it says that none belongs there."""
+        for had, mark, now in (("First of all,", "", "First of all,"), ("First of all,", None, "First of all,"), ("First of all", ",", "First of all,"),
+                               ("He said, “I know,”", "", "He said, “I know,"), ("He said, “I know,", "”", "He said, “I know,”")):
+            s = self.said([("În primul rând,", None, had), ("vă mulțumesc că ați venit.", mark, "thank you for coming.")])
+            self.assertEqual(self.wall(s)[0], now, (had, mark))
+
+    def test_where_the_model_says_nothing_of_it_the_mark_stays_as_the_model_set_it(self):
+        """Not as Soniox did, which stands in what was said."""
+        s = self.said([("El este păstorul nostru,", None, "He is our shepherd"), ("cel care ne iubește.", None, "who loves us.")])
+        self.assertEqual(self.wall(s), ["He is our shepherd", "who loves us."])
+
+    def test_a_reply_that_comes_bit_by_bit(self):
+        """The mark is set before the first words go up, and once."""
+        b = Box(**self.CFG)
+        for (src_, mark, line), bits in zip(self.OVER, ((), ("I want ", "to tell you something."))):
+            b.hear(src(src_ + " "))
+            call, n = b.of("ask")[-1][0], len(b.fx)
+            for i, text in enumerate(bits):
+                b.do("line", call=call, line={"type": "delta", "text": text, **({} if i else {"mark": mark})})
+            b.do("line", call=call, line={"type": "final", "text": line, **({"mark": mark} if mark else {})})
+            b.do("end", call=call)
+        self.assertEqual([c[:3] for c in b.of("caption", b.fx[n:])], [("fix", "s1", "He says, “I am going home now.”"), ("partial", "s2", "I want "),
+                                                                      ("partial", "s2", "I want to tell you "), ("final", "s2", "I want to tell you something.")])
+
+    def test_a_caption_that_begins_before_its_end(self):
+        """It is asked for with the beginning, and set as that goes up; who writes the rest is not asked."""
+        long = "Vreau să vă spun ceva despre omul acesta care a venit la mine într-o seară târzie ca să mă întrebe."
+        s = Speaking(self.OVER[0][0] + " " + long, **{**self.CFG, "pace": 3}, drafts=lambda text, up, to: (".”", after(text, len(up.split()))),
+                     writes=lambda text, up, to: self.OVER[0][2] if text == self.OVER[0][0] else ("?", after(text, len(up.split()))))
+        self.assertGreater(len(s.up()), 1)
+        self.assertEqual([("flagged" in b, not b["early"]["up"]) for _, b in s.asked()], [(i == 0, i == 0) for i in range(len(s.asked()))])
+        fix, *others = [c for c in s.of("caption") if c[1] == "fix"]
+        self.assertEqual((fix[0], fix[3], others), (s.up()[0][0], "He says, “I am going home now.”", []))
+        self.assertEqual((self.flags(s), self.wall(s)[1]), ([False, False], long))
+        self.assertEqual(s.p.lines[1]["joins"], [{"did": ["closed"], "mark": ".”"}])
+
+    def test_where_there_is_nothing_to_go_on_from(self):
+        """And a Model that sets marks badly is not asked."""
+        self.assertEqual(self.flags(self.said(self.ON)), [False, True])
+        self.assertEqual(self.flags(self.said(self.ON, mark_models=["other"])), [False, False])
+        self.assertEqual(self.flags(self.said(self.ON, at=[(2500, "set", {"min_chars": 20})])), [False, True])      # a setting is changed, and it goes on
+        with mock.patch.object(joins, "GAP_MS", -60_000):                                 # after a long silence
+            self.assertEqual(self.flags(self.said([self.ON[0], (self.ON[1][0], None, "None went hungry.")])), [False, False])
+
+    def test_the_backup_is_asked_for_it_where_it_sets_marks_well(self):
+        for able in (["m"], ["m", "other"]):
+            s = self.said(self.OVER, backups={"en": "other"}, mark_models=able, took=lambda what, text: 3000 if text == self.OVER[1][0] else 550)
+            self.assertEqual([(b["model"], "flagged" in b) for _, b in s.asked("translate")][1:], [("m", True), ("m", True), ("other", "other" in able)])
+            self.assertEqual((self.wall(s)[0], len([c for c in s.of("caption") if c[1] == "fix"])), ("He says, “I am going home now.”", 1))
+
+    def test_each_language_has_marks_of_its_own(self):
+        s = self.said(self.OVER, langs=["ro", "en", "es"], heard=["ro", "en", "es"], home="ro")
+        self.assertEqual(self.wall(s, "en"), ["He says, “I am going home now.”", "I want to tell you something."])
+        self.assertEqual(self.wall(s, "es"), ["He says, «I am going home now.»", "I want to tell you something."])
+
+    def test_another_speaks_in_between(self):
+        """What an English reader has of him is his English, so what comes next in Romanian does not go on from the caption before it."""
+        lines = [*self.ON, ("And none of them was hungry that day.", None, "Și nimeni nu a flămânzit."), ("Domnul este bun cu noi.", None, "The Lord is good to us.")]
+        s = self.said(lines, langs=["ro", "en"], heard=["ro", "en"], home="ro", lang=lambda i: "en" if 9 <= i < 17 else "ro")
+        self.assertEqual([(b["target_lang"], "flagged" in b) for _, b in s.asked("translate")], [("en", False), ("en", True), ("ro", False), ("en", False)])
+
+    def test_the_pace_changes_from_and_to_soniox(self):
+        """One line has the marks of both languages there, and each language its own here: what is not used any more is over, and what was open in it is closed."""
+        b = Box(**{**self.CFG, "langs": ["en", "ro"], "sx_targets": []}, home="ro")
+        b.hear(src('Zice el: "Merg acasă acum." '))
+        b.do("line", call=b.of("ask")[-1][0], line={"type": "final", "text": "He says, “I am going home now."})
+        b.do("end", call=b.of("ask")[-1][0])
+        self.assertEqual(b.caps(), ["He says, “I am going home now."])
+        b.do("set", pace=0, every=True)
+        self.assertEqual(b.caps(), ["He says, “I am going home now.”"])
+
+
 class Luna(unittest.TestCase):
     """What she is asked, and how her answers are read."""
 
@@ -723,6 +860,15 @@ class TheReply(unittest.TestCase):
             self.assertIsNone(tc.before_line(none))
             self.assertNotIn("THE MARK", json.dumps(tc.chat_turns("→English:", "Ca nimeni", none)))
 
+    def test_a_line_that_nobody_was_asked_about(self):
+        """The Model writes them all: it is told of the mark before the line, and there is no clue."""
+        before = {"text": "He gave them bread.", "mark": ".", "quote": False}
+        turns = tc.chat_turns("→English:", "Ca nimeni", {"before": before})
+        self.assertEqual([(t["role"], t["content"][:15]) for t in turns], [("system", "THE MARK BEFORE"), ("user", "→English: Ca ni")])
+        self.assertEqual(tc.chat_turns("→English:", "Ca nimeni", {}), [{"role": "user", "content": "→English: Ca nimeni"}])
+        one = tc.anchored_turn("→English:", "Ca nimeni", {"before": before})
+        self.assertEqual(one, tc.mark_note(before, "→English:") + "\n\n→English: Ca nimeni")
+
     def test_the_prompt(self):
         """The rule stands where the prompt speaks of stitching, so all that never changes comes first and is cached."""
         plain, marked = tc.system_prompt_for(("en", "ro")), tc.system_prompt_for(("en", "ro"), before=True)
@@ -788,6 +934,35 @@ class TheServer(unittest.TestCase):
             self.assertEqual((got[-1]["text"], got[-1].get("mark")), (line, mark))
         self.assertEqual(seen[0], {"en": "So that none", "why": "join", "before": body["flagged"]["before"]})
         self.assertEqual([x[1:3] for x in t.HISTORY["en-ro"]], [(body["text"], "so that none went hungry."), (body["text"], "So that none went hungry.")])       # without the mark
+
+    def test_the_reply_to_a_line_without_a_clue(self):
+        """Every line is the Model's. Its reply is cut by what was said, there being nothing of Soniox's to go by; what is kept
+        of it for the next is the pipeline's to say, for more than one may be asked; and a backup's cost is a line of its own."""
+        t = load_server().parts.translate
+        t.HISTORY.clear()
+        seen, before = [], {"text": "He gave them bread.", "mark": ".", "quote": False}
+        body = {"text": "Ca nimeni să nu flămânzească.", "target_lang": "en", "pair": ["en", "ro"], "model": "gpt-6.2-sol", "flagged": {"before": before}, "keep": False}
+
+        def ask(reply, **more):
+            def stream(text, **kw):
+                seen.append(kw["draft"])
+                yield reply
+            with mock.patch.object(t, "HAS_OPENAI_KEY", True), mock.patch.object(t, "_provider_for", lambda model: stream), \
+                    mock.patch.object(t, "openai_translate_stream", stream), mock.patch.object(t, "openai_cache_stats", lambda: {"read": 0, "write": 0, "input": 9}), \
+                    mock.patch.object(t.costs, "llm") as paid:
+                return [json.loads(x) for x in t.translate_lines({**body, **more}, 0)][-1], paid.call_args.kwargs["line"]
+        got, line = ask(",⟫ so that none went hungry.")
+        self.assertEqual((got["text"], got["mark"], line, seen[-1]), ("so that none went hungry.", ",", None, {"before": before}))
+        self.assertEqual(list(t.HISTORY.get("en-ro", ())), [])
+        got, line = ask("So that none went hungry.", flagged={}, backup=True)
+        self.assertEqual((got["text"], "mark" in got, line, seen[-1]), ("So that none went hungry.", False, "Backup", ""))
+        got, _ = ask("⟫ So that none went hungry. " + "And then he told them about it. " * 5)       # three times as long: up to where the line ends
+        self.assertEqual(got["text"], "So that none went hungry.")
+        t.history_add({"src": "Una.", "tgt": "One.", "target_lang": "en", "pair": ["en", "ro"]})
+        got, _ = ask("⟫ so " + "on and on " * 40)                    # and with no end to it: no caption, and what led there is forgotten
+        self.assertEqual((got["runaway"], list(t.HISTORY["en-ro"])), (True, []))
+        ask(",⟫ so that none went hungry.", keep=True)
+        self.assertEqual([x[2] for x in t.HISTORY["en-ro"]], ["so that none went hungry."])
 
     def test_the_translator_is_told_the_line_as_it_now_is(self):
         t = load_server().parts.translate

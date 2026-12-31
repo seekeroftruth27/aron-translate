@@ -4,6 +4,7 @@ loads and saves; this says what is valid and holds what is current.
 The live service resolves defaults from the installation before the first tab opens.
 """
 import re
+import unicodedata
 
 from .pipeline.model import MAX_LANGS
 
@@ -12,6 +13,7 @@ LANGS = re.compile(rf"{LANG.pattern}(,{LANG.pattern}){{0,{MAX_LANGS - 1}}}")
 REMEMBER = 12                      # languages remembered once they have left the service
 WINDOWS = 5                        # projector windows, each at a port of its own (aron/ports.py)
 AT_ONCE = 2                        # languages a projector, or an output of the voice, takes turns with
+ABOUT_MAX = 500                    # characters about this service (scripts/about_note.py)
 FLAGS = {"router": "ct_router", "webstream": "ct_webstream"}   # in the file's `keys`
 
 
@@ -42,6 +44,18 @@ def _text(limit=200, pattern=None, choices=None):
         if (choices and v not in choices) or (pattern and not pattern.fullmatch(v)):
             raise ValueError("not one of the choices")
         return v
+    return check
+
+
+def _note(limit):
+    """What somebody wrote, on several lines maybe. What a paste brings along that is no text (tabs, control
+    characters, marks that set the direction) is taken out, and nothing refused for it: the words would be lost."""
+    def check(v):
+        if not isinstance(v, str) or len(v) > 20 * limit:
+            raise ValueError("text")
+        v = "".join(" " if c in "\t\u2028\u2029" else c for c in v.replace("\r\n", "\n").replace("\r", "\n")
+                    if c in "\n\t\u2028\u2029\u200c\u200d" or unicodedata.category(c)[0] != "C")      # the last two: Persian, Hindi
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(x.rstrip() for x in v.split("\n"))).strip()[:limit].rstrip()
     return check
 
 
@@ -88,7 +102,7 @@ def _speakers(v):
 
 
 SCHEMA = {
-    "gain": _num(-6, 30), "pace": _num(1, 3, {1, 2, 3}),
+    "gain": _num(-6, 30), "pace": _num(0, 3, {0, 1, 2, 3}),      # 0: Soniox's own pieces (Service.plan)
     "wallWps": _num(0, 1000), "wallHighlight": _num(1, 12), "wallLines": _num(1, 12),
     "device": _text(), "ttsOut": _text(), "sxModel": _text(64), "model": _text(64),
     "langs": _text(64, LANGS), "autoMode": _bool, "musicGate": _text(8, choices={"tight", "loose"}),
@@ -108,6 +122,9 @@ SCHEMA = {
     # Languages on request (aron/asks.py): a phone on the website may ask for one; one asked for
     # joins without the operator; the languages that are here because a phone asked.
     "webAsk": _bool, "webAskAuto": _bool, "webAsked": _codes(),
+    # What the church says of this service, and the names that will be said: the box at the top right. It stays until
+    # it is changed. Who is told of it, and how: scripts/about_note.py.
+    "about": _note(ABOUT_MAX),
 }
 NULLABLE = {"voiceDelay"}          # null: back to the server's own
 
@@ -144,8 +161,6 @@ def migrate(settings, keys=None):
             s["pace"] = 3 if ms >= 1800 else 1 if ms <= 900 else 2
         except (TypeError, ValueError):
             pass
-    if s.get("pace") in (0, "0"):                              # that stop left the menu; it cut like Pronto
-        s["pace"] = 1
     _places(s, isinstance(keys, dict) and str(keys.get("ct_ppstream")) == "1")
     model = s.get("model")
     if isinstance(model, str) and model.endswith("+hears"):

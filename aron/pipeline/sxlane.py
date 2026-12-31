@@ -1,12 +1,12 @@
-"""One language's own Soniox stream: multiple targets where Soniox writes the captions
-("none, fast", and the Decision Router; 2026-12-14).
+"""One language's own Soniox stream: multiple targets where the captions are Soniox's segments
+("none, fast", the Decision Router, and a Model with Pace on Soniox; 2026-12-14).
 
 A Soniox stream translates into one language. So each language Soniox writes has a stream of its
 own, hearing the same audio and translating whatever it hears into that language (one way,
 automatic source detection). Its segments are made as with one or two languages (core.py): a
 segment's final words, then their translation in one message. Under "none, fast" that is the
 caption. With the Router each is checked first, and a doubtful one goes to the Model picker's
-translator. Words already in its language come marked "none" and are never translated: they are
+translator; with Pace on Soniox each goes there. Words already in its language come marked "none" and are never translated: they are
 not kept, so a stream idles while its own language is spoken.
 
 The first supported target also supplies the original words that core.py cuts into rows. The
@@ -94,7 +94,7 @@ class SxLane:
         return first[0] if first else self._tail
 
     def soniox(self, msg, audio):
-        translated, first, total = False, True, msg.get("total_audio_proc_ms")
+        translated, final, first, total = False, False, True, msg.get("total_audio_proc_ms")
         self._tail = self._own = None
         if isinstance(total, (int, float)) and total > self._heard:
             self._heard = total
@@ -113,7 +113,7 @@ class SxLane:
                 if tk.get("is_final"):
                     if not self._in_run:
                         self._in_run, self._xl_src = True, self.words.end
-                        if self._src_at:
+                        if self._src_at and self.router.waits():
                             self._p.lat("sxmt", self._p.now - self._src_at)
                     self._xl += tx
                 continue
@@ -133,7 +133,7 @@ class SxLane:
                 continue
             if first and self._join and not js.space(tx[:1]) and self.words.open_ended():
                 tx = " " + tx                            # a new stream's first word comes without its space
-            first, self._join, self._in_run, self._src_at = False, False, False, self._p.now
+            first, final, self._join, self._in_run, self._src_at = False, True, False, False, self._p.now
             self.words.add(tx, tk, self._p._said(tk, audio), at)
             if at is None or at > self._dry_to:
                 self._count(tx)
@@ -141,6 +141,8 @@ class SxLane:
             self._in_run = False                         # a segment's translation is all in one message
             if self._xl_src is not None:
                 self._commit()
+        elif final:
+            self._ahead()
         if self.lang != self._p.cfg.shared_target:
             # The original already manages finalization and reconnection for its socket.
             self._check_dry()
@@ -189,6 +191,12 @@ class SxLane:
             self._p.emit("lane_stream", self.lang, "reopen")
 
     # ---- a segment ---------------------------------------------------------------------------------
+    def _ahead(self):
+        """As the main stream's (core.py)."""
+        w, n = self.words, len(self.words.text)
+        if majority(w.word_langs(n)) != self.lang:
+            self.router.ahead(js.trim(w.text), w.said(n), w.span(n, self.tap), self.lang, w.conf(n))
+
     def _commit(self):
         p, w = self._p, self.words
         n, text = w.cut(self._xl_src), fillers.drop(js.trim(self._xl))
@@ -211,11 +219,12 @@ class SxLane:
         held, would = self.gate.tongues(letters, conf, p.cfg, p.now)
         if would:
             p.log("info", f"[{self.lang}] tongues gate would hold [{would['code']} {would['detail']}] (watch only)")
+        held = held or self.gate.repeats(src, said, p.wall)
         if held:
             p.log("info", f"[{self.lang}] held [{held['code']} {held.get('detail', '')}] {js.clip(src, 50)}")
             return
         row = p.row_at(max((t for t in said if t is not None), default=None), end)
-        if p.cfg.router:
+        if p.cfg.in_line():
             self.router.commit(src, text, row, said, span, self.lang, conf, src_lang, begun)
         else:
             self.show(text, row, said, self.lang, "soniox", src_lang=src_lang, src=src, begun=begun)
@@ -226,6 +235,10 @@ class SxLane:
 
     def ears_used(self, seqs, readings):
         pass
+
+    def still(self):
+        """No caption is on its way up."""
+        return self.router.idle()
 
     def entry(self, row, lang, src_lang=None):
         return self._p.kept(row, lang, self._p.band_for(lang, src_lang))
@@ -239,8 +252,8 @@ class SxLane:
         text = self.quotes.fix(text, lang)
         j, into = row.j, self.entry(row, lang, src_lang)
         times = sorted(t for t in said or () if t is not None)
-        shown = js.js_round(p.wall)
-        p.keep(into, row, lang, text, f"s{p.caps + 1}", begun, src, by if p.cfg.router else "")
+        shown, alone = js.js_round(p.wall), not into.get("tgt")
+        p.keep(into, row, lang, text, f"s{p.caps + 1}", begun, src, p.named(by))
         into.update(by=by, why=why, shown=shown, **({"lang": lang} if into is j else {"band": band}))
         if times:
             j["spoke"] = js.js_round(min(times[0], j.get("spoke") or times[0]))
@@ -258,7 +271,7 @@ class SxLane:
         p.emit("shown", cap.id, said)
         p.segments += 1
         p.emit("reason", why)
-        p.log("info", f"[{lang}] " + ("Soniox" if why == "soniox" else "Router → " + why) + f" caption [{js.length(text)}c] {js.clip(text, 60)}")
+        p.wrote(cap, why, by, alone, f"[{lang}] ")
         if band == 0:
             p.emit("say", cap.id, text, lang, t)
         self.joins.up(cap, src)

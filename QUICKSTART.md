@@ -57,11 +57,11 @@ silent (the sound desk's send, the embedded audio, a cable): restarting Áron wi
 not bring it back.
 
 **How big each piece is (Pace).** Pace, in Settings › Speech-to-text, sets how much
-text goes to the translator at a time: **Pronto** (~3–7 words), **Moderato**
-(~7–10, the default), **Lento** (~10–14). Smaller pieces reach the screen
-sooner; bigger ones give the translator more context. A change applies at the
-next cut. Under the **Decision Router** Pace is greyed out: Soniox's own
-segments set the size.
+text goes to the translator at a time: **Soniox** (its own pieces, about 6 words, the
+default and the quickest), **Pronto** (~3–7 words), **Moderato** (~7–10), **Lento**
+(~10–14). Smaller pieces reach the screen sooner; bigger ones give the translator more
+context. A change applies at the next cut. Under the **Decision Router** Pace is greyed
+out: it is always Soniox there.
 
 **Which model translates.** The **Model** menu picks the translator.
 `claude-haiku-4-5` is the default and among the fastest (~0.6 s per caption).
@@ -126,7 +126,8 @@ Watch the meter: the bar is the input level, −60 to 0 dB.
 A row is what the voice says in one breath, a sentence as a rule, with the words
 it translates beside it. **▶** says a row again (instant if Speak was on — the clip
 is reused; made on demand if Speak was off), and **♪** marks the one being said.
-The **?** button at the top right opens the illustrated guide,
+The first button at the top right, **About this service**, takes what the service is and the names that will
+be said; it is lit while something is in it. The **?** button there opens the illustrated guide,
 `QUICKSTART.pdf`. The **Diagnostics** button beside it opens the last tab of Settings
 (engine/capability status + a live event log, with a Copy button), and
 **Clear** wipes both caption panels without stopping the session. **Clear wall**
@@ -242,4 +243,4 @@ you on first run.
 | **Can't start the server — "address already in use"** | An old server is still running on port 5000. Stop it (or set `CT_PORT`) and relaunch. |
 | **Start button does nothing** | Hard-refresh the page (**Ctrl+Shift+R**). If still dead, press **F12 → Console** and read the red error. |
 | **Mic blocked / "Mic error"** | Browsers only allow mic capture over **`localhost`** or **HTTPS**. Opening the page via a LAN IP over `http://` will fail — keep it on `localhost`, or set up HTTPS before using another device. |
-| **Captions cut mid-sentence** | Move **Pace** one step slower (Pronto → Moderato → Lento). **Captions lag** → one step faster. |
+| **Captions cut mid-sentence** | Move **Pace** one step slower (Soniox → Pronto → Moderato → Lento), or pick `gpt-6.1-terra` or `gpt-6.2-sol` as the Model: they join Soniox's pieces. **Captions lag** → one step faster. |

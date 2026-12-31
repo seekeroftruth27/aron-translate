@@ -3,6 +3,8 @@ once; from here it reaches every output.
 
 A caption is put as
     partial  a growing translation's whole words (projectors only)
+    early    the beginning of a caption whose sentence is still being said (aron/pipeline/early.py): seconds
+             pass before the rest, so the website has it too
     final    the caption, committed
     fix      a rewrite of one already shown (a seam, a quotation mark): not ProPresenter,
              whose Message only ever takes new lines
@@ -76,7 +78,7 @@ if (os.environ.get("CT_PROJECTOR_WALLPAPER") or "").strip():
 STRIP = _env_on("CT_PROJECTOR_STRIP", "0")
 
 
-KINDS = {"partial", "final", "fix", "edit"}
+KINDS = {"partial", "early", "final", "fix", "edit"}
 SEGS, REMEMBER = 40, 500           # captions kept for the projectors, of each language; their languages and times
 BANDS = 5                          # a band no caption for the room has: the website's, for one shown as it was said
 
@@ -120,8 +122,9 @@ class Wall:
         text = text[:2000]
         m = self._remember(a)
         where = {"on": m.get("on", ["0"]), **({"lang": m["lang"]} if "lang" in m else {})}
-        self._store(a["cap"], text, kind != "partial", where)
-        self._engine.hub.publish("wall", "wall.caption", {"cap": a["cap"], "text": text, "final": kind != "partial", **where})
+        done = kind not in ("partial", "early")
+        self._store(a["cap"], text, done, where)
+        self._engine.hub.publish("wall", "wall.caption", {"cap": a["cap"], "text": text, "final": done, **where})
         if kind != "partial":
             c = {"cap": a["cap"], "text": text, "kind": kind, **m}
             for out in self._outputs:
@@ -147,7 +150,7 @@ class Wall:
             m["lang"] = lang.strip().lower()[:12]
         if isinstance(on, list):                         # as last said: the table may change while it is coming
             m["on"] = self._has([k for k in on if isinstance(k, str)][:8], m.get("lang"))
-        if a.get("kind") in ("partial", "final"):
+        if a.get("kind") in ("partial", "early", "final"):
             m.pop("band", None)
         if isinstance(band, int) and not isinstance(band, bool) and 0 <= band < 16:
             m["band"] = band

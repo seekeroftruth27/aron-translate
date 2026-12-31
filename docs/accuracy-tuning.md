@@ -15,6 +15,9 @@ editing).
 
 ## The recommended setup, at a glance
 
+- **About this service** (the first button at the top right): what the service is, and the names that will be said. No
+  model knows your people. On a vigil it put more wrong captions right than any other setting here, for nothing
+  ([what it does](../README.md#settings-in-detail))
 - **Model** = `gpt-6-sol (fast tier)`, in Settings › **Translator**
 - **Decision Router** on, under it
 - One **ear** on (Gemini Live is the strongest), in Settings › **Speech-to-text**, *Extra ears*

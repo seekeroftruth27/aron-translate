@@ -59,6 +59,15 @@ class WallRules(unittest.TestCase):
         self.assertEqual(self.shown(), [("s1", "Peace to you.", True)])
         self.assertEqual(self.out.got, [("s1", "Peace to you.", "final")])     # a partial is the projector's alone
 
+    def test_the_beginning_of_a_long_one(self):
+        """aron/pipeline/early.py: seconds pass before the rest, so it is no projector's alone."""
+        self.put(1, "A rich man", "early", lang="en")
+        self.assertEqual(self.shown(), [("s1", "A rich man", False)])
+        self.put(1, "A rich man had a ", "partial")
+        self.put(1, "A rich man had a steward.", lang="en")
+        self.assertEqual(self.shown(), [("s1", "A rich man had a steward.", True)])
+        self.assertEqual(self.out.got, [("s1", "A rich man", "early"), ("s1", "A rich man had a steward.", "final")])
+
     def test_a_language_learned_later_is_kept(self):
         """With one language a partial does not say its language, its final does: the page of
         one language alone (/projector?lang=ro) never showed it (2026-12-15)."""
@@ -368,6 +377,19 @@ class Each(unittest.TestCase):
         w.clear()
         self.assertTrue(until(lambda: {"action": "clear"} in got))
         self.assertNotIn("s2", [p.get("id") for p in got])
+
+    def test_the_beginning_of_a_long_one_goes_to_the_website_and_nowhere_else(self):
+        """aron/pipeline/early.py. ProPresenter's box and YouTube's track take whole lines."""
+        web_, pp, yt = [], [], []
+        outs = [web.WebText(lambda p: (web_.append(p), True)[1], log=quiet), youtube.YouTube(lambda *a: yt.append(a[1])),
+                propresenter.ProPresenter(lambda t: (pp.append(t), (True, None))[1], lambda: (True, None), log=quiet)]
+        for kind, text in (("early", "A rich man"), ("final", "A rich man had a steward.")):
+            for o in outs:
+                o.caption({"cap": "s1", "text": text, "kind": kind, "lang": "en", "on": ["pp"]}, {"web": True})
+            self.assertTrue(until(lambda: web_ and web_[-1]["text"] == text))         # noqa: B023
+        self.assertEqual([(p["id"], p["text"], p["done"]) for p in web_], [("s1", "A rich man", False), ("s1", "A rich man had a steward.", True)])
+        self.assertTrue(until(lambda: pp), pp)
+        self.assertEqual((pp, yt), (["A rich man had a steward."], ["A rich man had a steward."]))
 
     def test_the_website_gets_every_caption_after_it_was_down(self):
         """Drill D2: however long the host was away, it catches up in order."""

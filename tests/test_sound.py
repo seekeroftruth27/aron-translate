@@ -149,12 +149,16 @@ class PrayingRoom(unittest.TestCase):
         r = self.hear(np.zeros(3 * SR))[-1]
         self.assertEqual((r["depth"], r["harm"], r["db"] < -100), (None, None, True))
 
-    def test_the_floor_follows_the_feed(self):
-        """A window far quieter than this feed's loud ones is not judged, however loud the feed is."""
-        for amp in (0.3, 0.003):
-            p = sound.Prayer()
-            self.assertIsNotNone(self.hear(room(12, amp), p=p)[-1]["depth"], amp)
-            self.assertIsNone(self.hear(room(4, amp / 100), p=p)[-1]["depth"], amp)
+    def test_how_loud_it_is_does_not_matter(self):
+        """2026-12-27: a congregation praying 36 dB under the song before it was taken for silence."""
+        p = sound.Prayer()
+        self.hear(chord(12, amp=0.3), p=p)
+        loud = self.hear(room(6, 0.3))[-1]
+        for amp, under in ((0.003, 40), (0.0001, 69.5)):             # the second on a feed 30 dB too low
+            quiet = self.hear(room(6, amp), p=p)[-1]
+            self.assertAlmostEqual(loud["db"] - quiet["db"], under, delta=0.5)
+            for k in ("depth", "harm"):
+                self.assertAlmostEqual(quiet[k], loud[k], delta=0.01)
 
 
 class StandIn:
@@ -181,6 +185,45 @@ class StandIn:
 
     def print_of(self, take):
         return sound.Models.print_of(self, take)
+
+
+class Voices(unittest.TestCase):
+    """Is there anybody in a window that measures like a praying room? YAMNet says so, of a quiet one only
+    once it is turned up."""
+
+    def setUp(self):
+        self.asked = []
+
+    def net(self, x):
+        """Hears speech in what is as loud as a speaker."""
+        self.asked.append(20 * np.log10(np.sqrt(np.mean(x ** 2))))
+        scores = np.zeros((1, 521), np.float32)
+        scores[0, 0] = 0.9 if self.asked[-1] > -30 else 0.0
+        return [scores, np.zeros((1, 1024), np.float32), None]
+
+    def voices(self, x, *runs):
+        return round(sound.voices(self.net, [{"speech": s, "music": m} for s, m in runs], x[-sound.YAM_WIN:]), 2)
+
+    def test_its_newest_runs_are_enough_when_they_hear_speech(self):
+        self.assertEqual((self.voices(room(1), (0.2, 0.0), (0.8, 0.0)), self.asked), (0.8, []))
+
+    def test_a_quiet_room_is_turned_up_and_asked_again(self):
+        for amp in (0.1, 0.005, 0.0005):
+            self.assertEqual(self.voices(room(1, amp), (0.0, 0.0), (0.05, 0.0)), 0.9, amp)
+        for db in self.asked:
+            self.assertAlmostEqual(db, -25, delta=0.2)               # each as loud as a speaker, whatever it was
+
+    def test_not_under_music_nor_in_digital_silence(self):
+        self.assertEqual(self.voices(room(1, 0.005), (0.1, 0.9), (0.05, 0.3)), 0.1)
+        self.assertEqual(self.voices(np.zeros(SR), (0.0, 0.0)), 0.0)
+        self.assertEqual(self.asked, [])
+
+    def test_a_click_in_the_silence_is_cut_to_full_scale(self):
+        x = np.full(sound.YAM_WIN, 0.0002)
+        x[5000] = 0.2
+        seen = []
+        sound.voices(lambda y: seen.append((y.dtype, float(np.abs(y).max()))) or self.net(y), [], x)
+        self.assertEqual(seen, [(np.float32, 1.0)])
 
 
 class Listening(unittest.TestCase):
@@ -217,6 +260,27 @@ class Listening(unittest.TestCase):
         self.assertEqual((len(packed), list(packed[:7])), (1024, [255, 0, 0, 255, 0, 255, 255]))
         self.assertEqual(round(float(talk.unpack(r["emb"], r["top"])[0]), 2), 3)    # as aron/talk.py reads it
         self.assertEqual({c for c, _, _ in self.got}, {"A"})
+
+    def test_a_prayer_reading_says_whether_there_are_voices(self):
+        n = self.l.open("A", "s", 48000, 0)
+        self.hear(n, voice(4, 48000))
+        self.assertEqual([round(r["voices"], 2) for r in self.named("prayer")], [0.9] * 3)
+        self.assertEqual(self.models.yam, len(self.named("music")))  # the music detector's own runs said so
+        self.models.speech = 0.1
+        self.hear(n, voice(4, 48000))
+        self.assertGreater(self.models.yam, len(self.named("music")))        # asked again
+        self.assertEqual(round(self.named("prayer")[-1]["voices"], 2), 0.1)
+        self.models.none = True
+        self.hear(n, voice(1, 48000))
+        self.assertIsNone(self.named("prayer")[-1]["voices"])        # nobody can say
+
+    def test_a_run_from_before_a_gap_says_nothing_of_now(self):
+        n = self.l.open("A", "s", 16000, 0)
+        self.hear(n, voice(3))
+        self.assertEqual(self.l._take.runs[-1][1]["speech"], np.float32(0.9))
+        self.l._take.runs = [(end - 2 * SR, r) for end, r in self.l._take.runs]      # its music runs were skipped since
+        self.models.speech = 0.2
+        self.assertAlmostEqual(self.l._voices_in(self.l._take), 0.2, places=5)
 
     def test_a_voiceprint_every_four_seconds_of_speech_when_somebody_is_known(self):
         n = self.l.open("A", "s", 44100, 0)
@@ -303,6 +367,7 @@ class Listening(unittest.TestCase):
         self.settle()
         self.assertEqual(len(self.named("prayer")), 19)
         self.assertEqual(len(self.named("music")), 18)               # of 39: those in the last 9 s of 20
+        self.assertEqual([r["voices"] is None for r in self.named("prayer")], [True] * 10 + [False] * 9)     # nor is it asked of voices
 
     def test_one_detectors_fault_is_not_anothers_and_is_said_once(self):
         self.models.yamnet = lambda: (lambda x: 1 / 0)
@@ -317,7 +382,7 @@ class Listening(unittest.TestCase):
         n = self.l.open("A", "s", 16000, 0)
         self.hear(n, voice(2.1))
         heard = self.l.state["heard"]
-        self.assertEqual((set(heard["music"]), set(heard["prayer"])), ({"music", "speech", "drums"}, {"depth", "harm", "db"}))
+        self.assertEqual((set(heard["music"]), set(heard["prayer"])), ({"music", "speech", "drums"}, {"depth", "harm", "db", "voices"}))
         self.assertLess(len(json.dumps(self.l.state)), 200)          # it goes to every page each second
         self.hear(n, np.zeros(3 * SR))
         self.assertIsNone(self.l.state["heard"]["prayer"]["depth"])

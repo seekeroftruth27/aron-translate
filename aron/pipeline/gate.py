@@ -1,5 +1,5 @@
 """What may not reach the wall though it was said: tongues, words too unclear to make
-captions of, and (one way) what is already in the captions' language.
+captions of, a few words over and over, and (one way) what is already in the captions' language.
 
 Speaking in tongues with no interpreter (1 Cor 14:28): Soniox always writes some language,
 and a translator makes a confident caption of it. What gives it away is the language it is
@@ -8,13 +8,17 @@ so, and not one word of some 110,000 in 29 recorded services did. Confidence is 
 for near-silence, below anything a real service gave.
 """
 from .. import js
-from . import words
+from . import seams, words
 
 LID_MIN_CHARS = 40                 # a unit this long is enough to tell its language by
 SAME_LANG_SHARE = 0.8
 SHORT_SHARE, SHORT_TOKENS = 1, 3   # a shorter one must all agree, and not be a word or two
 TONGUE_SHARE, TONGUE_LETTERS = 0.6, 12
 UNCLEAR_CONF, UNCLEAR_WORDS = 0.08, 5
+# In the hush between two speakers Soniox can write a few words over and over that nobody said: on
+# 2026-12-27 up to 27 rows running, 0.4 s apart, four times in one service.
+# Two are shown, for people do say a thing twice; the rest are held until something else is said.
+REPEAT_WORDS, REPEATS_SHOWN, REPEAT_GAP_MS = 4, 2, 2500
 # After tongues a short fragment is the same speech, not a quoted word: for this long the
 # floor on letters is gone. A lone "Shalom" in a sermon still needs it.
 TONGUE_STICKY_MS = 10000
@@ -33,9 +37,18 @@ def clear_language(text, langs, share):
     return lang, part, total, short
 
 
+def phrase(text):
+    """What a unit says, once: ("good", "night") of "Good night. Good night.", or None where that is
+    more than a few words."""
+    w = [k for k in (seams.word_key(x) for x in js.words(text or "")) if js.has_letnum(k)]
+    n = next((n for n in range(1, min(len(w), REPEAT_WORDS) + 1) if len(w) % n == 0 and w == w[:n] * (len(w) // n)), 0)
+    return tuple(w[:n]) or None
+
+
 class Gate:
     def __init__(self, home=""):
         self.home, self._tally, self._total, self._tongue_at = home, {}, 0, -1e9
+        self._run = (None, 0, 0)                         # the words said last, how often running, and until when
         self.ticked = set()                              # earlier in this service: whoever spoke one speaks on
 
     def room(self, langs):
@@ -90,6 +103,15 @@ class Gate:
             if mean < UNCLEAR_CONF:
                 held = {"code": "unclear", "note": "(not clear enough to translate)", "detail": "confidence " + js.to_fixed(mean, 2)}
         return (None, held) if cfg.tongue_gate == "watch" else (held, None)
+
+    def repeats(self, text, said, wall):
+        """The same few words again, straight after the last time, and shown twice already."""
+        what, times = phrase(text), [t for t in said or () if t is not None]
+        first, last = (min(times), max(times)) if times else (wall, wall)
+        was, n, end = self._run
+        n = n + 1 if what and what == was and first - end <= REPEAT_GAP_MS else 1
+        self._run = (what, n, last)
+        return {"code": "repeat", "note": "(repeated — not translated)", "detail": f"time {n}"} if n > REPEATS_SHOWN else None
 
     def same_language(self, text, langs, cfg):
         """One way only: what is already in the captions' language needs no translating. Too

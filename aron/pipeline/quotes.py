@@ -2,14 +2,15 @@
 
 Captions are cut mid-thought, so a quotation opens in one and closes, or doesn't, several
 later, and its writers disagree on style. Here: one style a language; a closer with nothing
-open is dropped; an opener still waiting after MAX_WORDS, longer than any verse quoted in one
-breath, is taken back out of the line that opened it. Only marks ever move, never a word.
+open is dropped; an opener still waiting after MAX_WORDS, longer than most passages are that
+somebody reads out, is taken back out of the line that opened it. Only marks ever move, never
+a word.
 """
 import re
 
 from .. import js
 
-MAX_WORDS = 60
+MAX_WORDS = 150                    # 60 until 2026-12-30: readings of 90 words lost their marks, though the Model closed them at their end (joins.py)
 # Opener then closer; any other language takes English “…”. After a low „ a “ closes.
 STYLE = {"ro": "„”", "pl": "„”", "hu": "„”", "de": "„“", "cs": "„“", "sk": "„“", "bg": "„“",
          "fr": "«»", "es": "«»", "it": "«»", "ca": "«»", "ru": "«»", "uk": "«»", "el": "«»", "no": "«»",
