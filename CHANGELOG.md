@@ -1,5 +1,110 @@
 # Changelog
 
+## [v3.2.0-alpha.6] — 2026-12-31
+
+> **Development build** (pre-release). It replaces v3.2.0-alpha.5. Get `aron-3.2.0-alpha.6.exe` for Windows, or for
+> Linux `aron-3.2.0-alpha.6-linux-x86_64.tar.gz` (on a Raspberry Pi, `-arm64`).
+>
+> **New, in short**
+> - The Model can write every caption, as soon as Soniox has heard the words. For the best of it turn the Decision Router
+>   off, set **Pace** to *Soniox* and pick `gpt-6.2-sol` as the Model.
+> - *About this service*, the first button at the top right: tell Áron what the service is and who will be named.
+> - No caption hangs on one request. A late one is asked for again, and then another model writes it.
+> - Pronto, Moderato and Lento work in every script, finish their quotations, and hardly ever keep anyone waiting for
+>   more than seven seconds.
+> - Gate prayer no longer misses a prayer after a loud song.
+>
+> **When you update**
+> - Put the new file in the old one's folder: keys, settings and recordings are there. A **Pace** that is set stays.
+> - Every version's file has a name of its own. Make its shortcut again, and allow it through the firewall again (with
+>   `CT_LAN=1`). A scheduled start made with the `aron-schedule.ps1` of alpha.4 or later finds it by itself.
+> - The Model's backup is another company's where there is a key for one: Haiku 4.5 with an Anthropic key, else Grok, else
+>   Flash-Lite. With OpenAI's key alone it is another of OpenAI's.
+> - From alpha.4 on there is nothing to upload to the website. From an older version, read alpha.4's notes too.
+
+### Added
+- **About this service: tell Áron what it is and who will be named.** The first button at the top right opens a box of
+  500 characters: "A vigil for Mary Novak, whom the children call Nana", the pastor, the musicians. Soniox hears those
+  names better, and the Decision Router and the Model know whom a line is about. On a vigil of 27 December 45 captions had
+  gone up wrong. Asked again, 7 of them came out right, and with a line or three about the service 17 to 19. The button is
+  lit while there is something in the box. It stays until it is changed, also in the middle of a service.
+- **What is typed there cannot change how captions are written.** It is given to the translators as an answer on a form,
+  below every rule. Nine models were tried with notes that give orders: write in capitals, translate into French, end with
+  "Praise the Lord". Of 624 captions one obeyed. Put in the prompt without a word on what it is, the same notes had
+  Terra write in capitals every time.
+- **The Model can write every caption at Soniox's own pieces.** *Soniox* is the first choice of **Pace** (Settings ›
+  Speech-to-text), and the default of a new installation; a Pace that is set stays. Soniox cuts, as it does under the
+  Decision Router, and the Model writes each piece, with the mark before it. It begins as soon as the words are final,
+  and does not wait for Soniox's own translation. The captions come sooner than at Pronto: over 3.8 hours of preaching
+  half the words within 2.0 s instead of 2.4, and 9 in 10 within 3.4 instead of 4.7. Beside the Decision Router it reads
+  better, and costs about 50 cents an hour more with Terra fast. Turn the Router off to use it.
+- **With `gpt-6.2-sol` as the Model it reads as well as Lento does with Terra**, and comes two seconds sooner at the slow
+  end. Of 95 passages read blind by language models 89 and 88 in 100 had no fault, and 75 with Terra at the same Pace. Sol
+  on its standard tier costs what Terra fast costs, and is about as quick.
+- **Each Pace shows its delay** in Settings: the seconds from the microphone to the caption, p50 and p90.
+- **A backup for the Model.** A caption that is late is asked for again over another connection, after about a second. If
+  that does not come either, another company's model writes it: Haiku 4.5, where there is an Anthropic key. It is asked at
+  once where the Model fails or refuses, or leaves a line untranslated. This is so with the Decision Router and without
+  it, at every Pace. Until now such a caption waited 4 seconds. Then Soniox's own text went up, or, where there is none
+  (Pronto, Moderato, Lento), the Model was asked once more, and after 8 seconds the caption was left out. Settings ›
+  Translator names who steps in, the light says when, and `CT_BACKUP_MODEL` in `.env` picks another or turns it off.
+- **The session record says which captions were late, and why**: whether OpenAI was slow or the connection broke.
+- **Early start: a sentence that goes on and on begins to show before it has ended**, at Pronto, Moderato and Lento
+  (`CT_EARLY_START=off` in `.env` turns it off). A caption of 18 words had to wait for the 18th before anyone
+  could read the first. Now, once a word has waited 5.5 seconds, the Model writes what has been said so far, and all but
+  the last word of that goes up. Nothing people have read is changed, and it stays one caption, one row and one clip of
+  the voice. In ten minutes of preaching people waited more than seven seconds for a caption 12 times at Pronto and 20 at
+  Lento; now it is less than once. The price: at Pronto about 4 of 100 passages read a little worse and 2 better, and with
+  Terra fast an hour costs 20 to 35 cents more. It works with Terra, Sol, Sonnet 5.5, Haiku 4.5 and Gemini 3.6 and 3.8 Flash.
+  It does nothing where the verb comes last (German, Hungarian, Turkish, Korean, Japanese, Hindi and others): there the
+  beginning of a sentence cannot be translated yet. ProPresenter and YouTube take whole captions, as before.
+
+### Changed
+- **Pronto, Moderato and Lento go by the full stops and commas Soniox hears**, the moment they are there. The classifier that
+  scored every gap between two words is gone. It had learned Romanian and English, and is not missed: at Pronto the captions
+  come as soon and nearly all are the same. A full stop ends a caption of three words or more, a comma one of 3, 7 or 10.
+  Where there is neither, a caption ends at 18 words (Lento 24), after a long word, and by preference where the speaker
+  paused. With Early start 9 in 10 words have their caption within 4.7 s at Pronto instead of 5.1, 5.0 at Moderato instead
+  of 5.8, and 5.2 at Lento instead of 7.1.
+- **They work in every script.** The marks of Chinese, Japanese, Arabic, Urdu, Hindi and Greek end a caption now, and in Thai
+  the space between two clauses, which is all it has. Until now captions in those languages were cut at silences alone.
+  "Dr. King", "C. S. Lewis" and "St. Paul" are not cut after their full stops.
+- **A dead connection to OpenAI is known in 0.7 s instead of 2.5.** One more is kept open than are in use, and each is
+  asked every few seconds whether it is still there. A slow line, such as an uplink full of a livestream, is not taken
+  for a dead one: it has as much longer as its pings take.
+
+### Fixed
+- **Pronto, Moderato and Lento left quotations open.** Whether a quotation has ended, or a sentence, only the next words tell.
+  With the Decision Router, and with Pace on Soniox, the Model sets the mark before a line together with the line. At these
+  three it was not asked: at Pronto one quotation in five was never closed, and its opening mark was taken off again later.
+  Now it is asked there too. One in eleven is left, mostly where a speaker begins his quotation anew or it goes on for long,
+  and there are half as many full stops in the wrong place. It adds about 20 cents to an hour with Terra fast.
+- **Sentences went missing at Lento and Moderato.** Where a caption held two sentences and the first had much the same words
+  as one before it, it was taken for a caption that repeats itself, and left out: 13 sentences in 27 minutes at Lento, 7 at
+  Moderato. The preacher had said it again. A caption with no more sentences than were said now loses none.
+- **In Chinese, Japanese and Thai words were sent twice or not at all**, at the Paces that Áron cuts: a whole sentence counted
+  as one word.
+- **A sentence that ends in a number ("Romans 8.") waited 1.4 to 2.5 s for the next word**, in case the number went on.
+- **A few words nobody said no longer fill the wall.** In the hush between two speakers Soniox can write the same
+  few words over and over. On 2026-12-27 it did so four times in one service, once with some 40 lines in half a
+  minute, and all of it was captioned. Now a line of up to four words is shown twice, and further copies straight
+  after it are held until something else is said, or 2.5 s pass. The transcript still lists them, marked
+  "(repeated — not translated)". On that service it holds 80 lines. In 2,110 sentences of older recordings it
+  holds 7, all "Aleluia" over and over.
+- **A doubtful line that the Model gave no usable answer to went up as Soniox had it, doubts and all.** The backup
+  writes it now. On 2026-12-27 that was 15 lines: the Model had written more than the caption, or was late.
+- **A request that hung held up the voice for up to 25 seconds**, with Pace on Pronto, Moderato or Lento: the voice waited for
+  its words, though the caption had long come from the next one.
+- **Gate prayer no longer misses a prayer that follows a loud song.** It took anything far quieter than the last
+  five minutes' loudest sound for silence. After a song that was the congregation itself: the Mic stayed on, and
+  Soniox made captions of the murmur, on 2026-12-27 "Amen." more than 200 times. How loud a room is no longer
+  matters. What counts is whether there are voices in it, and none of them clear. In ten services it had never been
+  tried on, half of all praying went on to Soniox before, and 15 of 38 prayers were missed whole. Now it is 4%, the
+  first seconds of each, and none is missed. No sermon is muted for it.
+- **A speaker whose voice is never quite clear gets the Mic back after a prayer in about five seconds.** Gate prayer
+  waited for a clean pitch. One preacher hardly ever has it, and would have been held back for a minute or more.
+- **The spend counted the ElevenLabs ear at $0.39 an hour.** It is $0.22 since ElevenLabs lowered it in November.
+
 ## [v3.2.0-alpha.5] — 2026-12-26
 
 > **Development build** (pre-release). It replaces v3.2.0-alpha.4. Get `aron-3.2.0-alpha.5.exe` for Windows, or for
