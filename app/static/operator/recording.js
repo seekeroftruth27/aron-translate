@@ -21,7 +21,7 @@ function hms(sec){
 export function renderRec(st){
   recState=st||recState;
   const on=!!recState.enabled, n=recState.clips||0;
-  // Only the settings snapshot moves the switches. A status sample can predate an edit.
+  recBox.checked=on; recAutoBox.checked=!!recState.autosave;
   // The readout is the recording's own two facts: how much audio, and how many
   // lines of it. "full" is the only state that needs explaining, because it is
   // the only one where speaking on is no longer being recorded.
@@ -45,8 +45,10 @@ export async function recCall(action,extra){
     renderRec(d); return d;
   }catch(e){ log('warn','recording: '+e.message); return null; }
 }
-recBox.addEventListener('change',saveSettings);
-recAutoBox.addEventListener('change',saveSettings);
+recBox.addEventListener('change',()=>{ recCall(recBox.checked?'on':'off'); saveSettings(); });
+recAutoBox.addEventListener('change',()=>{
+  recCall(recAutoBox.checked?'autosave_on':'autosave_off'); saveSettings();
+});
 recSaveBtn.addEventListener('click',async()=>{
   recSaveBtn.disabled=true;
   const d=await recCall('save',{reason:'operator'});

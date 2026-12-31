@@ -9,7 +9,6 @@ and are skipped without it; no key is read and no provider is called):
 
     python -m unittest discover -s tests -v
 """
-import codecs
 import importlib.util
 import json
 import os
@@ -345,8 +344,8 @@ class TranslateEndpoint(unittest.TestCase):
     def test_a_reply_without_the_clue_is_unchanged(self):
         for flagged in (True, False):
             for text in ORDINARY[:-1]:
-                # the source and clue as long as the reply, as for an honest translation; and the source in other words (test_as_said.py)
-                case = {"text": codecs.encode(text, "rot13"), "flagged": {"en": text, "why": "misheard"}}
+                # the source and clue as long as the reply, as for an honest translation
+                case = {"text": text, "flagged": {"en": text, "why": "misheard"}}
                 lines, _ = self.post(case, text, chunk=2, flagged=flagged)
                 final = [m for m in lines if m["type"] == "final"][-1]
                 self.assertEqual("".join(m["text"] for m in lines if m["type"] == "delta"), text)

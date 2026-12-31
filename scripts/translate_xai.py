@@ -60,10 +60,9 @@ import threading
 import time
 import uuid
 
-import early_note
 import outbound
 # Shared prompting/hardening -- one source of truth in translate_claude.
-from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, before_line, chat_turns,
+from translate_claude import (SYSTEM_PROMPT, LANGUAGES, TARGET_LANGUAGES, chat_turns,
                               DEFAULT_TARGET_LANG, _strip_meta, _tag_for,
                               history_turns, system_prompt_for)
 
@@ -201,26 +200,13 @@ def _classify(m):
     }
 
 
-def _fallback_models():
-    return [{"id": m, "non_reasoning": "non-reasoning" in m,
-             "context_length": None, "in_price": None, "cached_price": None,
-             "out_price": None, "recommended": True, "fallback": True}
-            for m in XAI_MODELS]
-
-
-def cached_models(saved=None):
-    """Local choices during startup. Keep a saved Grok selection through a slow discovery."""
-    with _CATALOGUE_LOCK:
-        models = list(_catalogue["models"]) or _fallback_models()
-    if (isinstance(saved, str) and len(saved) <= 64 and saved.isprintable()
-            and is_xai_model(saved) and not is_reasoning_model(saved)
-            and saved not in {m["id"] for m in models}):
-        models.append({"id": saved, "fallback": True})
-    return models
-
-
 def list_models(force=False):
-    """Refresh the TTL cache on a provider thread. Startup and /caps use cached_models."""
+    """Live text-model catalogue, classified and TTL-cached.
+
+    NEVER raises and never blocks longer than a short timeout: the caption
+    server calls this from /caps, which gates the whole UI, so an xAI outage
+    must degrade to the static fallback rather than hang the operator's page.
+    """
     now = time.time()
     with _CATALOGUE_LOCK:
         fresh = _catalogue["models"] and now - _catalogue["at"] < _CATALOGUE_TTL_S
@@ -248,7 +234,12 @@ def list_models(force=False):
             print(f"[xai] model catalogue fetch failed ({exc}); using fallback",
                   file=sys.stderr)
     if not models:
-        models = _fallback_models()
+        # Static fallback: whatever this module shipped with, so the picker is
+        # never empty and the operator is never blocked from translating.
+        models = [{"id": m, "non_reasoning": "non-reasoning" in m,
+                   "context_length": None, "in_price": None, "cached_price": None,
+                   "out_price": None, "recommended": True, "fallback": True}
+                  for m in XAI_MODELS]
     with _CATALOGUE_LOCK:
         _catalogue.update(at=now, models=models)
     return list(models)
@@ -433,20 +424,34 @@ def _get_session():
     return _session
 
 
-def warm(on_models=None):
-    """The catalogue request itself warms the pooled TLS connection."""
-    models = list_models(force=True)
-    if on_models and not any(m.get("fallback") for m in models):
-        on_models(models)
-    check_default_model()
+def warm():
+    """Pre-open the pooled TLS connection to the API host (unauthenticated
+    GET; any response counts -- urllib3 pools it with no idle-time expiry).
+    Called at server startup so the first Grok translation doesn't pay the
+    handshake. Best-effort."""
+    try:
+        from urllib.parse import urlsplit
+        u = urlsplit(XAI_URL)
+        _get_session().get(f"{u.scheme}://{u.netloc}/",
+                           timeout=(CONNECT_TIMEOUT_S, 5.0))
+    except Exception:
+        pass
+    # Populate the model catalogue on the same background thread, so /caps is
+    # served from cache on the operator's first page load instead of blocking
+    # on an upstream round trip.
+    try:
+        list_models(force=True)
+        check_default_model()   # catch a silently-remapped pin at startup, not mid-service
+    except Exception:
+        pass
 
 
 def _build_payload(text, history, model, target_lang, stream, temperature,
-                   draft=None, pair=None, expressive=False, about=""):
+                   draft=None, pair=None, expressive=False):
     """Chat Completions payload with the shared system prompt and the same
     tagged rolling history translate_claude replays."""
     tag = _tag_for(target_lang)
-    messages = [{"role": "system", "content": system_prompt_for(pair, expressive, before=bool(before_line(draft)), about=about, early=bool(early_note.of(draft)))}]
+    messages = [{"role": "system", "content": system_prompt_for(pair, expressive)}]
     messages += history_turns(history, tag)
     messages += chat_turns(tag, text, draft)        # a Router clue: its own system message
     payload = {
@@ -532,7 +537,7 @@ def translate(text: str, history=None, model: str = DEFAULT_MODEL,
 def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
                      temperature: float = 0.2, target_lang: str = DEFAULT_TARGET_LANG,
                      draft: str = None, conv_id: str = None, pair=None,
-                     expressive=False, about=""):
+                     expressive=False):
     """Like translate(), but yields the response text incrementally (SSE
     stream) -- same contract as translate_claude.translate_stream(): raw model
     output only, no meta-suppression (the caller does that on the full text).
@@ -541,7 +546,7 @@ def translate_stream(text: str, history=None, model: str = DEFAULT_MODEL,
     caption server needs no signature change."""
     import requests
     r = _post(_build_payload(text, history, model, target_lang, True, temperature,
-                             draft, pair, expressive, about),
+                             draft, pair, expressive),
               stream=True, conv_id=conv_id or conv_id_for(target_lang, pair))
     finish = None
     try:

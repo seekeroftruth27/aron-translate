@@ -4,32 +4,30 @@ of the pipeline's settings.
 import os
 import time
 
-import early_note
 import ears as extra_ears
-import join_judge
 import languages
 import router_gate
 import voice_director
 import voice_shorten
 from synthesize import AUDIO_MIME, SX_TTS_MODEL
 from translate_claude import ascii_key_problem, LANGUAGES, TARGET_LANGUAGES
-from translate_xai import cached_models as xai_cached_models
-from aron.config import _env_on, CT_LAN, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY, LITE
+from translate_xai import list_models as xai_list_models
+from aron.config import _env_on, HAS_EL_KEY, HAS_GEMINI_KEY, HAS_OPENAI_KEY, HAS_SONIOX_KEY, HAS_XAI_KEY
 from aron import speaker
 from aron.session import RECORDING
 from aron.outputs.web import PUBLISH_CAPABLE
 from aron.outputs.youtube import CT_YOUTUBE_LANG, YOUTUBE_CAPABLE
 from aron.outputs.propresenter import (CT_PROPRESENTER_FOLLOW_MIC, CT_PROPRESENTER_LOOK,
                                        CT_PROPRESENTER_QUIET_S, PROJECT_CAPABLE)
-from aron.outputs.wall import (CT_PROJECTOR_BG, CT_PROJECTOR_BOTTOM_PX, CT_PROJECTOR_FONT_PX, CT_PROJECTOR_H,
-                               CT_PROJECTOR_HIGHLIGHT, CT_PROJECTOR_LATEST_ONLY, CT_PROJECTOR_LEFT_PX,
-                               CT_PROJECTOR_LINES, CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W,
-                               PICTURE, STRIP)
+from aron.outputs.wall import (CT_PROJECTOR_BG, CT_PROJECTOR_BOTTOM_PX, CT_PROJECTOR_DWELL_MS,
+                               CT_PROJECTOR_FONT_PX, CT_PROJECTOR_H, CT_PROJECTOR_HIGHLIGHT,
+                               CT_PROJECTOR_LATEST_ONLY, CT_PROJECTOR_LEFT_PX, CT_PROJECTOR_LINES,
+                               CT_PROJECTOR_MAX_H_PX, CT_PROJECTOR_RIGHT_PX, CT_PROJECTOR_W)
 from aron.tts import (DEFAULT_TTS_PROVIDER, EL_EXPRESSION, EL_STABILITY, EL_STREAM, EL_VOICE_MODE,
                       SX_TIGHTEN, SX_TTS_CAPABLE, SX_VOICE_MODE, TTS_CAPABLE, TTS_PROVIDERS, VOICE_DELAY_S,
                       VOICE_STYLE_S)
 from aron.hearing import EAR_WAIT_MS, EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL
-from aron.translate import (_mt_p50, _pin_status, JOIN_JUDGE, MT_LATENCY, MT_SLOW, QUOTE_JUDGE, ROUTER_PRONOUN,
+from aron.translate import (_mt_p50, _pin_status, MT_LATENCY, MT_SLOW, QUOTE_JUDGE, ROUTER_PRONOUN,
                             ROUTER_TH, ROUTER_TIMEOUT_MS, ROUTER_UNSURE)
 from aron.voices import EL_CLONE_CAPABLE, SX_CLONE_MAX_SECONDS
 
@@ -42,17 +40,10 @@ if TONGUE_GATE not in ("drop", "watch", "off"):
 # The translator that also hears each caption's audio (gemini-3.6-flash + audio)
 # left the Model menu 2026-10-29; CT_GEMINI_AUDIO=1 offers it again.
 GEMINI_AUDIO = _env_on("CT_GEMINI_AUDIO", "0")
-# Who writes a line that the Model is late with, or fails (aron/service.py BACKUPS): a model of the menu, or off.
-BACKUP_MODEL = (os.environ.get("CT_BACKUP_MODEL") or "").strip().lower()
-# A sentence that goes on for long begins to show before it has ended (aron/pipeline/early.py), with the Models that
-# can go on with a caption that is up already.
-EARLY_MODELS = early_note.MODELS if _env_on("CT_EARLY_START", "1") else ()
 
 
-def _caps(saved_model=None):
+def _caps():
     return dict(
-        lite=LITE,                                     # Áron Lite's page, and its few settings (CT_LITE)
-        projector_window=LITE,                         # Áron Lite's own window: a double click fills the screen
         projector_socket=True,                         # projectors read the wall from /ws (polling where it cannot open)
         languages=LANGUAGES,                           # {code: display name}, includes "auto"
         target_languages=list(TARGET_LANGUAGES.keys()), # valid targets (excludes "auto")
@@ -66,10 +57,6 @@ def _caps(saved_model=None):
         router_unsure=ROUTER_UNSURE,
         router_pronoun=ROUTER_PRONOUN,                 # named in the session record
         quote_judge=QUOTE_JUDGE if HAS_OPENAI_KEY else "off",   # on | log | off (CT_QUOTE_JUDGE)
-        join_judge=JOIN_JUDGE if HAS_OPENAI_KEY else "off",     # on | off (CT_JOIN_JUDGE)
-        mark_models=join_judge.MODELS,                 # the Models that set the mark before a line themselves
-        early_models=EARLY_MODELS,                     # those a long caption begins early with (CT_EARLY_START)
-        backup_model=BACKUP_MODEL,                     # "": the service's own choice (CT_BACKUP_MODEL)
         router_model=router_gate.MODEL,                # named in the session record
         soniox_model=SONIOX_RT_MODEL,                  # the Recognizer menu's default
         soniox_models=SONIOX_RT_CHOICES,               # ... and its choices
@@ -93,9 +80,9 @@ def _caps(saved_model=None):
         # Settings › Voice › When behind: who can say a clip shorter (claude | openai | None) and whether
         # Luna can say what matters least (an OpenAI key); off altogether with CT_VOICE_SHORTEN=off
         voice_fit={"shorten": voice_shorten.backend(), "luna": voice_shorten.can_leave_out()},
-        # Settings › Voice › Voiceprint match: is its model here; and the rule's numbers, for the
-        # session record (aron/speaker.py)
-        voiceprint=os.path.isfile(speaker.MODEL_PATH),
+        # Settings › Voice › Voiceprint match: the voiceprint model the page runs (under /models/),
+        # or None; the rule's numbers, for the session record (aron/speaker.py)
+        voiceprint=speaker.model_file(),
         voiceprint_rule={"on": speaker.ON, "off": speaker.OFF, "gate": speaker.GATE, "speech_s": speaker.N * 4},
         # Soundcheck voice capture: which backends can clone, and which of them
         # can additionally remix the speaker's accent towards the target
@@ -115,8 +102,6 @@ def _caps(saved_model=None):
         ears=([{"name": n, "label": l} for n, l in extra_ears.available()]   # extra ears beside Soniox
               if EARS_ENABLED else []),                                      # (off unless CT_EARS=1)
         publish=PUBLISH_CAPABLE,     # the website's relay configured
-        lan=CT_LAN,                  # other computers may open the projectors
-        port=int(os.environ.get("CT_PORT") or 5000),   # Áron's own, and the first projector's
         youtube=YOUTUBE_CAPABLE,     # live captions posted to YouTube (CT_YOUTUBE_CAPTION_URL)
         youtube_lang=CT_YOUTUBE_LANG,  # ...in this language, which the replay .srt also keeps
         propresenter=PROJECT_CAPABLE, # ProPresenter's Message configured
@@ -133,9 +118,9 @@ def _caps(saved_model=None):
         projector_right=CT_PROJECTOR_RIGHT_PX,    # right margin (px, 0 = default 6vw)
         projector_latest_only=CT_PROJECTOR_LATEST_ONLY,  # show only the current message, not a history
         projector_lines=CT_PROJECTOR_LINES,       # lines a single long message may fill
+        projector_dwell=CT_PROJECTOR_DWELL_MS,    # hold each line this long before it scrolls up (ms)
         projector_highlight=CT_PROJECTOR_HIGHLIGHT,  # how many recent sentences stay bright
-        projector_wallpaper=PICTURE,              # .env's picture: its id, or ""
-        projector_strip=STRIP,                    # .env's dark strip
+
         # Session recording: the spoken clips are piling up server-side and can
         # be saved off (/record, /record/download). `record_autosave` is the
         # startup default -- the browser may flip it live for the run.
@@ -147,7 +132,7 @@ def _caps(saved_model=None):
         # turnover instead of rotting. Served from the background-refreshed
         # cache (see translate_xai.list_models) -- this endpoint gates the whole
         # UI, so it must never block on an upstream call.
-        xai_models=xai_cached_models(saved_model) if HAS_XAI_KEY else [],
+        xai_models=xai_list_models() if HAS_XAI_KEY else [],
         # Model health, both halves of it: identity drift found at startup, and
         # any model whose live median has run away from its pinned baseline.
         # Advisory -- the UI shows it, nothing acts on it.
@@ -177,29 +162,24 @@ def _key_health(name):
 def _pipeline_env():
     """The .env's part of the pipeline's settings (aron/pipeline/model.py), as /caps tells the page."""
     return {"tongue_gate": TONGUE_GATE, "quote_judge": QUOTE_JUDGE if HAS_OPENAI_KEY else "off",
-            "join_judge": JOIN_JUDGE if HAS_OPENAI_KEY else "off", "mark_models": list(join_judge.MODELS),
-            "early_models": list(EARLY_MODELS),
             "router_timeout_ms": ROUTER_TIMEOUT_MS, "router_unsure": ROUTER_UNSURE, "ear_wait_ms": EAR_WAIT_MS,
-            "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES,
-            "heard": sorted(languages.HEARD)}
+            "ear_labels": dict(extra_ears.available()) if EARS_ENABLED else {}, "names": LANGUAGES}
 
 
 def _netdiag():
-    """For /netdiag: each realtime host's DNS, TCP connect and TLS handshake times. Áron Lite's are those it
-    uses: OpenAI's model translates, and Anthropic's only makes the voice's long lines shorter."""
+    """For /netdiag: each realtime host's DNS, TCP connect and TLS handshake times."""
     import socket, ssl, concurrent.futures as _cf
     SAMPLES = 3
     hosts = []
     if HAS_SONIOX_KEY:
         hosts.append(("Soniox STT", "stt-rt.soniox.com"))
         hosts.append(("Soniox TTS", "tts-rt.soniox.com"))
-    if not LITE or os.environ.get("ANTHROPIC_API_KEY"):
-        hosts.append(("Anthropic", "api.anthropic.com"))
+    hosts.append(("Anthropic", "api.anthropic.com"))
     if HAS_OPENAI_KEY:
         hosts.append(("OpenAI", "api.openai.com"))
-    if HAS_XAI_KEY and not LITE:
+    if HAS_XAI_KEY:
         hosts.append(("xAI", "api.x.ai"))
-    if HAS_GEMINI_KEY and not LITE:
+    if HAS_GEMINI_KEY:
         hosts.append(("Google Gemini", "generativelanguage.googleapis.com"))
     if HAS_EL_KEY:
         hosts.append(("ElevenLabs", "api.elevenlabs.io"))

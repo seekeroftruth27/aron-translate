@@ -140,7 +140,7 @@ class Attendant(unittest.TestCase):
         self.assertNotEqual(pill[0], "active")
 
     def test_without_a_focus_cue_a_cited_verse_stays_amber(self):
-        """Green only when he brings the text into focus."""
+        """Jo's rule: green only when he brings the text into focus."""
         self.rig.cite(gate=dict(HEARS, citation=0.6))
         pill = self.rig.say("a woodworker sized up", gate=HEARS, track={"wait": 0.1, "v18": 0.85})
         self.assertEqual(pill, ("armed", "John 21:18"))

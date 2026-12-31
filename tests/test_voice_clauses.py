@@ -77,7 +77,7 @@ class ClauseVoiceTest(unittest.TestCase):
             self.assertEqual(self.push(text).wait(0.1), text)
             self.assertEqual(self.v.cuts["full stop"], n)
         for text in ("هل جاء اليوم إلى هنا،", "他，来，了，今天，"):
-            self.assertTrue(vc._COMMA.search(text) and not vc.SENT_END.search(text), text)
+            self.assertTrue(vc._COMMA.search(text) and not vc._END.search(text), text)
 
     def test_comma_waits_while_the_voice_has_audio_queued(self):
         a = self.push("Are we determined to follow Him,", lag=3.0)

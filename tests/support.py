@@ -30,9 +30,8 @@ _PINNED = {k: "" for k in (
     "CT_PUBLISH_URL", "CT_PUBLISH_TOKEN",
     "CT_PROPRESENTER_URL", "CT_PROPRESENTER_MESSAGE", "CT_PROPRESENTER_TOKEN",
     "CT_PROPRESENTER_TYPE", "CT_PROPRESENTER_FOLLOW_MIC", "CT_PROPRESENTER_QUIET_S",
-    "CT_PROPRESENTER_LOOK", "CT_YOUTUBE_CAPTION_URL", "CT_YOUTUBE_LANG",
-    "CT_PROJECTOR_WALLPAPER", "CT_PROJECTOR_STRIP")}
-_PINNED.update(CT_OPEN="0", CT_SESSION_SAVE="0", CT_LAN="", CT_INSTANCES="0", CT_LITE="0")     # CT_LITE="1": Áron Lite
+    "CT_PROPRESENTER_LOOK", "CT_YOUTUBE_CAPTION_URL", "CT_YOUTUBE_LANG")}
+_PINNED.update(CT_OPEN="0", CT_SESSION_SAVE="0", CT_LAN="", CT_INSTANCES="0")
 
 _n = itertools.count()
 _tmp = tempfile.TemporaryDirectory(prefix="aron-tests-")
@@ -49,7 +48,7 @@ def load_server(**env):
 
     The server reads most of its configuration when it is imported, so a test that
     needs a different setting needs a different copy. Recordings and saved settings
-    go to a temporary folder, shared unless `env` names one."""
+    go to a temporary folder."""
     full = {**_PINNED, "CT_RECORD_DIR": _tmp.name, **{k: str(v) for k, v in env.items()}}
     name = f"aron_server_{next(_n)}"
     spec = importlib.util.spec_from_file_location(name, os.path.join(APP, "server.py"))

@@ -1,4 +1,4 @@
-// The Bible attendant (Settings › Projector › Attendant, scripts/verse_detect.py): its switch, and
+// The Bible attendant (Settings › Wall › Attendant, scripts/verse_detect.py): its switch, and
 // the verse pill in the header.
 import {$} from './dom.js';
 import {chan} from './chan.js';
@@ -23,20 +23,27 @@ chan.on('attendant.event',e=>chanFeed([e]));
 const VERSE_FADE_MS=20000;
 export let verseSeq=0, verseCur=null, attendant=false, attStatus=null;
 export function savedAttendant(on){ attendant=!!on; }    // as the page opens (loadSettings)
-// Settings › Projector › Attendant: the switch is saved with the other settings and
-// told to the server at load and on each change; the line under it says why it
-// could not start, and its tip what the server has (which models).
+// Settings › Wall › Attendant: the switch is saved with the other settings and
+// told to the server at load and on each change; the line under it says what
+// the server has (which models) or why it could not start.
 export function renderAttendant(st){
   if(st) attStatus=st;
   st=attStatus||{};
   $('attendant').checked=attendant;
-  $('attHelp').textContent=attendant && st.err && !st.on ? 'Not running: '+st.err : 'Shows you the Bible verse being quoted';
-  $('attWrap').title=attendant && st.on && st.how || '';
+  $('attHelp').textContent=!attendant ? 'Off. Names the verse cited or read.'
+    : st.on ? 'On · '+st.how : st.err ? 'Not running: '+st.err : 'Starting…';
   if(!attendant || !st.on){ $('versePill').classList.add('hide'); verseCur=null; }
+}
+export async function sendAttendant(){
+  try{
+    const r=await fetch('/verse',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'enable',on:attendant})});
+    renderAttendant(await r.json());
+  }catch(e){ renderAttendant({err:'the server did not answer'}); }
 }
 $('attendant').addEventListener('change',()=>{
   attendant=$('attendant').checked;
-  saveSettings(); renderAttendant();
+  saveSettings(); renderAttendant(); sendAttendant();
   log('info','Attendant '+(attendant?'ON (experimental)':'OFF'));
 });
 function showVerse(){
@@ -50,9 +57,9 @@ function showVerse(){
   $('verseRef').textContent=v.local||v.ref||'(nothing named yet)';
   $('verseWhy').textContent=v.idleAt?'Done':v.state==='armed'?(v.imminent?'Reading next':v.why==='allusion'?'Allusion':'Cited')
     :v.why==='request'?'Requested':v.paused&&now-v.pausedAt>1500?'Paused':v.corrected?'Reading · not '+v.corrected:'Reading';
-  pill.title=v.state==='alert'&&!v.idleAt ? 'Attendant — alert: Scripture sounds about to be quoted'
+  pill.title=v.state==='alert'&&!v.idleAt ? 'Attendant — alert: he sounds about to quote or cite Scripture'
     : 'Attendant — '+(v.idleAt?'finished':v.state)+': '+(v.ref||'')
-    +(v.corrected?'\nNamed as '+v.corrected+'; the words are from '+v.ref+'.':'')
+    +(v.corrected?'\nHe named '+v.corrected+'; the words are from '+v.ref+'.':'')
     +(v.spoken?'\n“'+v.spoken+'”':'')+'\nClick to copy the reference.';
 }
 function takeVerse(e){

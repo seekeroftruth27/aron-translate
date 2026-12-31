@@ -111,11 +111,13 @@ class BlankLines(unittest.TestCase):
         own = {k: v for k, v in os.environ.items() if not k.startswith("CT_") and not k.endswith("_API_KEY")}
         keys = {k: "k" for k in ("SONIOX_API_KEY", "ELEVENLABS_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY")}
         out = subprocess.run([sys.executable, "-W", "ignore", "-c", MADE], env={**own, **keys, **env}, capture_output=True, text=True,
-                             check=True, encoding="utf-8").stdout
+                             encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        out = out.stdout
         return json.loads(next(x for x in out.splitlines() if x.startswith("@@"))[2:])
 
     def test_an_empty_line_of_the_example_is_the_default(self):
-        for name, face in ((".env.example", {"CT_LITE": "0"}), ("lite.env.example", {"CT_LITE": "1"})):
+        for name, face in ((".env.example", {}),):
             with self.subTest(name), open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 blank = {m[1]: "" for m in map(re.compile(r"(CT_\w+)=\s*(#.*)?$").match, f) if m}
                 self.assertGreater(len(blank), 5)

@@ -2,11 +2,9 @@
 
 > New to Áron? The illustrated step-by-step guide is **[QUICKSTART.pdf](QUICKSTART.pdf)**.
 > This page is the operator's reference.
->
-> For two languages and no settings to learn there is **Áron Lite** (`CT_LITE=1` in `.env`), one page
-> that says what to do; its **Help** button has the rest. This page and the guide are about the full version.
 
-Áron runs on the local computer and connects to cloud speech and translation providers. Two audiences: **A. Operators** (machine is already set up —
+Everything runs in the cloud — there's nothing to install beyond Python, and no
+special hardware. Two audiences: **A. Operators** (machine is already set up —
 just run it) and **B. New machine** (standing it up from scratch).
 
 ---
@@ -17,9 +15,10 @@ just run it) and **B. New machine** (standing it up from scratch).
    builds the Python env on first run, and the browser opens at
    `http://localhost:5000`. *(On other platforms: `python app/server.py` — see
    section B.)*
-2. Choose one to five **target languages** using the tags beside the transcript.
-   Áron detects the speaker's language automatically. You can change targets during a service.
-3. Click **Start**. The button turns red, and reads **Stop**.
+2. Pick a **Translate into** language (stage 2). This is fixed for the whole
+   session — every segment, in whatever language it's spoken, is translated
+   into this one target.
+3. Click **Start Listening**. The button turns red.
 4. Speak, in any supported language. The **Original** panel fills as it's
    transcribed; the **Translation** panel fills with the chosen target
    language when the cloud returns it.
@@ -28,25 +27,13 @@ just run it) and **B. New machine** (standing it up from scratch).
    key already covers Soniox's voices).
 6. To stop: click **Stop**, then close the console window.
 
-The ribbon has **Start**, over the languages,
+What a service needs is in one row: **Start listening**, **Translate into**,
 **Mic** (mute it for music), **Speak**, **Project**, **Clear wall** and, last,
-**Settings**, which holds everything else in tabs, in the order the sound goes: **Mic** (input,
-gain, **Gate music** and its **Talk over music**), **Speech-to-text** (**Pace**,
-**Extra ears**), **Translator** (**Model** and the **Decision Router**), **Voice**, **Projector**
-(which language is on which, its knobs, the Attendant), **Online** (the website, YouTube) and
-**Diagnostics**. The
-chips at the top are the services whose keys are in use (grey idle, green working, amber worth a look, red
-broken; point at one for more), and beside them is what this run has cost; **Download**
-(the session record, the spoken audio) comes next.
-
-**The languages** are the tags beside the transcript, up to five: **+** adds one, the **×** on a tag
-takes it away, and the tag picked shows its column. Three glyphs on each tag light up while the
-language gets there: a projector, the phones, an output of this computer. A **⚠** means that it
-is translated or spoken, and paid for, and nobody gets it.
-
-**Where each language goes** is in three tables in Settings. **Projector**: each window has a port
-(5000, and **+** adds 5001 and on), and shows one language, or two that take turns. **Online**: text and
-speech for phones. **Voice**: the output each language is spoken on.
+**Settings**, which holds everything else by pipeline stage: **1 Listen** (input / gain / **Pace** / **Gate music** and its **Talk over music** /
+**Extra ears**), **2 Translate** (**Model** and the **Decision Router**), **3
+Wall** (the projector's knobs, web captions, ProPresenter) and **4 Voice**. The
+lights across the top show each link of the pipe at a glance; **Download**
+(the session record, the spoken audio) sits beside them.
 
 **The health light** appears beside the name when anything is wrong anywhere in
 the pipe (nothing wrong, no light): amber is worth a look, red is broken — and red
@@ -56,12 +43,12 @@ with what to do. *No sound is coming in* means the feed into the computer is
 silent (the sound desk's send, the embedded audio, a cable): restarting Áron will
 not bring it back.
 
-**How big each piece is (Pace).** Pace, in Settings › Speech-to-text, sets how much
-text goes to the translator at a time: **Soniox** (its own pieces, about 6 words, the
-default and the quickest), **Pronto** (~3–7 words), **Moderato** (~7–10), **Lento**
-(~10–14). Smaller pieces reach the screen sooner; bigger ones give the translator more
-context. A change applies at the next cut. Under the **Decision Router** Pace is greyed
-out: it is always Soniox there.
+**How big each piece is (Pace).** Pace, in Settings › Listen, sets how much
+text goes to the translator at a time: **Pronto** (~3–7 words), **Moderato**
+(~7–10, the default), **Lento** (~10–14). Smaller pieces reach the screen
+sooner; bigger ones give the translator more context. A change applies at the
+next cut. Under the **Decision Router** Pace is greyed out: Soniox's own
+segments set the size.
 
 **Which model translates.** The **Model** menu picks the translator.
 `claude-haiku-4-5` is the default and among the fastest (~0.6 s per caption).
@@ -70,12 +57,11 @@ One entry uses no model at all and captions Soniox's own translation:
 than any model path, and nothing on the wall changes once shown — but Soniox
 translates Romanian idioms word for word. Nothing is spoken under it.
 
-- **The language being spoken** is found by itself. Choose EN and ES to translate Romanian into
-  both. When the speaker switches to English, only Spanish needs a translation, and those who read
-  English on a phone see the speaker's own words. **none, fast** and
-  the Decision Router open only the Soniox streams someone needs: EN and ES share one,
-  translating both ways. A guest speaking a language you did not select gets one
-  stream per target until they finish.
+- **Source language** is an accuracy *hint* for Soniox, not a restriction —
+  leave it on **Auto-detect** (the default) unless you know only one language
+  will be spoken and want to pin it for slightly better accuracy. Soniox
+  streams continuously and marks phrase ends itself (lowest latency); if
+  the stream ever fails, the light says why and it reconnects until it is back.
 - **Text-to-speech** shows ElevenLabs controls: a **Voice** dropdown (from
   your ElevenLabs account — one voice covers every target language, since
   ElevenLabs' multilingual voices speak whatever language the text is in), an
@@ -89,7 +75,7 @@ translates Romanian idioms word for word. Nothing is spoken under it.
   [joyfully]… — when the words call for one; the hint is never shown on the
   wall, and Debug lists each one chosen.
 
-**The session record.** From the first Start, the app writes a record
+**The session record.** From the first Start Listening, the app writes a record
 of the session into the `recordings` folder as it goes (`session-<date>_<time>`):
 a `session.html` page you can open after the service, with the settings at the
 start and every change after with its time, the models in use, and every line
@@ -123,29 +109,29 @@ Watch the meter: the bar is the input level, −60 to 0 dB.
 2. Speak normally. Raise **Gain** until speech sits around **−20 to −12 dBFS**
    (don't slam 0 = clipping).
 
-A row is what the voice says in one breath, a sentence as a rule, with the words
-it translates beside it. **▶** says a row again (instant if Speak was on — the clip
-is reused; made on demand if Speak was off), and **♪** marks the one being said.
-The first button at the top right, **About this service**, takes what the service is and the names that will
-be said; it is lit while something is in it. The **?** button there opens the illustrated guide,
-`QUICKSTART.pdf`. The **Diagnostics** button beside it opens the last tab of Settings
-(engine/capability status + a live event log, with a Copy button), and
+Each translated line has a **▶** button to replay its speech (instant if Speak
+was on — the already-synthesized clips are reused; synthesized on demand if
+Speak was off). The **?** button at the top right opens the illustrated guide,
+`QUICKSTART.pdf`. The **Diagnostics** button beside it opens a diagnostics
+panel (engine/capability status + a live event log, with a Copy button), and
 **Clear** wipes both caption panels without stopping the session. **Clear wall**
 wipes only what the room is reading — projector, website, ProPresenter —
 and keeps the transcript.
 
-**Keyboard shortcuts** (Settings › Mic) are off until you turn them on, since a KVM switch, a presenter
+**Keyboard shortcuts** (Settings › Listen) are off until you turn them on, since a KVM switch, a presenter
 remote or a control deck on the same keyboard could otherwise stop the listening or clear the wall. On:
 Space starts and stops, `1` puts the Mic on, `2` mutes it, `3` hands it back to Auto, `W` clears the
 wall, `H` downloads the session record and `A` the spoken audio.
 
-The server saves target languages and service settings in `operator-settings.json`
-in the recordings folder. The input device, gain and playback device stay in this browser.
+Settings — including your **Source language** and **Translate into** picks —
+are remembered between sessions — in the browser and on the server too
+(`operator-settings.json` in the recordings folder), so a different browser,
+a private window or a cleared cache still opens on your settings.
 
 ### If the page closes mid-service
 
-The operator page captures audio and plays the voice. The engine manages recognition
-and translation. **Closing it (or the browser) stops the
+The operator page runs the service: it listens to the microphone, asks for each
+translation and plays the voice. **Closing it (or the browser) stops the
 translation.** The black console window — the server — keeps running, and the
 projector and website keep the last captions on screen (the projector fades
 them after 15 s of silence). Keep the page open for the whole service; you can
@@ -176,9 +162,8 @@ What comes back:
 - the cost so far.
 
 What does not: anything said while the page was closed was never heard, so it is
-not translated. Restored rows cannot be corrected, and their ▶ makes the speech anew. After
-more than 20 minutes away the page starts a new service. Recovery after restarting
-the server requires a saved record or a listening page that still has the transcript.
+not translated. Restored rows are text only — no ▶ replay and no editing. After
+more than 20 minutes away, or a server restart, the page starts a new service.
 Only a session a page has left is picked up: a second tab opened beside a page
 that is still running starts on its own.
 
@@ -243,4 +228,5 @@ you on first run.
 | **Can't start the server — "address already in use"** | An old server is still running on port 5000. Stop it (or set `CT_PORT`) and relaunch. |
 | **Start button does nothing** | Hard-refresh the page (**Ctrl+Shift+R**). If still dead, press **F12 → Console** and read the red error. |
 | **Mic blocked / "Mic error"** | Browsers only allow mic capture over **`localhost`** or **HTTPS**. Opening the page via a LAN IP over `http://` will fail — keep it on `localhost`, or set up HTTPS before using another device. |
-| **Captions cut mid-sentence** | Move **Pace** one step slower (Soniox → Pronto → Moderato → Lento), or pick `gpt-6.1-terra` or `gpt-6.2-sol` as the Model: they join Soniox's pieces. **Captions lag** → one step faster. |
+| **Captions cut mid-sentence** | Move **Pace** one step slower (Pronto → Moderato → Lento). **Captions lag** → one step faster. |
+| **Source and translation rows don't line up** under **none, fast** | Fixed 2026-09-24 — update to the current version. |

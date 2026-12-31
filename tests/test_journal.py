@@ -125,10 +125,9 @@ class ServerJournal(unittest.TestCase):
         self.http = self.srv.app.test_client()
 
     def lines(self):
-        sid = self.srv.RECORD.last or A
-        self.srv.JOURNAL.session(sid)
+        self.srv.JOURNAL.session(A)                      # as the record says a session has begun
         self.srv.JOURNAL.close()
-        return list(journal.read(os.path.join(self.dir, sid)))
+        return list(journal.read(os.path.join(self.dir, A)))
 
     def test_a_request_and_its_answer(self):
         # the projector's post is text/plain (see caption_ep)
@@ -203,11 +202,13 @@ class ServerJournal(unittest.TestCase):
     def test_the_audio_socket(self):
         """The page's hello is answered {"engine": true}, and it is journalled with the stream's
         opening and close; no key."""
-        said = self.audio_socket({"client": "p", "sample_rate": 16000})
+        said = self.audio_socket({"hints": ["ro"], "sample_rate": 16000, "engine": {
+            "client": "p", "session": A, "langs": ["en"], "model": "none-fast", "router": True, "auto_flip": False,
+            "min_chars": 25, "pace": 2, "ears": []}})
         self.assertEqual(said, {"engine": True})
         got = [x for x in self.lines() if x["k"] in ("stream", "ctl")]
         self.assertEqual([x["k"] for x in got][:2] + [got[-1]["k"]], ["stream", "ctl", "stream"])
-        self.assertEqual(got[1]["msg"], {"client": "p", "sample_rate": 16000})
+        self.assertEqual(got[1]["msg"]["hints"], ["ro"])
         self.assertEqual((got[-1].get("ev"), got[-1].get("stopped")), ("close", True))
         self.assertNotIn("not-a-key", json.dumps(self.lines()))
 

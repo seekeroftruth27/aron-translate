@@ -15,18 +15,16 @@ import time
 from collections import deque
 
 import costs
-import languages
 import ears as extra_ears
 import router_gate
 from aron import (engine as aron_engine, health as aron_health, hub as aron_hub, instances as aron_instances,
-                  mic as aron_mic, record as aron_record, settings as aron_settings, sound as aron_sound,
-                  speaker as aron_speaker, transcript as aron_transcript, tts as aron_tts, voice as aron_voice)
-from aron import asks as aron_asks, first_run
+                  mic as aron_mic, record as aron_record, settings as aron_settings, speaker as aron_speaker,
+                  transcript as aron_transcript, tts as aron_tts, voice as aron_voice)
 from aron.clock import Clock
 from aron.outputs import propresenter as aron_pp, wall as aron_wall, web as aron_web, youtube as aron_youtube
 from aron.recorder import bare_frames
 from translate_claude import DEFAULT_MODEL
-from aron.config import _env_on, _pp_int_env, APP_VERSION, CT_LAN, HAS_OPENAI_KEY, HERE, LITE
+from aron.config import _env_on, _pp_int_env, APP_VERSION, CT_LAN, HAS_OPENAI_KEY, HERE
 from aron.session import (_req_summary, _settings_q, _settings_saver, _warnings_lock, _write_files, JOURNAL,
                           OP_SETTINGS, RECORDING, SERVER_WARNINGS, SESSION_SAVE, SESSION_TEMPLATE)
 from aron.usage import _bump_usage, _usage, _usage_lock, _usage_now
@@ -37,18 +35,14 @@ from aron.outputs.propresenter import (_pp_clear, _pp_look_state, _pp_send_text,
                                        CT_PROPRESENTER_FOLLOW_MIC, CT_PROPRESENTER_LOOK,
                                        CT_PROPRESENTER_QUIET_S, PROJECT_CAPABLE)
 from aron.outputs.wall import CT_PROJECTOR_LINES, CT_PROJECTOR_STALE_S
-from aron.tts import _speak_lines, _speak_push, _voice_can, DEFAULT_TTS_PROVIDER, TTS_CAPABLE
+from aron.tts import _speak_lines, _speak_push, _tts_opts, _voice_can, DEFAULT_TTS_PROVIDER, TTS_CAPABLE
 from aron.hearing import (_EAR_LANG, _ear_lang_latch, _open_tap, _start_packet_ears, EAR_WAIT_MS,
                           EARS_ENABLED, SONIOX_RT_CHOICES, SONIOX_RT_MODEL, SONIOX_RT_SET_ASIDE,
                           SONIOX_RT_SET_ASIDE_WHY)
-from aron.translate import (_mt_p50, _pin_status, early_draft, HEARS_FALLBACK, history_add, history_fix, MT_LATENCY,
-                            quote_check, route_check, ROUTER_TIMEOUT_MS, translate_lines)
+from aron.translate import (_mt_p50, _pin_status, HEARS_FALLBACK, history_add, MT_LATENCY, quote_check,
+                            route_check, ROUTER_TIMEOUT_MS, translate_lines)
 from aron.attendant import _verse_status, _VerseChunker, VERSE_WATCHERS
-from aron.status import _caps, _pipeline_env
-from aron.lite import Lite
-from aron.service import Service
-from aron.metrics import Metrics
-from aron.attendant import _verse_enable
+from aron.status import _pipeline_env
 
 
 # Push watchdog. Speech can keep arriving from Soniox while nothing reaches the room:
@@ -57,7 +51,8 @@ from aron.attendant import _verse_enable
 # wall takes (aron/outputs/wall.py) -- so it keeps the gap between them. When at least
 # CT_PUSH_WATCH_WORDS words have been finalized since the last caption and
 # CT_PUSH_WATCH_S seconds have passed with none, that is an episode: logged on the
-# console and by the engine in the session record. It closes when a caption arrives. The wait is well
+# console, in the outputs' status (_pipe_status: the page logs it and adds it to the
+# session record), and closed with its length when a caption finally arrives. The wait is well
 # past normal (Soniox's last word to a stored caption took 0.3 s at the median and
 # 3.7 s at the worst on 2026-11-22). Only reports; it changes nothing. Where speech was
 # dropped on purpose (tongues gate, prayer gate) it can fire too; a closed stream, a
@@ -98,12 +93,6 @@ def _wd_speech(tokens, now=None):
             threading.Thread(target=_wd_loop, daemon=True).start()
 
 
-def _wd_event(ep, now):
-    """Queue the transition itself. Sampling status could miss a gap that just closed."""
-    ENGINE.post("push_gap", sid=ep["session"], start=ep["at"], secs=round(now - ep["start"], 1),
-                words=ep["words"], projectors=ep["projectors"], recovered=ep["recovered"])
-
-
 def _wd_caption(now=None):
     """A caption was stored: the gap is over (and an open episode is closed)."""
     now = time.monotonic() if now is None else now
@@ -112,7 +101,6 @@ def _wd_caption(now=None):
         if ep is not None:
             ep["secs"] = round(now - ep["start"], 1)
             ep["recovered"] = True
-            _wd_event(ep, now)
             _WD["open"] = None
             print("[watch] captions are being stored again after %.0f s" % ep["secs"], flush=True)
         _WD["since"] = None
@@ -130,7 +118,6 @@ def _wd_stream_closed(now=None):
             ep["secs"] = round(now - ep["start"], 1)
             ep["recovered"] = False
             ep["ended"] = "the speech stream closed"
-            _wd_event(ep, now)
             _WD["open"] = None
 
 
@@ -149,8 +136,7 @@ def _wd_check(now=None):
         pages = _projectors()
         ep = {"n": _WD["seq"], "at": int(time.time() * 1000) - int((now - since) * 1000),
               "start": since, "secs": None, "recovered": None, "words": _WD["words"],
-              "projectors": pages, "session": RECORD.last}
-        _wd_event(ep, now)
+              "projectors": pages}
         _WD["open"] = ep
         _WD["episodes"].append(ep)
         del _WD["episodes"][:-_WD_KEEP]
@@ -179,6 +165,15 @@ def _wd_report(now=None):
                         **({"ended": e["ended"]} if e.get("ended") else {})})
         return {"gap_s": round(now - _WD["open"]["start"], 1) if _WD["open"] else None,
                 "episodes": eps}
+
+
+def _cut_weights():
+    """app/cut_models.json, for the server's pipeline as the page fetches it; None without it."""
+    try:
+        with open(os.path.join(HERE, "cut_models.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 class _Hears:
@@ -233,59 +228,23 @@ class _Hears:
             ear.close()
 
 
-class _LaneHears:
-    """Only the credit meter needs to hear the additional targets (aron/pipeline/sxlane.py).
-    The ears, the audio tap, the push watchdog and the Attendant hear the first stream."""
-    tap = None
-
-    def __init__(self):
-        self._proc = 0.0
-
-    def feed(self, pcm):
-        pass
-
-    def said(self, j):
-        proc = float(j.get("total_audio_proc_ms") or 0)
-        if proc > self._proc:
-            _bump_usage(stt_secs=(proc - self._proc) / 1000.0)
-            costs.stt_seconds((proc - self._proc) / 1000.0)
-            self._proc = proc
-        xl = sum(1 for t in j.get("tokens") or () if t.get("is_final") and t.get("translation_status") == "translation")
-        if xl:
-            costs.soniox_text_tokens(xl)
-
-    def packet(self, seq, text, prev, send):
-        pass
-
-    def close(self):
-        pass
-
-
-# Projector pages seen polling /caption-feed: page id (or address) -> (what it shows, when).
+# Projector pages seen polling /caption-feed: page id (or address) -> when.
 _PROJ_SEEN = {}
 
 
-def _screens():
-    """The projector pages there are now, on the socket or polling: {window, or the language of a page that
-    shows one alone: how many}."""
-    now, out = time.monotonic(), {}
-    for shows in [s for s, t in list(_PROJ_SEEN.values()) if now - t < 15] + \
-            [c.shows for c in list(ENGINE.hub.clients) if c.role == "view"]:
-        for k in shows:
-            out[k] = out.get(k, 0) + 1
-    return out
-
-
 def _projectors():
-    return sum(_screens().values())
+    """Projector pages showing the wall: on the socket, or polling."""
+    now = time.monotonic()
+    return sum(1 for t in list(_PROJ_SEEN.values()) if now - t < 15) + \
+        sum(1 for c in list(ENGINE.hub.clients) if c.role == "view")
 
 
 def _pipe_status():
     now = time.monotonic()
-    for k, (_, t) in list(_PROJ_SEEN.items()):
+    for k, t in list(_PROJ_SEEN.items()):
         if now - t > 30:
             _PROJ_SEEN.pop(k, None)
-    return dict(projectors=_projectors(), screens=_screens(),
+    return dict(projectors=_projectors(),
                    web=_RELAY_HEALTH.get("publish"),
                    watch=_wd_report(),
                    **({"queues": {k: o.out.state() for k, o in OUTPUTS.items() if hasattr(o, "out")}} if OUTPUTS else {}))
@@ -304,13 +263,11 @@ HEALTH = None               # what is wrong right now, for the light at the top 
 INSTANCES = None            # other Aron pages and servers (aron/instances.py)
 PRINTS = None               # the voiceprints, each mapped to a voice (aron/speaker.py)
 SPEAKER = None              # who is speaking, by them: Settings › Voice › Voiceprint match
-SOUND = None                # what the page's microphone hears, measured (aron/sound.py)
 
 
 # ---- the operator page went away ---------------------------------------------
-# A page closing cleanly saves the recording itself (its pagehide beacon; Áron
-# Lite's has none, and _keep_voice sees to it); its record is the server's
-# already. A browser that crashes, is
+# A page closing cleanly saves the recording itself (its pagehide beacon); its
+# record is the server's already. A browser that crashes, is
 # force-quit, or a laptop that sleeps sends nothing -- but its audio stream
 # (/stt-stream) drops without the "stop" the Stop button sends. If no stream has
 # reconnected PAGE_GONE_S later (the page's own reconnect, or a reload and
@@ -378,6 +335,7 @@ def _session_server_info(since=0):
                   "llm_calls": u["claude_calls"]},
         "cost": costs.snapshot(),
         "requests": _req_summary(since),
+        "cut_classifier": bool(_cut_weights()),         # the cut rule's weights loaded: clf0 cuts, else punctuation alone
         "mic_moves": [m for m in MIC.moves if m["at"] >= since],
         "warnings": warnings,
     }
@@ -411,18 +369,14 @@ _record_q = queue.Queue()
 
 
 def _record_writer():
-    """Coalesce writes per session so starting fresh cannot discard the last save."""
+    """The newest record to disk, off the engine's thread."""
     while True:
         rec = _record_q.get()
-        newest = {rec["id"]: rec}
         while not _record_q.empty():
             rec = _record_q.get()
-            if rec["id"] in newest:
-                _record_q.task_done()
-            newest[rec["id"]] = rec
-        for rec in newest.values():
-            _session_write(rec)
             _record_q.task_done()
+        _session_write(rec)
+        _record_q.task_done()
 
 
 def _record_exit():
@@ -431,9 +385,9 @@ def _record_exit():
         _session_write(rec)
 
 
-def _latest_session_files(sid=None):
-    """The newest record's files, or that session's, for a speech recording's save and .zip."""
-    rec = _session_rec(sid)
+def _latest_session_files():
+    """The newest record's files, for a speech recording's save and .zip."""
+    rec = _session_rec()
     return _session_files(rec) if rec else {}
 
 
@@ -449,21 +403,6 @@ def _autosave(reason):
             RECORDING.save(reason=reason)
     except Exception as exc:
         print(f"[rec] ERROR autosaving: {exc}", flush=True)
-
-
-KEEP_S, KEEP_SOON_S = 60, 3   # how often _keep_voice writes: while a page listens, and once none does
-_kept = (0, 0.0)              # the clips there were when it last did, and when that was
-
-
-def _keep_voice(now):
-    """Áron Lite's page has no Save, and Windows ends a program whose window is closed without a word.
-    So what the voice has said is written each minute of a service, and within seconds of its end."""
-    global _kept
-    st = RECORDING.status()
-    soon = TRANSCRIPT.src is None and st["clips"] != _kept[0]        # one that could not be written waits its minute
-    if st["clips"] and not st["saved_current"] and now - _kept[1] >= (KEEP_SOON_S if soon else KEEP_S):
-        _kept = st["clips"], now
-        _autosave("so far")
 
 
 atexit.register(_autosave, "exit")
@@ -486,14 +425,12 @@ def _autosave_signal(signum, _frame):
     os.kill(os.getpid(), signum)
 
 
-for _name in ("SIGTERM", "SIGINT", "SIGHUP"):          # SIGHUP: its terminal was closed (Linux, macOS)
-    _sig = getattr(signal, _name, None)
-    if _sig is None or (_name == "SIGHUP" and signal.getsignal(_sig) == signal.SIG_IGN):        # nohup
-        continue
-    try:
-        signal.signal(_sig, _autosave_signal)
-    except (ValueError, OSError):
-        pass          # not the main thread (frozen launcher): atexit still covers us
+for _sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+    if _sig is not None:
+        try:
+            signal.signal(_sig, _autosave_signal)
+        except (ValueError, OSError):
+            pass      # not the main thread (frozen launcher): atexit still covers us
 
 
 # ---- the channel (/ws; aron/, V3-DESIGN.md §5-6) --------------------------------
@@ -508,8 +445,7 @@ def _sample_now():
 
 def _sample():
     """Reads what changes without telling anyone, about once a second, off the engine's
-    thread (the recording's lock can be held while it saves). In Áron Lite it also keeps the
-    voice's recording."""
+    thread (the recording's lock can be held while it saves)."""
     while True:
         for name, read in (("outputs", _pipe_status), ("record", RECORDING.status), ("cost", _usage_now),
                            ("engine", _engine_status)):
@@ -522,8 +458,6 @@ def _sample():
             _outputs_health()
         except Exception as exc:                           # noqa: BLE001 -- one light, not the sampler
             print(f"[status] health: {str(exc)[:120]}", flush=True)
-        if LITE:
-            _keep_voice(time.monotonic())
         _sample_wake.wait(1.0)
         _sample_wake.clear()
 
@@ -561,43 +495,8 @@ def _outputs_health():
                 if web and not web.get("ok") and time.time() - web.get("at", 0) < 120 else None)
     rec = RECORDING.status()
     _health_say("recording", ("warn", "The recording is full: what is spoken from here is not kept",
-                              "The next service is kept again." if LITE else
-                              "Press Save now, then Discard (Settings › Voice › Record speech), and the rest is kept.")
+                              "Save it and Clear it (Settings › Recording) to keep the rest.")
                 if rec.get("enabled") and rec.get("full") else None)
-
-
-# What the Router asks for and does not get. The captions go on as Soniox translates them, so nothing
-# else shows it: a key OpenAI refuses, or an account with no credit, left every line unchecked (until 2026-12-24).
-IN_A_ROW = 3                      # this many times in a row: the light says so
-_lost = {}
-
-
-def _came(key, trouble=None):
-    """What `key` stands for came; or not, and `trouble` is (what is wrong, what to do). Any thread."""
-    _lost[key] = _lost.get(key, 0) + 1 if trouble else 0
-    if not trouble:
-        _health_say(key, None)
-    elif _lost[key] >= IN_A_ROW:
-        _health_say(key, ("warn", *trouble))
-
-
-def _unchecked(why):
-    return (f"The lines are not being checked: {why}", "They stay as Soniox translates them. " + (
-        "Put a key that works in the .env file (OPENAI_API_KEY), and start Áron again." if why == router_gate.REFUSED else
-        "Add credit at platform.openai.com: the checks come back by themselves." if why == router_gate.SPENT else
-        "Usually the network or OpenAI itself: the checks come back by themselves."))
-
-
-def _check_keys():
-    """Áron Lite, as it starts: a key that is refused is on the light then, and not first in a service."""
-    def refused(name):
-        key = os.environ.get(name)
-        return key and first_run.trouble(name, key)
-    if refused("SONIOX_API_KEY"):                        # its stream's own light: that says it from Start on
-        HEALTH.set("stream", "error", "No captions: Soniox does not accept the key",
-                   "Put a key that works in the .env file (SONIOX_API_KEY), and start Áron again.")
-    if refused("OPENAI_API_KEY"):
-        _health_say("router", ("warn", *_unchecked(router_gate.REFUSED)))
 
 
 def _shorten_trouble(why):
@@ -627,7 +526,7 @@ def _engine_status():
 
 
 def _channel_start():
-    global ENGINE, VOICE, SETTINGS, WALL, RECORD, MIC, FOLLOW, TRANSCRIPT, HEALTH, INSTANCES, PRINTS, SPEAKER, SOUND
+    global ENGINE, VOICE, SETTINGS, WALL, RECORD, MIC, FOLLOW, TRANSCRIPT, HEALTH, INSTANCES, PRINTS, SPEAKER
     e = aron_engine.Engine(Clock(), lambda snap: aron_hub.Hub(Clock(), snap, APP_VERSION),
                            journal=(lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None)
     status = aron_engine.Parts(e, "status")
@@ -645,31 +544,9 @@ def _channel_start():
             e.hub.publish("attendant", "attendant.state", value)
 
     e.on("part", status.set)
-    def log_event(level, msg):
-        RECORD.log(level, msg)
-        e.hub.publish("log", "log", {"level": level, "msg": msg})
-
-    def push_gap(sid, start, secs, words, projectors, recovered):
-        if sid:
-            RECORD.event(sid, "push_gap", **{"from": start}, secs=secs, words=words,
-                         projectors=projectors, recovered=recovered)
-        if sid != RECORD.last:
-            return  # The episode belongs to an earlier session.
-        if recovered is None:
-            message = f"{words} words spoken and no caption stored for {secs:g} s"
-        else:
-            what = "captions stored again" if recovered else "the speech stream closed"
-            message = f"{what} after {secs:g} s with {words} words waiting"
-        log_event("info" if recovered else "warn", f"Push watchdog — {message} ({projectors} projector pages polling)")
-
-    e.on("push_gap", push_gap)
-    e.on("say", log_event)
+    e.on("say", lambda level, msg: e.hub.publish("log", "log", {"level": level, "msg": msg}))
     HEALTH = aron_health.Health(e, lambda v: status.set("health", v))
     status.set("health", HEALTH.value())
-    if aron_wall.PICTURE_WHY:
-        print(f"[wall] no wallpaper: {aron_wall.PICTURE_WHY}", flush=True)
-        HEALTH.set("wallpaper", "warn", "The projector's wallpaper could not be shown",
-                   f"In .env, CT_PROJECTOR_WALLPAPER: {aron_wall.PICTURE_WHY}. Put it right and start Áron again.")
     if SONIOX_RT_SET_ASIDE:                          # .env named a recognizer Soniox does not run
         HEALTH.set("soniox.model", "warn",
                    f"The recognizer “{SONIOX_RT_SET_ASIDE}” in .env {SONIOX_RT_SET_ASIDE_WHY}: "
@@ -678,17 +555,8 @@ def _channel_start():
     aron_tts.on_swap = _voice_swapped
     aron_tts.on_shorten_trouble = _shorten_trouble
     aron_tts.on_whole = lambda token, audio: e.post("voice_whole", token=token, data=audio)
-    aron_tts.on_clip = lambda parts: e.post("voice_clip", parts=parts)
     PRINTS = aron_speaker.Prints(os.path.join(aron_tts.RECORDING.save_dir(), "voiceprints.json"))
-
-    def hearing(value):
-        previous = status.parts.get("hearing", {})
-        status.set("hearing", value)
-        if TRANSCRIPT and TRANSCRIPT.listening and previous.get("id") != value["id"]:
-            RECORD.event(TRANSCRIPT.sid, "hearing", who=value["who"], id=value["id"], score=value["score"],
-                         match=SETTINGS.plan["voice"]["params"]["voiceprint_match"])
-
-    SPEAKER = aron_speaker.Speaker(e, PRINTS, hearing)
+    SPEAKER = aron_speaker.Speaker(e, PRINTS, lambda v: status.set("hearing", v))
     aron_tts.SPEAKER = SPEAKER
     e.on("attendant", attendant)
     e.on("attendant_status", attendant_status)
@@ -707,67 +575,16 @@ def _channel_start():
     if pp is not None:
         OUTPUTS["propresenter"] = pp
     OUTPUTS["youtube"] = aron_youtube.YouTube(_youtube_put)
-    metrics = Metrics(e.clock)
-    WALL = aron_wall.Wall(e, CT_PROJECTOR_STALE_S, list(OUTPUTS.values()), _wd_caption, CT_PROJECTOR_LINES, metrics)
-    phones = None
+    WALL = aron_wall.Wall(e, CT_PROJECTOR_STALE_S, list(OUTPUTS.values()), _wd_caption, CT_PROJECTOR_LINES)
     if TTS_CAPABLE:
         VOICE = aron_voice.Voice(e, lambda job, at: _speak_lines(_speak_push(job, at)), web=web_audio)
         e.command("voice.say", VOICE.say)
         VOICE.start()
-        if web_audio is not None:                        # Website › Speech, in a language the room's voice is not saying
-            phones = aron_web.PhoneSpeech(aron_tts.phone_clip, web_audio.whole)
-
-    def on_session(sid):
-        if JOURNAL is not None:
-            JOURNAL.session(sid)
-        if LITE:                                         # its page has no Save and Clear: each service's audio by itself
-            RECORDING.service(sid)
-
-    RECORD = aron_record.Record(e, _record_q.put if SESSION_SAVE else None, on_session)
-    RECORD.restore(RECORDING.save_dir(), SESSION_SAVE)
+    RECORD = aron_record.Record(e, _record_q.put if SESSION_SAVE else None,
+                                JOURNAL.session if JOURNAL is not None else lambda sid: None)
     threading.Thread(target=_record_writer, daemon=True, name="record").start()
     atexit.register(_record_exit)
-    def can_say(params, lang):
-        return _voice_can(params | {"provider": params["tts_provider"]}, lang)
-
-    service = (Lite if LITE else Service)(_caps(OP_SETTINGS.get("settings", {}).get("model")), can_say, att["status"]["on"])
-    SETTINGS = aron_settings.Settings(e, OP_SETTINGS, _settings_q.put, service)
-    e.on("xai_models", SETTINGS.refresh_xai)
-
-    def scheduled_start(args):
-        if service.c["publish"] and not SETTINGS.plan["out"]["web"]:
-            SETTINGS.set({"webText": SETTINGS.plan["langs"]})
-
-    e.command("service.scheduled", scheduled_start)
-    if PUBLISH_CAPABLE:
-        # Languages on request: the website is asked while an operator's page is open, so a
-        # request always has someone, or a service, to answer it.
-        asks = aron_asks.Asks(e, SETTINGS, lambda v: status.set("asks", v), languages.CAPTION, log_event)
-        e.on("web_asks", asks.heard)
-        aron_web.WebAsks(aron_web._relay_ask,
-                         lambda: asks.menu if any(c.role == "operator" for c in list(e.hub.clients)) else None,
-                         lambda want: e.post("web_asks", want=want)).start()
-    # Starting the reader can open files. Serialize its switches off the engine thread.
-    switches = queue.Queue()
-
-    def reader():
-        while True:
-            err = _verse_enable(switches.get())
-            e.post("attendant_status", value=_verse_status(err))
-            if err:
-                e.post("say", level="warn", msg=err)
-
-    threading.Thread(target=reader, daemon=True, name="attendant-switch").start()
-    requested = [att["status"]["on"]]
-
-    def apply_switches(v):
-        RECORDING.enabled, RECORDING.autosave = v["rec"], v["recAuto"]
-        if requested[0] != v["attendant"]:
-            requested[0] = v["attendant"]
-            switches.put(requested[0])
-
-    apply_switches(SETTINGS.values)
-    SETTINGS.watchers.append(apply_switches)
+    SETTINGS = aron_settings.Settings(e, OP_SETTINGS, _settings_q.put)
     threading.Thread(target=_settings_saver, daemon=True, name="settings").start()
     gates = lambda v: (v.get("autoMode") is True, v.get("autoPrayer") is True)      # noqa: E731
     loose = lambda v: v.get("musicGate") == "loose"                                  # noqa: E731
@@ -775,44 +592,24 @@ def _channel_start():
                        loose=loose(SETTINGS.values))
     SETTINGS.watchers.append(lambda v: MIC.set_gates(*gates(v)))
     SETTINGS.watchers.append(lambda v: MIC.set_loose(loose(v)))
-    SOUND = aron_sound.Listener(
-        lambda client, name, data: e.post("reading", client=client, name=name, data=data),
-        lambda: bool(PRINTS.rows()),
-        lambda: HEALTH.set("sound", "warn", "The music detector did not start",
-                           "The microphone is not muted for a song: mute it by hand. Reinstall Áron if it does not go away."))
     if pp is not None and CT_PROPRESENTER_FOLLOW_MIC:
         FOLLOW = aron_pp.Follow(e, pp.out, _pp_show, _pp_look_state if CT_PROPRESENTER_LOOK else None,
                                 CT_PROPRESENTER_QUIET_S, MIC.moved)
         MIC.watchers.append(FOLLOW.mic)
     if pp is not None:
-        sent = [SETTINGS.plan["room"]["screens"].get("pp")]
+        sent = [SETTINGS.values.get("ppstream") is True]
 
         def pp_switch(v):
-            """A language has left ProPresenter: the last line there may be its, and is not left on the screen."""
-            now = SETTINGS.plan["room"]["screens"].get("pp")
-            if set(sent[0] or ()) - set(now or ()):
+            """ProPresenter switched off: its last line is not left on the screen."""
+            if sent[0] and v.get("ppstream") is not True:
                 pp.clear()                               # following the Mic, the box is the Mic's
-            sent[0] = now
+            sent[0] = v.get("ppstream") is True
         SETTINGS.watchers.append(pp_switch)
     TRANSCRIPT = aron_transcript.Transcript(
         e, WALL, RECORD, VOICE, MIC, _engine_providers(), _pipeline_env,
-        can_say,
-        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None,
-        health=HEALTH, phones=phones, settings=SETTINGS, metrics=metrics)
-
-    def readings():
-        e.timer("latency", 1, readings)              # first: one that fails is not the last
-        value = metrics.read()
-        status.set("latency", value)
-        status.set("sound", {**SOUND.state, "heard": SOUND.state["heard"] if MIC.page else {}})
-        if TRANSCRIPT.sid:
-            RECORD.mark(TRANSCRIPT.sid, reasons=value["reasons"], latency_recent=value["stages"],
-                        word_latency=value["words"], prompt_cache=value["cache"])
-
-    readings()
-    SETTINGS.watchers.append(TRANSCRIPT.configure)
-    SETTINGS.watchers.append(lambda v: RECORD.configure(SETTINGS))
-    TRANSCRIPT.configure(SETTINGS.values)
+        lambda params, lang: _voice_can(_tts_opts(params, lang), lang),
+        (lambda kind, data: JOURNAL.add(kind, **data)) if JOURNAL is not None else None, models=_cut_weights(),
+        health=HEALTH)
     status.set("instances", {"pages": 0, "others": []})
     if _env_on("CT_INSTANCES", "1"):
         mine = aron_instances.me(int(os.environ.get("CT_PORT") or 5000), APP_VERSION)
@@ -835,32 +632,22 @@ def _channel_start():
 
 
 def _engine_providers():
-    """What the engine's pipeline asks of the Router, the translators, the quotation judge and the
-    translators' context (aron/transcript.py)."""
-    def route(body, dropped):
-        out = route_check(body)
-        if "ms" in out:                            # it was asked
-            answered = out.get("bad") is not None or out.get("sl") is not None
-            _came("router", None if answered or not out.get("err") else _unchecked(out["err"]))
-        return out
-
+    """What the engine's pipeline asks of the Router, the translators, the quotation judge
+    and the translators' context (aron/transcript.py)."""
     def translate(body, dropped):
-        """A line's translation, whole. It may be asked of several at once: the pipeline says which was shown,
-        and is kept for the next (history)."""
-        lines = translate_lines({**body, "keep": False}, time.monotonic(), VOICE)
+        lines = translate_lines(body, time.monotonic(), VOICE)
         try:
             for line in lines:
                 if dropped.is_set():
                     return None
                 m = json.loads(line)
                 if m.get("type") == "final":
-                    return {k: m[k] for k in ("text", "mark", "ears", "cache", "clue_cut", "clue_dropped", "runaway") if k in m}
+                    return {k: m[k] for k in ("text", "ears", "cache", "clue_cut", "clue_dropped") if k in m}
                 if m.get("type") == "error":
                     return {"error": m.get("error") or ""}
             return None
         finally:
             lines.close()                          # a model still writing is no longer read
-
     def translate_stream(body, dropped):
         """A translator's answer as translate_lines gives it, line by line. Closed when it
         is no longer read: a model still writing stops, and a voice not yet handed on ends."""
@@ -875,9 +662,8 @@ def _engine_providers():
             finally:
                 lines.close()
         return read()
-    return {"route": route, "quote": lambda body, dropped: quote_check(body), "early": lambda body, dropped: early_draft(body),
-            "translate": translate, "translate_stream": translate_stream,
-            "history": history_add, "history_fix": history_fix}
+    return {"route": lambda body, dropped: route_check(body), "quote": lambda body, dropped: quote_check(body),
+            "translate": translate, "translate_stream": translate_stream, "history": history_add}
 
 
 _channel_start()

@@ -7,22 +7,15 @@ tail, and a unit leaves as soon as its sentence is heard.
 The cursor still only moves over finals. A cut that reaches into the tail books a debt: the
 letters it sent from there, normalised. The finals that come after are paid against it word
 by word. Letters, not words: Soniox re-tokenises underneath ("îmi lădița" becomes
-"mlădița"); a final word the debt covers less than half of is the next unit's. In a script without
-spaces it is paid character by character: there a whole sentence is one word, and was sent twice, or
-never. A revision under a paid debt is logged and the transcript's line corrected; the translation, of
-the words as heard, stands. Fails toward dropping, never toward saying twice.
+"mlădița"); a final word the debt covers less than half of is the next unit's. A revision
+under a paid debt is logged and the transcript's line corrected; the translation, of the
+words as heard, stands. Fails toward dropping, never toward saying twice.
 """
+import re
+
 from .. import js
-from .cut import LATE, with_marks
 
-
-def pieces(text):
-    """[(start, end)] of what a debt is counted in: the words, or where a script has no spaces the
-    characters, each with the marks after it."""
-    out = []
-    for a, b in js.unit_spans(text):
-        with_marks(out, text, a, b)
-    return out
+_FIRST = re.compile(f"{js.S}*({js.NS}+)")
 
 
 def norm(w):
@@ -67,24 +60,21 @@ def align(old, new):
     return out
 
 
-def skip(text, debt, pieces=pieces):
+def skip(text, debt):
     """How much of the front of text a debt still covers: (characters, words)."""
     chars = words = 0
-    for a, b in pieces(text):
+    for m in js.WORD.finditer(text):
         if debt <= 0:
             break
-        n = letters(text[a:b])
+        n = letters(m[0])
         if n and debt < n / 2:
             break                                        # the debt ends before this word
         debt -= n
-        chars, words = b, words + 1
+        chars, words = m.end(), words + 1
     return chars, words
 
 
 class Wet:
-    pieces = staticmethod(pieces)                        # the comparison with the v2 page has its whole words, and late marks
-    late = LATE                                          # they come after a word that was sent already
-
     def __init__(self, pipe):
         self._p = pipe
         self.cuts = self.revised = 0
@@ -109,10 +99,10 @@ class Wet:
         p = self._p
         if self.debt > 0 and again:
             owed, n = "", 0
-            for a, b in reversed(self.pieces(self.said)):
+            for w in reversed(js.words(self.said)):
                 if n >= self.debt:
                     break
-                owed, n = self.said[a:b] + " " + owed, n + letters(self.said[a:b])
+                owed, n = w + " " + owed, n + letters(w)
             self.again = norm(owed)
         else:
             if self.debt > 0:
@@ -121,7 +111,7 @@ class Wet:
         self.partial = self.tail = ""
         self.skip_words = self.skip_chars = 0
         p.cancel("wet")
-        del self.words[len(self.pieces(p.words.text)):]
+        del self.words[min(len(self.words), len(js.words(p.words.text))):]
 
     def sync(self, partial):
         """A message came: each word keeps the time it was first heard while its letters stand.
@@ -129,20 +119,14 @@ class Wet:
         after it young again."""
         p = self._p
         self.partial = partial
-        full = p.words.text + partial
-        full = [full[a:b] for a, b in self.pieces(full)]
+        full = js.words(p.words.text + partial)
         at = align([norm(w[0]) for w in self.words], [norm(w) for w in full])
         self.words = [[w, self.words[at[i]][1] if at[i] >= 0 else p.now] for i, w in enumerate(full)]
         self._settle()
-        marks = self.late.match(p.words.text).end()
-        if marks:
-            p.words.take(marks)
         self._retail()
 
     def _retail(self):
-        self.skip_chars, self.skip_words = skip(self.partial, self.debt, self.pieces)
-        if not js.has_letnum(self._p.words.text):
-            self.skip_chars = self.late.match(self.partial, self.skip_chars).end()
+        self.skip_chars, self.skip_words = skip(self.partial, self.debt)
         self.tail = self.partial[self.skip_chars:]
 
     def _settle(self):
@@ -150,7 +134,7 @@ class Wet:
         are covered."""
         p = self._p
         if self.again and self.debt > 0:                 # a lost stream's debt: is the next one hearing those words?
-            first = next((x for x in (norm(p.words.text[a:b]) for a, b in self.pieces(p.words.text)) if x), None)
+            first = next((x for x in map(norm, js.words(p.words.text)) if x), None)
             if first is None:
                 return                                   # nothing final yet: still owed
             heard, self.again = self.again.startswith(first), ""
@@ -158,20 +142,18 @@ class Wet:
                 p.log("warn", f"wet ink: socket lost with {self.debt} letters still owed — written off")
                 self.debt, self.said, self.got, self.head, self.row = 0, "", "", "", 0
                 return
-        text, to = p.words.text, 0
-        for a, b in self.pieces(text) if self.debt > 0 else ():
-            n = letters(text[a:b])
-            if self.debt <= 0 or n and self.debt < n / 2:
+        while self.debt > 0:
+            m = _FIRST.match(p.words.text)
+            if not m:
+                return                                   # no final word yet: still owed
+            n = letters(m[1])
+            if n and self.debt < n / 2:
                 break
-            p.words.take(b - to)
+            p.words.take(len(m[0]))
             if self.words:
                 self.words.pop(0)
             self.debt -= n
-            self.got += text[to:b]
-            to = b
-        else:
-            if self.debt > 0:
-                return                                   # no final word yet: still owed
+            self.got += m[0]
         self.debt = 0
         if norm(self.said) != norm(self.got):
             self.revised += 1
@@ -182,22 +164,15 @@ class Wet:
         self.said = self.got = self.head = ""
         self.row = 0
 
-    def passed(self):
-        """Words said after those sent from the tail are read now, from a stream that finished them first
-        (Pipeline._fill_replies). They pay no debt: the finals still to come for it are skipped with their copy."""
-        self.debt, self.said, self.got, self.head, self.row = 0, "", "", "", 0
-
     def eligible(self, reason):
-        """The tail a cut may reach into: all of it, or, where a stop has a hold (the v2 page's had), up to
-        its first word younger than that."""
+        """The tail a cut may reach into: up to its first word younger than the hold."""
         p = self._p
         if not p.wet_on() or not self.tail:
             return ""
-        hold = p.cutter.stop().get("hold")
-        if hold is None or reason == "stop":             # stop: nothing more is coming to grow a fragment
-            return self.tail
-        i = len(self.pieces(p.words.text)) + self.skip_words
-        for a, _ in self.pieces(self.tail):
+        if reason == "stop":
+            return self.tail                             # nothing more is coming to grow a fragment
+        hold, i = p.cutter.stop()["hold"], len(js.words(p.words.text)) + self.skip_words
+        for a, _ in js.word_spans(self.tail):
             w = self.words[i] if i < len(self.words) else None
             i += 1
             if w is None or p.now - w[1] < hold:

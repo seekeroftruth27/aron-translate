@@ -48,7 +48,7 @@ class Pushed(unittest.TestCase):
             time.sleep(0.2)
             snap = self.until(self.page("a2", topics=["status"]), "snapshot")["data"]
         usage = self.http.get("/usage").get_json()
-        self.assertEqual(snap["cost"], {k: usage[k] for k in ("session", "cost", "used")})
+        self.assertEqual(snap["cost"], {k: usage[k] for k in ("session", "cost")})
         self.assertEqual(snap["record"], self.srv.RECORDING.status())
         self.assertEqual(set(snap["outputs"]), set(self.srv.parts.channel._pipe_status()))
 
