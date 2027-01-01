@@ -27,9 +27,10 @@ KEYS = {"ct_router": "1", "ct_webstream": "1", "ct_ppstream": "0"}
 class Schema(unittest.TestCase):
     def test_a_v2_file_migrates_whole(self):
         got = settings.migrate(V2, KEYS)
-        self.assertEqual(set(got), set(V2) - {"paceV"} | {"router", "webstream", "ppstream"})
-        self.assertEqual((got["gain"], got["pace"], got["wallDwell"], got["langs"], got["router"], got["ppstream"]),
-                         (2, 1, 0, "en,ro", True, False))
+        self.assertEqual(set(got), set(V2) - {"paceV", "autoFlip", "wallDwell"} | {"router", "webstream", "webText", "webSpeech", "projectors", "speakers"})
+        self.assertEqual((got["gain"], got["pace"], got["wallWps"], got["langs"], got["router"]), (2, 1, 8, "en,ro", True))
+        self.assertEqual((got["projectors"], got["speakers"]), ({"0": ["en", "ro"]}, {"en": "", "ro": ""}))
+        self.assertEqual((got["webText"], got["webSpeech"]), (["en", "ro"], ["en", "ro"]))   # the one Web switch, for each
 
     def test_round_trip(self):
         got = settings.migrate(V2, KEYS)
@@ -42,7 +43,7 @@ class Schema(unittest.TestCase):
         m = settings.migrate
         self.assertEqual(m({"pace": "0"})["pace"], 1)         # before the Soniox stop: Pronto
         self.assertEqual(m({"pace": "2"})["pace"], 3)
-        self.assertEqual(m({"pace": "0", "paceV": 2})["pace"], 1)
+        self.assertEqual(m({"pace": "0", "paceV": 2})["pace"], 0)      # Soniox's own pieces, as that stop had it and this one has
         self.assertEqual([m({"sent": x})["pace"] for x in ("600", "1300", "2500")], [1, 2, 3])
         self.assertEqual(m({"model": "none"})["model"], "none-fast")
         self.assertEqual(m({"model": "gemini-3.6-flash+hears"})["model"], "gemini-3.6-flash")
@@ -56,13 +57,44 @@ class Schema(unittest.TestCase):
         self.assertEqual(settings.migrate({"gain": "nan", "tts": True}), {"tts": True})
 
     def test_refused(self):
-        for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 0},
-                   {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es"}, {"langs": "EN"}, {"device": "x" * 300},
+        for ch in ({"gain": 31}, {"gain": "x"}, {"gain": True}, {"gain": float("nan")}, {"pace": 2.5}, {"pace": 4},
+                   {"tts": "yes"}, {"tts": 1}, {"langs": ""}, {"langs": "en,ro,es,de,fr,it"}, {"langs": "EN"}, {"device": "x" * 300},
                    {"model": "a\nb"}, {"ears": "x"}, {"ears": ["x"] * 9}, {"ears": [1]}, {"cloneStrength": "huge"},
                    {"voiceDelay": 5}, {"voiceFit": "fast"}, {"voiceFit": 2}, {"nope": 1}, {}, [], None,
                    {"gain": None}, {3: 1}):
             with self.assertRaises(ValueError, msg=ch):
                 settings.check(ch)
+
+    def test_the_languages_remembered_may_be_more_than_those_of_the_service(self):
+        many = ["en", "ro", "hu", "de", "zh-Hant", "es", "fr", "it", "pl", "uk", "ru", "bg"]
+        self.assertEqual(settings.check({"langsUsed": many}), {"langsUsed": many})
+        for v in (many + ["sr"], ["EN"], "en", None):
+            with self.assertRaises(ValueError, msg=v):
+                settings.check({"langsUsed": v})
+
+    def test_up_to_five_targets(self):
+        for v in ("en", "en,ro", "en,ro,hu", "en,ro,hu,de,zh-Hant"):
+            self.assertEqual(settings.check({"langs": v}), {"langs": v})
+        for ch in ({"wallBands": 2}, {"langs": "en,,ro"}, {"langs": "en,ro,"}):      # Bands left the settings 2026-12-24
+            with self.assertRaises(ValueError, msg=ch):
+                settings.check(ch)
+
+    def test_each_languages_website(self):
+        for v in ([], ["en"], ["en", "ro", "hu", "de", "zh-Hant"]):
+            self.assertEqual(settings.check({"webText": v, "webSpeech": v}), {"webText": v, "webSpeech": v})
+        self.assertEqual(settings.check({"webText": ["en", "en"]}), {"webText": ["en"]})
+        for ch in ({"webText": "en"}, {"webText": ["EN"]}, {"webText": ["en,ro"]}, {"webText": [1]}, {"webSpeech": None},
+                   {"webSpeech": ["en", "ro", "hu", "de", "fr", "es"]}):
+            with self.assertRaises(ValueError, msg=ch):
+                settings.check(ch)
+
+    def test_the_one_web_switch_becomes_each_languages(self):
+        m = settings.migrate
+        self.assertEqual({k: v for k, v in m({"langs": "ro,en,es", "tts": False}, {"ct_webstream": "1"}).items()
+                          if k.startswith("web")}, {"webstream": True, "webText": ["ro", "en", "es"]})
+        self.assertNotIn("webText", m({"langs": "ro,en"}, {"ct_webstream": "0"}))
+        self.assertEqual(m({"langs": "ro,en", "tts": True, "webText": ["en"], "webSpeech": []}, {"ct_webstream": "1"})
+                         ["webText"], ["en"])                    # chosen since: kept
 
     def test_when_behind_takes_its_three(self):
         for v in ("condense", "luna", "late"):
@@ -79,9 +111,11 @@ class Schema(unittest.TestCase):
         src = "\n".join(x.split("//")[0] for x in html[a:html.index("};", a)].splitlines())
         import re
         keys = set(re.findall(r"[{,]\s*(\w+)(?=\s*[:,}])", src.split("return", 1)[1])) - {"paceV"}
-        self.assertEqual(keys, set(settings.SCHEMA) - set(settings.FLAGS))
+        # the server's to keep, and the page shows them: webAsked, the languages that came on request (aron/asks.py);
+        # langsUsed, those used here before
+        self.assertEqual(keys, set(settings.SCHEMA) - set(settings.FLAGS) - {"device", "ttsOut", "gain", "webAsked", "langsUsed"})
         a = html.index("const APPLY={")
-        self.assertEqual(set(re.findall(r"(?:^|[ ,])(\w+):v=>", html[a:html.index("  };", a)])), set(settings.SCHEMA))
+        self.assertEqual(set(re.findall(r"(?:^|[ ,])(\w+):v=>", html[a:html.index("  };", a)])), set(settings.SCHEMA) - {"device", "ttsOut", "gain"})
 
 
 class Kept(unittest.TestCase):

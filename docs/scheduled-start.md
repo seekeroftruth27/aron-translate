@@ -3,7 +3,7 @@
 Áron can start on a schedule, so the translation is running before the first word
 of the service even if nobody is at the computer yet.
 
-- `church-translate.exe --autostart` opens the operator page as `/?autostart=1`:
+- Áron's program with `--autostart` (`aron-3.2.0.exe --autostart`) opens the operator page as `/?autostart=1`:
   the page turns **Web** captions on (when a relay is configured) and starts
   listening, as if the operator had pressed **Start**. The parameter is taken off
   the address, so reloading the page doesn't start it again.
@@ -21,7 +21,8 @@ of the service even if nobody is at the computer yet.
    powershell -ExecutionPolicy Bypass -File aron-schedule.ps1
    ```
 
-   It looks for `church-translate*.exe` under `Documents\aron-public`; pass
+   It looks for `aron*.exe` under `Documents\aron-public` (and for `church-translate*.exe`, the
+   program's name up to 3.1.2); pass
    `-AronDir <folder>` if it lives elsewhere, and `-Times 'Sunday 09:10','Tuesday 18:40'`
    for other times. No administrator rights needed.
 3. Try it: `Start-ScheduledTask -TaskName 'Aron - start before services'`.
@@ -30,8 +31,11 @@ of the service even if nobody is at the computer yet.
 
 - If Áron is already running (started by hand), the task does nothing, so it
   never listens twice.
-- It always runs the newest `church-translate*.exe` in that folder, so updating
-  Áron needs no new task.
+- It always runs the newest of them in that folder, so updating Áron needs no new task.
+  **A task made before 3.2 is the exception:** it knows only `church-translate*.exe`, and would go
+  on starting the old version. Run the script once more for it.
+- If the microphone is not there yet (the mixer is switched on later), Áron waits for it and starts by
+  itself once it is, for up to two hours. The page says so, and the light is red until then.
 - It wakes the computer from sleep for the start, and runs late if the computer
   was off at the time.
 - It runs only while the operator is signed in (it needs the desktop for the page).

@@ -8,8 +8,8 @@ matters little left out, decided before either is synthesized.
   leave out past SHED_AT_S behind, a clip Luna (the Router's Decisions API) scores under SHED_BAR
             -- 3 x P(essential) + 1.5 x P(useful) -- is not spoken at all.
 
-Settings › Voice › When behind chooses (aron/tts.py _fit): "Say it shorter" (both, the default),
-"Leave out what matters least" (Luna alone), or "Leave out what is 30 s late" (neither: the page
+Settings › Voice › When behind chooses (aron/tts.py _fit): "Summarize" (both, the default),
+"Drop filler" (Luna alone), or "Drop at 30 s late" (neither: the page
 drops whatever sentence would start 30 s late). With Luna in play it scores every clip, kept on its
 row for later study. The wall never changes, and the recording and the website still get every
 clip whole: only the room hears it shorter or not at all (aron/tts.py _say_whole).

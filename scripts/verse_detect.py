@@ -162,7 +162,7 @@ MEMORY_TTL_S = 45 * 60      # named this long ago, it no longer explains a bare 
 MEMORY_MAX = 16
 ARM_TTL_S = 90              # a cited verse counts as "cited" for a reading this long
 # A strong reading that stops is PAUSED, then ended (the screen clears) CLEAR_S
-# after the last words he read (Jo: "when the speaker is done, disarm within 10
+# after the last words he read (the rule: "when the speaker is done, disarm within 10
 # seconds"), or at once when he invites the congregation to sit down. Preachers
 # break off for an aside and pick the passage up again: for REMEMBER_S after it
 # ends, going on with it (from the verse before where he started to three past
@@ -411,7 +411,7 @@ def _lines(context, newest):
     return (f"[earlier] {context}\n" if context else "") + f"[NEWEST] {newest}"
 
 
-# The gate: Jo's ALERT question folded into the earlier one (none / citation /
+# The gate: the ALERT question folded into the earlier one (none / citation /
 # reading / request), so it stays one ~0.13 s call a packet.
 GATE = (os.environ.get("CT_VERSE_GATE") or ("luna" if os.environ.get("OPENAI_API_KEY") else "off")).lower()
 GATE_Q = {"type": "choice", "name": "s", "instructions":
@@ -430,14 +430,14 @@ GATE_Q = {"type": "choice", "name": "s", "instructions":
                "or projected"}]}
 
 
-# Jo's question, asked in the same Decisions call as the gate (no extra time): on
+# A question asked in the same Decisions call as the gate (no extra time): on
 # ALERT, the reader is asked to name a verse only once there is enough to go on.
 ENOUGH_Q = {"type": "predicate", "name": "enough", "instructions":
             "A sermon, transcribed live, a few words at a time. Taken together, do the newest words and the "
             "earlier ones hold enough Bible text (or a clear enough reference) to tell which verse it is?"}
 
 
-# Jo's magic words: green (active) is for a text he deliberately brings into focus
+# The magic words: green (active) is for a text he deliberately brings into focus
 # -- "versetul 4", "să citim", "I will read", "scrie așa:" -- or asks to have shown.
 # A passage named or quoted in passing stays amber. Asked in the same call.
 FOCUS = (os.environ.get("CT_VERSE_FOCUS") or "on").lower() in ("on", "1", "yes")
@@ -452,7 +452,7 @@ FOCUS_Q = {"type": "predicate", "name": "focus", "instructions":
            "...\", \"the Lord said: ...\"), or names a book or chapter in passing as part of his own sentence."}
 
 
-# Jo: a formal reading (everyone standing) clears the screen when they sit down.
+# A formal reading (everyone standing) clears the screen when they sit down.
 SEATED = (os.environ.get("CT_VERSE_SEATED") or "on").lower() in ("on", "1", "yes")
 SEATED_Q = {"type": "predicate", "name": "seated", "instructions":
             "A sermon, transcribed live by a speech recogniser, a few words at a time, in any language. In the "
@@ -558,7 +558,7 @@ TRANSLATION = os.environ.get("CT_VERSE_TRANSLATION", "").strip()   # e.g. "Corni
 RECITE_AHEAD = 4            # verses recited past where he is
 GATE_STOP = float(os.environ.get("CT_VERSE_GATE_STOP", "0.5"))  # the gate's P(none) that means he stopped,
 ONE_SURE = float(os.environ.get("CT_VERSE_ONE_SURE", "0.8"))    # unless the tracker is this sure of a verse
-# Jo's "is he still reading?" asked in the same call while he reads (still_lab.py:
+# "Is he still reading?", asked in the same call while he reads (still_lab.py:
 # a third of the gate's false stops). "text" puts the verses in the question.
 STILL = (os.environ.get("CT_VERSE_STILL") or "text").lower()
 STILL_TH = float(os.environ.get("CT_VERSE_STILL_TH", "0.5"))    # below this, he has stopped
@@ -655,7 +655,7 @@ def text_source():
 
 
 def still_q(intro, texts=None):
-    """Jo's "is he still reading?": his own words about a verse reuse its words, which
+    """The question "is he still reading?": his own words about a verse reuse its words, which
     the verse choices alone can't tell from reading it."""
     s = ("A preacher in church, transcribed live by a speech recogniser, a few words at a time, in any "
          "language. " + intro + " Are the NEWEST words him still reading the Bible text aloud, word for word "
@@ -1266,7 +1266,7 @@ class VerseDetector:
         # "Fapte 19:9." followed by its text is mostly "reading" to the gate: a fair
         # share for citation or request is enough to have the reader parse it.
         # Otherwise, with nothing in view, the reader is asked only once there is
-        # enough to name a verse (Jo's question, ENOUGH_Q).
+        # enough to name a verse (ENOUGH_Q).
         enough = p.get("_enough", 1.0 if "_enough" not in p else 0) >= 0.5
         want = p.get("citation", 0) + p.get("request", 0) >= GATE_TH or (not known and enough)
         if want and self.ask and call.pkt.seq not in self.reads and self.inflight["read"] < MAX_READS:
@@ -1487,7 +1487,7 @@ class VerseDetector:
         return True
 
     def _focused(self, now):
-        """Has he brought a text into focus lately (Jo's magic words, or a request)?"""
+        """Has he brought a text into focus lately (the magic words, or a request)?"""
         return not (FOCUS and self.gate) or now - self.focus_t <= FOCUS_S or \
             now - self.last_request[0] <= FOCUS_S
 

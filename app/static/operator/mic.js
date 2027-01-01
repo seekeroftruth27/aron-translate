@@ -1,25 +1,24 @@
-// The Mic (aron/mic.py): the server decides it from what the detectors measure and what the
-// operator does. This page sends both, and shows the verdict: the Mic button, the operator's
-// Auto / Manual and the Gates.
-import {$, autoModeBox, autoPrayerBox, hearChip, keyHint, micAutoBtn, modeInd, musicGateSel} from './dom.js';
+// The Mic (aron/mic.py): the server decides it from what its detectors hear in this page's
+// microphone and what the operator does. This page sends the second, and shows the verdict: the
+// Mic button, the operator's Auto / Manual and the Gates.
+import {$, autoModeBox, autoPrayerBox, deviceSel, hearChip, keyHint, micAutoBtn, modeInd, musicGateSel} from './dom.js';
 import {chan} from './chan.js';
 import {log} from './diag.js';
-import {renderLights} from './lights.js';
-import {saveSettings, setApplying} from './settings.js';
+import {clearLocal, localIssue} from './health.js';
+import {saveSettings} from './settings.js';
 import {listening} from './listen.js';
-import {jEvent} from './record.js';
+import {jEvent, optText} from './record.js';
+import {sound} from './sound.js';
 
 // ---- the Mic on the server (aron/mic.py) ------------------------------------------
-// The server decides the Mic. This page sends what its detectors measure and what its
-// operator does, and shows what comes back. Without the link the Mic stays where it is,
-// but a mute by hand works at once (onPcmFrame sends no audio while it holds here), and
-// the server is told when the link is back.
+// The server decides the Mic. This page sends what its operator does, and shows what comes
+// back. Without the link the Mic stays where it is, but a mute by hand works at once
+// (onPcmFrame sends no audio while it holds here), and the server is told when the link is back.
 let micSrv=null;                  // the server's last word
 let micOwn=false;                 // something was decided here that the server has not heard of
 let micWait=0, micTelling=false, micEpoch=null;
 function micNow(){ return {mode:serviceMode,by:modeByDetector===true?'music':modeByDetector||'operator',manual:micManual}; }
 function micOnChan(){ return chan.live && !!micSrv && (!listening || !!micSrv.page); }
-export function micReading(name,data,t){ chan.sensor(name,data,t); }
 // Muted here, and the server not told yet: nothing the microphone hears may reach it.
 export function micHeldHere(){ return micOwn && !translatingNow(); }
 // What the operator does. True: the server decides it, and `show` is how it looks meanwhile.
@@ -41,9 +40,8 @@ function micAsk(name,args,show){
   });
   return true;
 }
-// A Gate switched here. Switched in another window, the server has it already.
-function micGates(){ return setApplying ? micOnChan() : micAsk('gates.set',{music:autoMode,prayer:autoPrayer}); }
 export function micListen(on){
+  if(!on) clearLocal('gate');
   if(!chan.live) micOwn=true;
   else if(!on) chan.cmd('listen.stop',{t:performance.now()}).catch(()=>{});
   else micTell(!micOwn);
@@ -52,7 +50,7 @@ export function micListen(on){
 function micTell(fresh){
   if(micTelling) return;
   micTelling=true; micOwn=false;
-  chan.cmd('listen.start',{t:performance.now(),gates:{music:autoMode,prayer:autoPrayer},
+  chan.cmd('listen.start',{t:performance.now(),
       ...(fresh?{}:{mic:{...micNow(),since:lastModeAt}})})
     .then(()=>true,e=>{ if(e.message!=='no answer'){ log('warn','Mic: '+e.message); return false; } micOwn=true; return true; })
     .then(again=>{ micTelling=false; if(again) micSettle(); });
@@ -67,7 +65,7 @@ function micSettle(why){
 function micShow(s){
   if(s.mode!==serviceMode) lastModeAt=performance.now();
   serviceMode=s.mode; micManual=s.manual; modeByDetector=s.by==='music'?true:s.by==='prayer'?'prayer':false;
-  renderModeUI(); renderHearChip();
+  renderModeUI();
 }
 // What the server says happened: the record and the log keep it as they always have.
 function micDid(did){
@@ -80,18 +78,22 @@ function micDid(did){
   }
 }
 // A Gate whose detector has gone quiet can neither mute nor unmute.
-export function micDeaf(){
-  if(!micOnChan() || !listening) return '';
-  const d=micSrv.deaf.filter(k=>micSrv.gates[k]).map(k=>k==='music'?'Gate music':'Gate prayer');
-  return d.length?d.join(' and ')+': no readings from the detector, so the Mic stays where it is':'';
+let deafSaid='';
+function sayDeaf(){
+  const d=micOnChan() && listening ? micSrv.deaf.filter(k=>micSrv.gates[k]).map(k=>k==='music'?'Gate music':'Gate prayer') : [], deaf=d.join(' and ');
+  // With no sound at all neither has any, and the server says that itself (aron/mic.py): this is one detector's.
+  if(deaf && !micSrv.deaf.includes('prayer')) localIssue('gate','warn',deaf+' hears nothing',
+    'No readings come from its detector, so the Mic stays where it is: mute and unmute it by hand. Start Áron again after the service.');
+  else clearLocal('gate');
+  if(deaf===deafSaid) return;
+  deafSaid=deaf;
+  if(listening) log(deaf?'warn':'info',deaf ? deaf+': no readings from the detector, so the Mic stays where it is' : 'the Gates hear again');
 }
-let micDeafSaid='';
 chan.on('mic.changed',d=>{
   const {did,...s}=d; micSrv=s;
   micDid(did);
   micSettle();
-  const deaf=micDeaf();
-  if(deaf!==micDeafSaid){ micDeafSaid=deaf; if(listening) log(deaf?'warn':'info',deaf||'the Gates hear again'); }
+  sayDeaf();
 });
 chan.on('snapshot:mic',d=>{ micSrv=d; micSettle(); });
 chan.on('welcome',(_,m)=>{
@@ -133,9 +135,7 @@ export const MODE_LABEL={speaking:'Speaking',singing:'Music',prayer:'Prayer'};
 // What the target cell says when the gate held a unit. Phrased as a state of the
 // room, not as an error -- see .line.tgt.skip.
 export let serviceMode='speaking';
-// May the detector move the mode by itself? A MODE, exactly like autoFlip on the
-// direction control -- and like it, the manual action stays live while it is on,
-// so an operator correcting a bad call has nothing to remember to switch back.
+// The music gate can move the microphone mode. Manual mute remains available.
 // Persisted (the operator's standing preference), unlike serviceMode itself.
 export let autoMode=false;
 // The same, for the prayer detector (Gate prayer, experimental). Separate, so a
@@ -157,8 +157,8 @@ let lastModeAt=0;
 // ---- the operator's Auto / Manual -------------------------------------------
 // With a Gate on (Gate music, Gate prayer), the Mic is in one of two hands:
 //   AUTO    the Gates move it: a song or a praying room mutes it, speech unmutes it.
-//   MANUAL  only the operator does. A click on the Mic (or key 1/2, with Keyboard shortcuts on) sets it AND
-//           takes it into Manual; it stays there until the Auto chip beside the
+//   MANUAL  only the operator does. A click on the Mic (or key 1/2, with Keyboard shortcuts on)
+//           sets it AND takes it into Manual; it stays there until the Auto chip beside the
 //           Mic (or key 3) hands it back. One rule: touched it, it's yours until Auto.
 // This replaced a "pin" (2026-11-15) that let go by itself once the Gates heard the
 // same thing as the operator: it fixed the unmute that muted again during a song,
@@ -241,17 +241,23 @@ export function renderModeUI(){
     : 'Auto: '+gates+' move the Mic. Muting or unmuting it yourself turns Auto off.';
   autoModeBox.checked=autoMode; autoPrayerBox.checked=autoPrayer;
   renderMusicGate();
-  renderLights();
+  renderInput();
+}
+/** The input, at the head of the strip: which it is, whether it is heard, and what the detectors make of it. */
+export function renderInput(){
+  $('inputTip').title=[optText(deviceSel)||'Default device',
+    !listening ? '' : translatingNow() ? 'Listening' : modeByDetector==='prayer' ? 'Muted for prayer by Gate prayer' : modeByDetector ? 'Muted for music by Gate music' : 'Muted',
+    'Music detector: '+(sound.music==='error' ? 'unavailable' : sound.music)].filter(Boolean).join('\n');
+  renderHearChip();
 }
 // Talk over music, Gate music's Loose or Tight: two stops over the hidden #musicGate, which the
 // settings keep. The server's Mic decides with it (aron/mic.py); this only shows and sets it.
-const MUSIC_GATE_HELP={loose:'Someone talking over soft music stays on. Songs, and music with drums, still mute the mic.',
-                      tight:'Any music mutes the mic, someone talking over it too.'};
+const MUSIC_GATE_HELP={loose:'Keeps the mic on for talk over soft music', tight:'Mutes for any music'};
 export function renderMusicGate(){
   const v=musicGateSel.value==='loose'?'loose':'tight', seg=$('musicGateSeg');
   seg.classList.toggle('locked',!autoMode);
   for(const b of seg.querySelectorAll('button')){ b.setAttribute('aria-pressed',b.dataset.v===v?'true':'false'); b.disabled=!autoMode; }
-  $('musicGateHelp').textContent=autoMode?MUSIC_GATE_HELP[v]:'Gate music is off.';
+  $('musicGateHelp').textContent=autoMode?MUSIC_GATE_HELP[v]:'Needs Gate music';
 }
 for(const b of $('musicGateSeg').querySelectorAll('button')) b.addEventListener('click',()=>{
   if(!autoMode || musicGateSel.value===b.dataset.v) return;
@@ -267,7 +273,7 @@ musicGateSel.addEventListener('change',()=>{
 // readings (aron/mic.py). Speech by default while listening; hidden (its place kept) when
 // not. A Gate's own mute wins; otherwise music before prayer (a song scores as prayer too,
 // and the music detector is the one that owns it).
-export function renderHearChip(){
+function renderHearChip(){
   let label='', holding=false, why='';
   const srv=micSrv||{}, music=srv.hears==='music', prayer=srv.hears==='prayer', talk=srv.hears==='talk', held=!!srv.held_back;
   if(listening && serviceMode==='singing' && modeByDetector===true){ label='Music'; holding=true; why='Gate music is muting the mic for music.'; }
@@ -305,7 +311,7 @@ modeInd.addEventListener('click',()=>{
 });
 autoModeBox.addEventListener('change',()=>{
   autoMode=autoModeBox.checked;
-  const srv=micGates();
+  const srv=micOnChan();
   saveSettings();
   renderModeUI();
   log('info','gate music '+(autoMode
@@ -319,7 +325,7 @@ autoModeBox.addEventListener('change',()=>{
 });
 autoPrayerBox.addEventListener('change',()=>{
   autoPrayer=autoPrayerBox.checked;
-  const srv=micGates();
+  const srv=micOnChan();
   saveSettings();
   renderModeUI();
   log('info','gate prayer '+(autoPrayer

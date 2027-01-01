@@ -82,7 +82,7 @@ class Kept(unittest.TestCase):
 
     def test_only_known_head_fields(self):
         self.put(new=True, head={"started": 1, "closed": 5, "id": "x", "owner": 1})
-        self.assertEqual(set(self.r.get(A)), {"id", "started", "events", "rows", "log"})
+        self.assertEqual(set(self.r.get(A)), {"id", "started", "events", "rows", "log", "saved"})
 
     def test_the_log_is_bounded_and_counted(self):
         self.put(new=True)

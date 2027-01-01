@@ -31,12 +31,19 @@
   td.t, td.n { white-space:nowrap; color:var(--faint); font-variant-numeric:tabular-nums; width:1%; font-size:.85rem; }
   td.src { width:38%; }
   td.tgt { width:38%; }
+  td.src, td.tgt, .ear, .was, .band { unicode-bidi:plaintext; text-align:start; }   /* Arabic and Hebrew from the right */
   .ear { display:block; color:var(--faint); font-size:.85rem; margin-top:.25rem; }
   .ear i { font-style:normal; font-size:.72rem; border:1px solid var(--line); border-radius:4px;
            padding:0 .3rem; margin-left:.35rem; white-space:nowrap; }
   .ear.sent i { color:var(--accent); border-color:var(--accent); }
   .was { display:block; color:var(--faint); text-decoration:line-through; font-size:.85rem; margin-top:.2rem; }
   .was.sx { text-decoration:none; }
+  /* Three languages or more: a caption for each band in the row, each with its language. */
+  .band { display:block; }
+  .band + .band { margin-top:.35rem; padding-top:.35rem; border-top:1px dashed var(--line); }
+  .band > i { font-style:normal; font-size:.72rem; color:var(--faint); border:1px solid var(--line); border-radius:4px;
+              padding:0 .3rem; margin-right:.4rem; }
+  .band.err { color:var(--bad); }
   .chip { display:inline-block; font-size:.75rem; border-radius:5px; padding:0 .4rem; margin:0 .25rem .2rem 0;
           border:1px solid var(--line); white-space:nowrap; }
   .chip.by { color:var(--soft); }
@@ -76,7 +83,9 @@
     <option value="all">every row</option>
     <option value="routed">sent on by the Router</option>
     <option value="llm">translated by a model</option>
+    <option value="late">whose translator was late or failed</option>
     <option value="ears">with an extra ear's reading</option>
+    <option value="joins">whose mark before it was changed</option>
     <option value="edited">edited by hand</option>
     <option value="voice">said shorter or left out by the voice</option>
     <option value="err">errors</option>
@@ -105,6 +114,16 @@ const sec=ms=>(ms/1000).toFixed(1)+' s';
 function quant(xs,q){ if(!xs.length) return null; const s=[...xs].sort((a,b)=>a-b); return s[Math.min(s.length-1,Math.floor(q*s.length))]; }
 
 const rows=(S.rows||[]).filter(r=>r.src||r.tgt||r.error), events=S.events||[], srv=S.server||{};
+// A row's captions in the bands after the first (three languages or more), in band order.
+const bandsOf=r=>Object.entries(r.more||{}).filter(([,m])=>m&&(m.tgt||m.error||m.joined)).sort((a,b)=>(a[1].band||0)-(b[1].band||0));
+// With three languages or more a caption can be made of words that the row before has the beginning of: those rows
+// are read as one, or it would stand beside words that are not its own (aron/pipeline/packets.py: at, packets).
+const lines=[], begun=h=>(h.packets||[]).filter(p=>p.of).map(p=>p.of[0]);
+for(const r of rows){
+  const from=Math.min(...begun(r),...Object.values(r.more||{}).flatMap(begun)), upto=x=>(x.at||[]).at(-1);      // where its last word began
+  let k=lines.length; while(k>Math.max(0,lines.length-3) && from<=upto(lines[k-1].at(-1))+60) k--;
+  lines.push([...lines.splice(k).flat(),r]);
+}
 const last=Math.max(S.saved||0,...rows.map(r=>r.shown||r.heard||0));
 document.title='Áron · Session '+new Date(S.started).toLocaleString();
 $('sub').textContent=new Date(S.started).toLocaleString()+' – '+hms(last)+' · '+dur(last-S.started)
@@ -114,14 +133,15 @@ $('sub').textContent=new Date(S.started).toLocaleString()+' – '+hms(last)+' ·
 const shown=rows.filter(r=>r.tgt && !r.error);
 const byCount={}; for(const r of shown) byCount[r.by||'?']=(byCount[r.by||'?']||0)+1;
 const routed=rows.filter(r=>r.route&&r.route.sent);
-const reasons={}; for(const r of routed) reasons[r.route.why||'?']=(reasons[r.route.why||'?']||0)+1;
+const REASON={join:'mark before it', quote:'quotation before it'}, reason=x=>REASON[x.why]||x.why||'?';
+const reasons={}; for(const r of routed) reasons[reason(r.route)]=(reasons[reason(r.route)]||0)+1;
 const checked=rows.filter(r=>r.route&&!r.route.timeout&&!r.route.error).length;
 const timeouts=rows.filter(r=>r.route&&(r.route.timeout||r.route.error)).length;
 const kept=routed.filter(r=>r.route.kept).length;
 const clueCut=(srv.warnings||[]).filter(w=>w.kind==='clue').length;   // replies that copied the Router's clue (cut by the server)
 const withEars=rows.filter(r=>r.ears&&Object.keys(r.ears).length);
 const earsSent=rows.filter(r=>r.ears_sent&&Object.keys(r.ears_sent).length);
-const edited=rows.filter(r=>r.edits&&r.edits.length);
+const edited=rows.filter(r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length));
 const errors=rows.filter(r=>r.error||r.src_kind==='err');
 const lags=shown.filter(r=>r.word_lag_ms!=null).map(r=>r.word_lag_ms);
 const cost=srv.cost&&srv.cost.total;
@@ -130,6 +150,10 @@ let cards=card(shown.length,'captions shown',Object.entries(byCount).sort((a,b)=
 if(checked||routed.length) cards+=card(routed.length+' of '+checked,'sent on by the Router ('+pct(routed.length,checked)+')',
   Object.entries(reasons).map(([k,n])=>k+' '+n).join(' · ')+(kept?' · '+kept+' kept Soniox (translator slow)':'')+(timeouts?' · '+timeouts+' checks timed out':'')
   +(clueCut?' · '+clueCut+' copied the clue (cut)':''));
+const late=rows.map(r=>[r,...bandsOf(r).map(([,m])=>m)].find(m=>m.late)).filter(Boolean);
+if(late.length) cards+=card(late.length,'lines the translator was late with, or failed',
+  [['asked again',late.filter(m=>m.late.again!=null).length],['written by another model',late.filter(m=>m.by!==m.late.of&&m.by!=='Soniox').length],['by Soniox',late.filter(m=>m.by==='Soniox').length]]
+    .filter(([,n])=>n).map(([k,n])=>k+' '+n).join(' · '));
 if(withEars.length) cards+=card(withEars.length,'rows with an extra ear\'s reading',earsSent.length+' given to the translator');
 if(lags.length) cards+=card(sec(quant(lags,.5)),'spoken → on screen, median','per row, its middle word · p90 '+sec(quant(lags,.9)));
 cards+=card(edited.length,'edited by hand');
@@ -177,20 +201,37 @@ $('changes').innerHTML=sets.length
   : '<p class="none">No settings changed after listening started.</p>';
 
 // ---- transcript ----------------------------------------------------------------
+const MENDED={'comma':'comma before it', 'no mark':'no mark before it', 'goes on':'the quotation goes on', 'mark on':'closing quotation mark here',
+  'mark back':'closing quotation mark put back', 'question mark on':'question mark here', 'comma in the quotation':'comma inside the quotation',
+  ...Object.fromEntries(['full stop','question mark','exclamation mark','colon','semicolon','dash'].map(k=>[k,k+' before it'])), closed:'quotation closed before it'};
+const JUDGED={1:'a comma', 2:'no mark', 3:'the mark stays'}, QUOTED={1:'they go on', 2:'they had ended'};
 function tags(r){
   const out=[];
   if(r.error) out.push('<span class="chip err">error: '+esc(r.error)+'</span>');
   if(r.by) out.push('<span class="chip '+(r.by==='Soniox'?'by':'llm')+'">'+esc(r.by)+'</span>');
   if(r.route){
     const x=r.route;
-    if(x.sent) out.push('<span class="chip why">Router: '+esc(x.why)+(x.kept?' · Soniox kept':'')+'</span>');
+    if(x.sent) out.push('<span class="chip why">Router: '+esc(reason(x))+(x.kept?' · Soniox kept':'')+'</span>');
     else if(x.timeout) out.push('<span class="chip">Router check timed out</span>');
     else if(x.error) out.push('<span class="chip err">Router: '+esc(x.error)+'</span>');
     const f=v=>v==null?'–':(+v).toFixed(2);
     if(!x.timeout&&!x.error) out.push('<div class="meta">bad '+f(x.bad)+' · mis-hear '+f(x.sl)+' · cuss '+f(x.sens)+(x.div!=null?' · pronoun '+f(x.div):'')+(x.ms!=null?' · '+x.ms+' ms':'')+'</div>');
   }
+  // One request was not enough (aron/pipeline/router.py): why, and who was asked besides, so long after the first.
+  if(r.late){
+    const x=r.late, asked=[x.again!=null&&'asked again after '+sec(x.again), x.backup!=null&&'another model asked '+(x.backup?'after '+sec(x.backup):'at once')].filter(Boolean);
+    out.push('<span class="chip why">'+esc(x.of+(!x.why||x.why==='late'?' was late':': '+x.why))+'</span>'+(asked.length?'<div class="meta">'+esc(asked.join(' · '))+'</div>':''));
+  }
   if(r.quote) out.push('<span class="chip'+(r.quote.act?' why':'')+'">quote judge: still quoted '+(+r.quote.qin).toFixed(2)
     +(r.quote.act?(r.quote.done?' · closed on the line before':r.quote.late?' · too late to close':' · would close on the line before'):'')+'</span>');
+  // Where a caption of this row meets the one before it (aron/pipeline/joins.py): shown once it was judged or changed. `mark`: what
+  // the Model wrote before its line (since 2026-12-26; until then a judge of its own said, after both were up).
+  for(const x of [...(r.joins||[]), ...bandsOf(r).flatMap(([,m])=>m.joins||[])]){
+    const did=x.did||x.would;
+    if(did) out.push('<span class="chip why">'+(x.did?'changed: ':'would change: ')+esc(did.map(d=>MENDED[d]||d).join(', '))+'</span>');
+    if(did||x.judge||x.quote||x.mark!=null) out.push('<div class="meta">'+[x.quote&&'quoted words: '+(QUOTED[x.quote]||x.quote), x.doubt!=null&&'Luna doubts the mark '+(+x.doubt).toFixed(2),
+      x.mark!=null&&'the Model: '+(x.mark||'no mark'), x.judge&&'judge: '+(JUDGED[x.judge]||x.judge), x.changed&&'changed meanwhile', x.ms!=null&&x.ms+' ms'].filter(Boolean).map(esc).join(' · ')+'</div>');
+  }
   if(r.tag) out.push('<span class="chip">voice tag: '+esc(r.tag)+'</span>');
   // The voice's clips of this row (aron/tts.py _fit): said shorter or left out when far behind him,
   // and Luna's score of each (Settings › Voice › When behind, but "30 s late").
@@ -212,37 +253,56 @@ function tags(r){
   if(t.length) out.push('<div class="meta">'+t.join(' · ')+'</div>');
   return out.join('');
 }
-function rowHtml(r){
+function heardHtml(r){
   let src=esc(r.src||'');
   const sent=r.ears_sent||{};
   for(const [label,text] of Object.entries(r.ears||{}))
     src+='<span class="ear'+(sent[label]!=null?' sent':'')+'">'+esc(sent[label]!=null?sent[label]:text)+'<i>'+esc(label)+(sent[label]!=null?' · sent':'')+'</i></span>';
   for(const [label,text] of Object.entries(sent)) if(!(r.ears||{})[label])
     src+='<span class="ear sent">'+esc(text)+'<i>'+esc(label)+' · sent</i></span>';
-  let tgt=r.joined?'<span class="none">translated with row '+r.joined+'</span>':esc(r.tgt||'');
-  if(r.edits&&r.edits.length) tgt+='<span class="was">'+esc(r.edits[0].from)+'</span>';
-  if(r.soniox_en) tgt+='<span class="was sx">Soniox: '+esc(r.soniox_en)+'</span>';
-  return '<tr class="'+(r.error?'err':'')+'"><td class="n">'+r.n+'</td><td class="t">'+hms(r.heard||r.opened)
-    +(r.src_lang?'<div class="meta">'+esc(r.src_lang)+(r.lang?' → '+esc(r.lang):'')+'</div>':'')
-    +'</td><td class="src">'+src+'</td><td class="tgt">'+tgt+'</td><td>'+tags(r)+'</td></tr>';
+  return src;
+}
+/** What a row has in a language. own: its own caption, with what became of Soniox's. */
+function capHtml(m,own){
+  return esc(m.tgt||(m.joined||own?'':m.error)||'')+(m.joined?'<span class="none">translated with row '+m.joined+'</span>':'')
+    +(m.went_up?'<span class="was sx">went up as: '+esc(m.went_up)+'</span>':'')    // before a join was mended
+    +(m.edits&&m.edits.length?'<span class="was">'+esc(m.edits[0].from)+'</span>':'')
+    +(own&&m.soniox_en&&(m.why!=='every'||m.late)?'<span class="was sx">Soniox: '+esc(m.soniox_en)+'</span>':'');
+}
+function lineHtml(rs){
+  const r=rs[0], z=rs.at(-1), by=new Map();                 // a language -> what these rows have in it
+  // Three languages or more: a row's caption is the first band's; the others are its `more`.
+  const several=rs.some(r=>bandsOf(r).length);
+  for(const x of rs) for(const [lang,m] of [[x.lang||'',x],...bandsOf(x)]){
+    if(x===m && several && !x.tgt && !x.joined) continue;
+    by.set(lang,[...by.get(lang)||[],capHtml(m,m===x)]); if(m.error && m!==x) by.get(lang).err=true;
+  }
+  const tgt=[...by].map(([lang,texts])=>several?'<span class="band'+(texts.err?' err':'')+'"><i>'+esc(lang)+'</i>'+texts.join(' ')+'</span>':texts.join(' ')).join('');
+  const into=[...by.keys()].filter(Boolean).join(', ');
+  return '<tr class="'+(rs.some(r=>r.error)?'err':'')+'"><td class="n">'+(z===r?r.n:r.n+'–'+z.n)+'</td><td class="t">'+hms(r.heard||r.opened)
+    +(r.src_lang?'<div class="meta">'+esc(r.src_lang)+(into?' → '+esc(into):'')+'</div>':'')
+    +'</td><td class="src">'+rs.map(heardHtml).join(' ')+'</td><td class="tgt">'+tgt+'</td><td>'+rs.map(tags).join('')+'</td></tr>';
 }
 const keep={
   all:()=>true,
   routed:r=>r.route&&r.route.sent,
   llm:r=>r.by&&r.by!=='Soniox',
+  late:r=>r.late||bandsOf(r).some(([,m])=>m.late),
   ears:r=>(r.ears&&Object.keys(r.ears).length)||(r.ears_sent&&Object.keys(r.ears_sent).length),
-  edited:r=>r.edits&&r.edits.length,
+  joins:r=>[r,...bandsOf(r).map(([,m])=>m)].some(x=>(x.joins||[]).some(j=>j.did||j.would)),
+  edited:r=>(r.edits&&r.edits.length)||bandsOf(r).some(([,m])=>m.edits&&m.edits.length),
   voice:r=>((r.voice&&r.voice.clips)||[]).some(c=>c.left||c.now),
-  err:r=>r.error||r.src_kind==='err',
+  err:r=>r.error||r.src_kind==='err'||bandsOf(r).some(([,m])=>m.error),
 };
 function render(){
   const f=keep[$('filter').value], q=$('q').value.trim().toLowerCase(), withEv=$('showEv').checked;
-  const list=rows.filter(r=>f(r) && (!q || ((r.src||'')+' '+(r.tgt||'')).toLowerCase().includes(q)));
-  const items=list.map(r=>({at:r.heard||r.opened,html:rowHtml(r)}));
+  const all=rs=>rs.map(r=>r.src||'').join(' ')+' '+rs.map(r=>[r.tgt||'',...bandsOf(r).map(([,m])=>m.tgt||'')].join(' ')).join(' ');
+  const list=lines.filter(rs=>rs.some(f) && (!q || all(rs).toLowerCase().includes(q)));
+  const items=list.map(rs=>({at:rs[0].heard||rs[0].opened,html:lineHtml(rs)}));
   if(withEv && !q) for(const e of events) items.push({at:e.at,ev:true,html:'<tr class="ev"><td></td><td class="t">'+hms(e.at)+'</td><td colspan="3">'+evText(e)+'</td></tr>'});
   items.sort((a,b)=>a.at-b.at);
   document.querySelector('#tx tbody').innerHTML=items.map(i=>i.html).join('');
-  $('count').textContent=list.length+' of '+rows.length+' rows';
+  $('count').textContent=list.length+' of '+lines.length+' rows';
 }
 ['filter','showEv','q'].forEach(id=>$(id).addEventListener('input',render));
 render();

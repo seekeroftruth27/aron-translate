@@ -2,7 +2,9 @@
 from .worker import Output
 
 import os
+import queue
 import re
+import threading
 import time
 
 from outbound import Redirected
@@ -59,18 +61,101 @@ def _relay_post(url, payload, tag, timeout):
     return True if not err else None if status >= 500 else False
 
 
+def _relay_ask(payload, timeout=8):
+    """The website's host is asked something it answers: the answer (a dict with "want"), False
+    (its publish.php is from before requests: it misses a caption's id, 400, or answers something
+    else) or None (no answer, or one that says nothing of its files: a wrong token, a wrong address)."""
+    try:
+        r = _get_http_session().post(
+            CT_PUBLISH_URL, json=payload,
+            headers={"X-Publish-Token": CT_PUBLISH_TOKEN, "User-Agent": "ChurchTranslate/1.0",
+                     "Accept": "application/json"}, timeout=timeout)
+    except Exception:                        # noqa: BLE001 -- away; the captions' own light says so
+        return None
+    if r.status_code not in (200, 400):
+        return None
+    try:
+        got = r.json() if r.status_code == 200 else None
+    except ValueError:
+        got = None
+    return got if isinstance(got, dict) and isinstance(got.get("want"), dict) else False
+
+
+class WebAsks:
+    """Languages on request (aron/asks.py): every EVERY_S the website is told what the service
+    offers, menu() (None: no requests taken, and it is told so once), and answers how many
+    phones read or ask for each language: heard({language: phones}), or heard(None) when its
+    files are from before requests. A thread of its own: nothing waits for it, and a website
+    that is away costs the captions nothing.
+
+    apart: can the website's page show each reader one language (its files are alpha.2's or later)?
+    None until it has answered. With no requests taken it is asked that alone, until it can."""
+
+    EVERY_S, OLD_S = 5.0, 60.0
+
+    def __init__(self, post, menu, heard, log=print):
+        self._post, self._menu, self._heard, self._log = post, menu, heard, log
+        self._on, self.apart = False, None
+        self._stop = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True, name="web asks").start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        while not self._stop.wait(self.once()):
+            pass
+
+    def once(self):
+        """One round; the seconds to the next."""
+        try:
+            menu = self._menu()
+        except Exception:                    # noqa: BLE001 -- read from another thread: the next round
+            return self.EVERY_S
+        if menu is None:
+            if self._on or not self.apart:   # the phones' menu goes now, not a minute from now
+                got = self._learn(self._post({"action": "menu", "off": True}))
+                self._on = self._on and got is None
+                return self.OLD_S if got is False else self.EVERY_S
+            return self.EVERY_S
+        self._on = True
+        got = self._learn(self._post({"action": "menu", **menu}))
+        if got is None:
+            return self.EVERY_S
+        if got is False:
+            self._heard(None)
+            return self.OLD_S
+        self._heard({str(k): v for k, v in got["want"].items()})
+        return self.EVERY_S
+
+    def _learn(self, got):
+        if got is False and self.apart is not False:
+            self._log("[web asks] the website's files are from before v3.2: upload web/captions again. Until then "
+                      "no phone can ask for a language, and with two languages it has the translations only", flush=True)
+        if got is not None:
+            self.apart = got is not False
+        return got
+
+
 class WebText:
     """post(payload) -> True, False (the host refused it) or None (no answer). A caption with no
     answer is kept until the host takes it, however long it is away: then it gets all of them, in
-    order (drill D2, #226). The newest text per caption waits, 500 at most, and a Clear drops them."""
+    order (drill D2, #226). The newest text per caption waits, 500 at most, and a Clear drops them.
 
-    def __init__(self, post, log=print):
+    apart(): can the page there show each reader one language (WebAsks)? Where it cannot, or has not
+    said, what is shown as it was said stays away while another language is there too (a["beside"]):
+    a page from before 3.2 puts all it has in one list, every line in both languages (2026-12-31)."""
+
+    def __init__(self, post, log=print, apart=lambda: True):
+        self._apart = apart
         self.out = Output("web text", post, maxlen=500, coalesce=True, retry_s=float("inf"), log=log)
 
     def caption(self, c, a):
-        if a.get("web") is True:
-            self.out.put({"id": c["cap"], "text": c["text"], "done": True,
-                          **{k: c[k] for k in ("lang", "src", "t") if k in c}}, key=c["cap"])
+        if a.get("web") is True and (not a.get("beside") or self._apart()):
+            self.out.put({"id": c["cap"], "text": c["text"], "done": c["kind"] != "early",      # band: three languages or more
+                          **{k: c[k] for k in ("lang", "src", "t", "band") if k in c}}, key=c["cap"])
 
     def clear(self):
         self.out.drop_waiting()
@@ -146,3 +231,65 @@ class WebAudio:
         audio = self._join(b"".join(p for p in parts if p)) if any(parts) else b""
         if audio and len(audio) <= self._limit:
             self.out.put((x[1], audio))
+
+    def whole(self, seg, audio):
+        """A caption's clip made whole for the phones alone (PhoneSpeech). Any thread."""
+        audio = self._join(audio) if audio else b""
+        if audio and len(audio) <= self._limit:
+            self.out.put((seg, audio))
+
+
+class PhoneSpeech:
+    """Website › Speech, for a language the room's voice is not saying (aron/transcript.py
+    _for_phones): each caption made whole (make: aron/tts.py phone_clip) and sent to the website
+    as its clip (send: WebAudio.whole). A language has a thread of its own, so its clips go in the
+    order its captions came, and none waits for another language's. One that falls WAITING_MAX
+    behind lets its oldest go: a phone is told the newest, not a sentence a minute old. AT_ONCE are
+    made at a time, all languages together: Soniox takes 7 at once for an account (2026-12-13), the
+    room's voice up to 4 of them."""
+
+    WAITING_MAX, AT_ONCE = 8, 2
+
+    def __init__(self, make, send, log=print):
+        self._make, self._send, self._log = make, send, log
+        self._lock = threading.Lock()
+        self._q = {}                            # lang -> its captions waiting
+        self._slots = threading.BoundedSemaphore(self.AT_ONCE)
+        self._epoch = 0                         # a Clear: what was waiting is not made
+        self.made = self.dropped = self.failed = 0
+
+    def say(self, seg, text, lang, params):
+        with self._lock:
+            q = self._q.get(lang)
+            if q is None:
+                q = self._q[lang] = queue.Queue()
+                threading.Thread(target=self._run, args=(lang, q), daemon=True, name=f"phones {lang}").start()
+            while q.qsize() >= self.WAITING_MAX:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+                self.dropped += 1
+                if self.dropped % 20 == 1:
+                    self._log(f"[phones] {lang}: too far behind, the oldest left out ({self.dropped} so far)", flush=True)
+            q.put((self._epoch, seg, text, params))
+
+    def clear(self):
+        with self._lock:
+            self._epoch += 1
+
+    def _run(self, lang, q):
+        while True:
+            epoch, seg, text, params = q.get()
+            if epoch != self._epoch:
+                continue
+            try:
+                with self._slots:                        # cleared while it waited its turn: not made
+                    audio = self._make(text, params, lang) if epoch == self._epoch else None
+            except Exception as exc:            # noqa: BLE001 -- one caption's speech; the next is tried
+                self.failed += 1
+                self._log(f"[phones] {lang}: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+                continue
+            if audio and epoch == self._epoch:
+                self.made += 1
+                self._send(seg, audio)

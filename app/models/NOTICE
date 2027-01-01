@@ -2,13 +2,12 @@ Third-party components redistributed in this directory
 ======================================================
 
 The files in app/models/ are NOT part of Áron. They are vendored, unmodified
-copies of third-party model weights, self-hosted so that the music detector
-runs fully offline with no CDN dependency (see app/index.html, where they are
-loaded, and app/server.py, which serves them at /models/).
+copies of third-party model weights, run by the server on this computer
+(aron/sound.py, aron/net.py), so nothing it hears leaves it.
 
-Unlike app/vad/ -- whose contents are all MIT -- these are Apache-2.0, which
-carries its own attribution requirements. Áron's own licence (MIT) is in
-LICENSE at the repository root and does not apply to these files.
+They are Apache-2.0, which carries its own attribution requirements. Áron's own
+licence (MIT) is in LICENSE at the repository root and does not apply to these
+files.
 
 
 1. YAMNet  (model weights, ONNX conversion)
@@ -55,8 +54,8 @@ LICENSE at the repository root and does not apply to these files.
    Files:
      voiceprint-campp.onnx
 
-   It runs in the operator's browser (Settings > Voice > Voiceprint match):
-   the room's audio and the prints it makes stay on that computer.
+   It serves Settings > Voice > Voiceprint match: the room's audio and the
+   prints it makes stay on this computer.
 
 
 Apache License 2.0 -- required notices

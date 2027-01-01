@@ -339,7 +339,7 @@ def _soniox_voices():
 
     A listing that fails is tried once more; still failing, the last good list stands (with no
     error) if there is one. Otherwise ([], error): the caller must not read an empty or partial
-    list as "these voices are not there" (2026-12-08, Jo's laptop: the built-ins failed to list,
+    list as "these voices are not there" (2026-12-08: the built-ins failed to list,
     only the captured voice showed, and Default left Adrian for the capture)."""
     key = os.environ.get("SONIOX_API_KEY")
     if not key:

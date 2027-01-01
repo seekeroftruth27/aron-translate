@@ -32,7 +32,7 @@ from pathlib import Path
 # The relay's code/assets — an explicit allowlist, so a deploy can never clobber
 # config.php (your tokens) or the live data (captions.json / clips/ / archive/).
 FILES = [
-    "publish.php", "feed.php", "clip.php", "archive.php", "session.php",
+    "publish.php", "feed.php", "clip.php", "archive.php", "session.php", "ask.php", "ask-store.php",
     "index.html", "config.sample.php", "README.md", ".htaccess",
 ]
 

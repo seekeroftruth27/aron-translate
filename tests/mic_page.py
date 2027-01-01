@@ -26,13 +26,13 @@ STUBS = """
 var NOW=1000, OUT=[], ticks=[];
 var performance={now:()=>NOW};
 var listening=false, caps={}, lastSpeechAt=0, diagOpen=false, yamState='ready', ppStream={checked:false};
-var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voiceprint (sensors.js)
+var yamHist=[], YAM_HIST_MS=10000;            // YAMNet's last runs, for the voiceprint
 function el(){ const c=new Set(), on={};
   return {on, checked:false, dataset:{}, style:{}, textContent:'', hidden:false,
     classList:{add:x=>c.add(x), remove:x=>c.delete(x), contains:x=>c.has(x), toggle:(x,v)=>{ v?c.add(x):c.delete(x); }},
     addEventListener(t,f){ on[t]=f; }, setAttribute(){}, querySelector(){ return {}; }, querySelectorAll(){ return []; }, blur(){}}; }
-function keyHint(){ return ''; }                 // Keyboard shortcuts off, as the page starts
 var modeInd=el(), micAutoBtn=el(), autoModeBox=el(), autoPrayerBox=el(), hearChip=el(), musicGateSel=el(), els={};
+function keyHint(){ return ''; }                 // Keyboard shortcuts off, as the page starts
 musicGateSel.value='tight';
 function $(id){ return els[id]||(els[id]=el()); }
 function jEvent(kind,data){ OUT.push([kind,data||{}]); }
@@ -97,6 +97,17 @@ SINCE = {
             ("  pg.clear=one>PG_OFF;", "  pg.voice=one>PG_OFF; pg.clear=!!f && f.harm/0.5>PG_OFF;"),
             ("pg.voiceN=pg.clear&&!musicHeard()", "pg.voiceN=pg.voice&&!musicHeard()"),
             ("  pg.back=one>PG_BACK && lv.length>=PG_ROOM_N/2", "  pg.back=pg.clear && lv.length>=PG_ROOM_N/2")],
+    # 2026-12-27: five windows in a row that dip like one voice's end a hold too, for a speaker whose pitch is never clean
+    "one voice": [("  pg.levels.push(db);", "  pg.oneN=f&&f.depth/0.6>PG_OFF ? (pg.oneN||0)+1 : 0;\n  pg.levels.push(db);"),
+                  ("(pg.back || pg.offN>=PG_OFF_N)){", "(pg.back || pg.offN>=PG_OFF_N || pg.oneN>=5)){"),
+                  ("(pg.back?'speaker back':'prayer ended')", "(pg.back?'speaker back':pg.offN>=PG_OFF_N?'prayer ended':'one voice — 5 windows')")],
+    # 2026-12-14: under Soniox's own segments (none, fast; the Router) the language spoken follows
+    # the speaker too, as a translator's units move it, and with Auto off as well: each caption goes
+    # by its words' language there (aron/pipeline/core.py _commit, Pipeline.soniox_cuts)
+    "follow": [("  if(tg){ if(nvSealedSeq) holdUnit(nvSealedSeq,tg,nvSealed); return; }\n  if(!text) return;",
+                "  if(tg){ if(nvSealedSeq) holdUnit(nvSealedSeq,tg,nvSealed); return; }\n"
+                "  if(nvSealed){ const was=autoFlip; autoFlip=true; considerFlip(nvSealed,srcLangs,'segment'); autoFlip=was; }\n"
+                "  if(!text) return;")],
 }
 
 

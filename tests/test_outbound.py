@@ -171,6 +171,7 @@ class Providers(Case):
             self.addCleanup(p.stop)
 
     def calls(self):
+        import join_judge
         import model_pins
         import router_gate
         import synthesize
@@ -189,6 +190,7 @@ class Providers(Case):
             "the translator, Gemini": lambda: translate_gemini.translate("Bună ziua.", target_lang="en"),
             "the Router": lambda: router_gate.decide("Bună ziua.", "Good day.", [], timeout=3),
             "the quotation judge": lambda: router_gate.quote_check([{"src": "Și a zis", "tgt": "And he said"}] * 2, 0, timeout=3),
+            "the mark between two captions": lambda: join_judge.doubt(dict(lang="en", src_lang="ro", on="One.", on_src="Una.", new="Two.", new_src="Două.", ways=[["keep", "One. Two."], ["none", "One two."]])),
             "the Attendant": lambda: verse_detect.gate_luna("", "Ioan 3:16"),
             "the voice director": lambda: voice_director._luna("s", "u", {}, "{}"),
             "the model pins": lambda: model_pins.check_pins(),
@@ -227,10 +229,7 @@ class Sockets(Case):
         for s in (fake, httpd):
             threading.Thread(target=s.serve_forever, daemon=True).start()
             self.addCleanup(s.shutdown)
-        hello = {"hints": ["en", "ro"], "translate_to": "auto", "sample_rate": 16000,
-                 "engine": {"client": "A", "session": "s-outbound", "first": True, "resumed": False, "seq": 0, "rows": 0, "caps": 0,
-                            "home": "", "langs": ["en", "ro"], "model": "none-fast", "router": False, "auto_flip": True,
-                            "min_chars": 25, "ears": [], "voice": {"on": False}, "out": {}}}
+        hello = {"client": "A", "sample_rate": 16000}
         with mock.patch.object(srv, "SONIOX_WS_URL", "ws" + host.url[4:]), mock.patch.object(srv, "HAS_SONIOX_KEY", True), \
                 mock.patch.dict(os.environ, {"SONIOX_API_KEY": KEY}), mock.patch.object(srv, "_page_gone_later", lambda gen: None):
             with connect(f"ws://127.0.0.1:{httpd.server_port}/stt-stream") as page:

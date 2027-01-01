@@ -1,6 +1,6 @@
 """The Mic (V3-DESIGN.md §9): on or muted, in the Gates' hands or the operator's, and why.
 
-The page's detectors report one reading a window, and the page what its operator did;
+The detectors report one reading a window (aron/sound.py), and the page what its operator did;
 this decides. Ported from the page (validation/v2/index.html), thresholds, guard and all: the reasons
 for its numbers are there, in the music and prayer detectors' notes.
 
@@ -46,14 +46,22 @@ PG_AVG_N, PG_FAST_N = 6, 3
 PG_ON, PG_ON_MS = 0.95, 2000
 PG_OFF, PG_OFF_N = 1.15, 2
 PG_RISE_DB, PG_ROOM_N = 6, 12
+# An empty room measures like a praying one, so a hold needs voices in its windows too, on average
+# (aron/sound.py voices()). How loud they are does not matter: a congregation is 25-40 dB under the
+# song before it, and was taken for silence (2026-12-27).
+PG_VOICES = 0.5
+# Some speakers' pitch is hardly ever clean: one preacher (2026-10-09) would have been held back for a
+# minute and more. Their loudness still dips between syllables, window after window; over a praying
+# room a leader's does not. So many of those in a row are one voice too.
+PG_ONE_N = 5
 SPEAKER_N = 3                      # windows of one voice: somebody is speaking
 # The feed's level, from the same readings: one that stays this close to where it was has
 # nothing coming in (no microphone, the desk off). A service has sound, held or not.
 FLAT_DB = 3
 # Under SILENT_DB is no sound at all (digital silence reads -120; a quiet room's floor is above
-# -80, where the prayer detector draws silence too). SILENT_S of it, listening and not held, is a
-# feed that has gone: 2026-12-06 19:28-19:32 the church's feed (and its livestream) went silent,
-# and the operator restarted Aron four times while the trouble was upstream.
+# -80). SILENT_S of it, listening and not held, is a feed that has gone: 2026-12-06 19:28-19:32 the
+# church's feed (and its livestream) went silent, and the operator restarted Aron four times while
+# the trouble was upstream.
 SILENT_DB, SILENT_S = -80.0, 8.0
 
 
@@ -103,23 +111,29 @@ class Prayer:
     """What the prayer detector has heard. A window too quiet to judge has no features."""
 
     def __init__(self):
-        self.hist, self.levels = [], []
+        self.hist, self.levels, self.sure = [], [], []
         self.score = self.fast = None
         self.voice = self.clear = self.back = self.speaker = False
-        self.on_since = self.off_n = self.voice_n = 0
+        self.on_since = self.off_n = self.voice_n = self.one_n = 0
 
-    def read(self, depth, harm, db):
+    def read(self, depth, harm, db, voices=None):
+        """voices: how sure it is that there are any, 0 to 1, or None: not known (then none are asked for)."""
         self.hist = (self.hist + [None if depth is None else (depth, harm)])[-PG_AVG_N:]
         self.score = _score(self.hist) if len(self.hist) >= PG_AVG_N else None
         self.fast = _pitch(self.hist[-PG_FAST_N:])
+        self.sure = (self.sure + [voices])[-PG_AVG_N:]
         room = sorted(self.levels)
-        self.voice = depth is not None and max(depth / 0.6, harm / 0.5) > PG_OFF   # loud or clear: somebody
+        dips = depth is not None and depth / 0.6 > PG_OFF
+        self.one_n = self.one_n + 1 if dips else 0
         self.clear = depth is not None and harm / 0.5 > PG_OFF                    # on their own: lets a hold go
+        self.voice = (dips or self.clear) and (voices is None or voices >= PG_VOICES)   # loud or clear: somebody
         self.back = self.clear and len(room) >= PG_ROOM_N / 2 and db >= room[len(room) >> 1] + PG_RISE_DB
         self.levels = (self.levels + [db])[-PG_ROOM_N:]
 
     def heard(self):
-        return self.score is not None and self.score < PG_ON
+        """A room full of voices, and none of them clear."""
+        known = [v for v in self.sure if v is not None]
+        return self.score is not None and self.score < PG_ON and (not known or sum(known) / len(known) >= PG_VOICES)
 
 
 def _pitch(windows):
@@ -255,8 +269,8 @@ class Decider:
         self.music.read(music, speech, talk, drums)
         self.decide_music(now)
 
-    def hear_prayer(self, depth, harm, db, now):
-        self.prayer.read(depth, harm, db)
+    def hear_prayer(self, depth, harm, db, now, voices=None):
+        self.prayer.read(depth, harm, db, voices)
         self.decide_prayer(now)
 
     def decide_music(self, now):
@@ -297,9 +311,11 @@ class Decider:
         self._remind()
         p.on_since = (p.on_since or now) if p.heard() and not p.clear else 0
         p.off_n = p.off_n + 1 if p.fast is not None and p.fast > PG_OFF else 0
-        if self.mode == "prayer" and self.by == "prayer" and (p.back or p.off_n >= PG_OFF_N):
-            return self._move("speaking", ("speaker back" if p.back else "prayer ended") + ", score "
-                              + to_fixed(p.fast or 0, 2), now, "prayer")
+        if self.mode == "prayer" and self.by == "prayer":
+            why = "speaker back" if p.back else "prayer ended" if p.off_n >= PG_OFF_N else \
+                  f"one voice — {PG_ONE_N} windows" if p.one_n >= PG_ONE_N else None
+            if why:
+                return self._move("speaking", why + ", score " + to_fixed(p.fast or 0, 2), now, "prayer")
         if self.manual or 0 <= now - self.last_at < GUARD_MS:
             return
         if self.mode == "speaking" and p.on_since and now - p.on_since >= PG_ON_MS and not self.music.playing():
@@ -346,10 +362,10 @@ class Mic:
                                     `mic` is what it had while this server was away
     listen.stop
     mic.set {mode, why?} · mic.auto · mic.manual · gates.set {music, prayer}
-    sensor music {music, speech, drums?, emb?, top?} · prayer {depth, harm, db}
+    sensor music {music, speech, drums?, emb?, top?} · prayer {depth, harm, db, voices?}
 
-    Each carries the page's `t`. What it did is in `moves` too. Every method but `moves` is
-    the engine thread's alone.
+    A command carries the page's `t`; a reading is of the moment it comes. What it did is in
+    `moves` too. Every method but `moves` is the engine thread's alone.
     """
 
     def __init__(self, engine, keep=None, gates=(False, False), health=None, loose=False):
@@ -459,7 +475,7 @@ class Mic:
             self.d.hear_music(r["music"], r["speech"], self._now(t), aron_talk.talk(r.get("emb"), r.get("top")), drums)
 
     def _prayer(self, r, t=None):
-        depth, harm, db = r.get("depth"), r.get("harm"), r.get("db")
+        depth, harm, db, voices = r.get("depth"), r.get("harm"), r.get("db"), r.get("voices")
         fits = (depth is None and harm is None) or (_num(depth, 0, 100) and _num(harm, -10, 10))
         if self._engine.by == self.page and _num(db, -300, 100) and fits:
             self._read_at["prayer"] = self._engine.clock.mono()
@@ -469,7 +485,7 @@ class Mic:
                 self.silent_at = None
             elif self.silent_at is None:
                 self.silent_at = self._read_at["prayer"]
-            self.d.hear_prayer(depth, harm, db, self._now(t))
+            self.d.hear_prayer(depth, harm, db, self._now(t), voices if _num(voices, 0, 1) else None)
 
     def flat_for(self):
         """Seconds the listening page's level has stayed within FLAT_DB of where it was: 0 with no
@@ -529,7 +545,7 @@ class Mic:
         return run
 
     def _say_health(self):
-        """The input, on the light: no sound coming in, or no readings from the page at all."""
+        """The input, on the light: only silence coming in, or nothing at all from the page."""
         if self._health is None:
             return
         mono = self._engine.clock.mono()
@@ -547,9 +563,9 @@ class Mic:
                                  "The feed into this computer is silent: the sound desk's send, the embedded "
                                  "audio, a cable. Restarting Aron will not bring it back.")
             else:
-                self._health.set("deaf", "warn", "The page has stopped sending what it hears",
-                                 "The music and prayer gates cannot follow the service. If it does not come back, "
-                                 "reload the page.")
+                self._health.set("deaf", "warn", "No sound is arriving from the page that listens",
+                                 "Nothing can be captioned, and the music and prayer gates cannot follow the "
+                                 "service. If it does not come back, press Stop and Start, or reload the page.")
 
     def _tell(self, gone=False):
         self._say_health()

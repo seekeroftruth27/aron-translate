@@ -19,7 +19,7 @@ Route if P(good) < 1 - th on the gate, P(cuss word) > 0.5 ("sens", same call) or
 P(misheard) > th, th being CT_ROUTER_THRESHOLD (server.py ROUTER_TH; 0.5 until
 2026-10-19, 0.3 until 2026-10-28, 0.2 until 2026-10-30, 0.3 until 2026-11-17, now 0.2 again: validation/results/2026-10-28-router-threshold). Measured 2026-10-08 at 0.5
 (validation/results/2026-10-08-luna-gate/, luna_gate_lab / luna_context_lab /
-luna_combo_lab): on 200 Roman segments it caught 11 of 14 bad translations and
+luna_combo_lab): on 200 Romanian segments it caught 11 of 14 bad translations and
 sent on 4 of 186 good ones; 11 of 18 real mis-hears; 8 of 8 offensive lines
 with Bible words left alone; ~0.1 s a call (live 2026-10-08: 0.15-0.33 s,
 ~0.5 s cold). "sens" narrowed to cuss words 2026-10-09 (see there). Prompts
@@ -31,6 +31,7 @@ import re
 import time
 import concurrent.futures as cf
 
+import about_note
 import costs
 import languages
 import outbound
@@ -44,7 +45,7 @@ GATE_CTX, SL_CTX = 4, 12
 # source/target language". Until 2026-11-17 they said "A Romanian sermon ...
 # into English" whatever was spoken. Measured again with the languages named
 # (2026-11-17; the lab is on branch claude/quotes-pronouns-validation): on the 2026-10-08 sets 14
-# of 14 bad Roman lines caught (13 before) with the same 22 of 186 good ones
+# of 14 bad Romanian lines caught (13 before) with the same 22 of 186 good ones
 # sent, idioms 29 of 33 with 6 false alarms (8), mis-hears 10 of 18 with 4 (6),
 # cuss lines 8 of 8 with no Bible line; 11 of 12 bad lines in other language
 # pairs with no false alarm (12, 2 before); on 600 lines of 2026-11-15 the same
@@ -82,7 +83,7 @@ def questions(src=None, tgt=None):
                         {"value": "context", "description": mismatch}]}
     # Cuss words go to the translator, in case Soniox's own translation ever puts
     # one on the wall: its own question, asked in the gate's call with the same
-    # input. Narrowed 2026-10-09 at Jo's request (it used to take anything remotely
+    # input. Narrowed 2026-10-09 (it used to take anything remotely
     # offensive or sensitive, Bible words included): on the 2026-10-08 profanity
     # set it still flags 8 of 8 cuss lines and none of the 10 Bible-language lines
     # (the broad one flagged all 18), and on the 82-minute 2026-10-09 sermon it
@@ -171,7 +172,8 @@ QIN_Q = {"type": "predicate", "name": "qin", "instructions":
 QUOTE_IN_BAR = 0.3
 
 _SES = outbound.session()
-_POOL = cf.ThreadPoolExecutor(8)
+_POOL = cf.ThreadPoolExecutor(18)                       # three questions a packet, and up to five languages at once
+submit = _POOL.submit
 
 
 # `ro` and `en` are the spoken line and its caption, whatever their languages (the
@@ -195,8 +197,8 @@ def _sl_input(ctx, ro, en, src=None, tgt=None):
     return "\n".join(lines + [f"[NEWEST, {S}] {ro}", f"[NEWEST, {T}] {en}"])
 
 
-def _ask(text, qs, timeout):
-    """-> {question name: P(flag) or None (refusal: no opinion)}"""
+def answers(text, qs, timeout, line="Router"):
+    """Luna's answers: {question name: {choice: P} or P(yes), or None where she refuses}. line: whose cost it is."""
     r = _SES.post(URL, headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
                   json={"model": MODEL, "input": text, "questions": qs}, timeout=timeout)
     r.raise_for_status()
@@ -204,11 +206,11 @@ def _ask(text, qs, timeout):
     u = j.get("usage") or {}
     costs.llm(MODEL, prompt=u.get("input_tokens") or 0,
               cached=(u.get("input_tokens_details") or {}).get("cached_tokens") or 0,
-              output=u.get("output_tokens") or 0, line="Router")
+              output=u.get("output_tokens") or 0, line=line)
     out = {}
     for a in j["answers"]:
         if a["type"] == "choice":
-            out[a["name"]] = 1 - {p["value"]: p["probability"] for p in a["probabilities"]}["good"]
+            out[a["name"]] = {p["value"]: p["probability"] for p in a["probabilities"]}
         elif a["type"] == "predicate":
             out[a["name"]] = a["probability"]
         else:
@@ -216,12 +218,29 @@ def _ask(text, qs, timeout):
     return out
 
 
+def _ask(text, qs, timeout, line="Router"):
+    """-> {question name: P(flag) or None (refusal: no opinion)}"""
+    return {k: 1 - p["good"] if isinstance(p, dict) else p for k, p in answers(text, qs, timeout, line).items()}
+
+
+REFUSED, SPENT = "OpenAI does not accept the key", "the OpenAI account has no credit left"
+
+
+def _trouble(e):
+    """Why a call was not answered, for the operator (aron/channel.py)."""
+    r = getattr(e, "response", None)                     # a refusal is a false one: `if r` would not do
+    if r is None:
+        return "no answer from OpenAI"
+    return (REFUSED if r.status_code == 401 else SPENT if re.search("insufficient_quota|billing_(hard|not)", r.text) else
+            f"OpenAI answered HTTP {r.status_code}")
+
+
 def _has_lower_pronoun(en, tgt):
     rx = lower_pronoun(tgt)
     return bool(rx.search(en)) if rx else True    # forms not listed (CT_DIVINE_CAPS): Luna alone
 
 
-def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src=None, tgt=None):
+def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src=None, tgt=None, about=""):
     """`ro` spoken in `src`, captioned `en` in `tgt` (codes; the names are kept from
     when every service was Romanian -> English).
     -> {"route": bool, "bad": P(not good), "sens": P(offensive), "sl": P(misheard),
@@ -232,14 +251,19 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
     `unsure` (server.py ROUTER_UNSURE) stands in for it and makes the line
     "misheard". `div` is the bar for the pronoun question (server.py
     ROUTER_PRONOUN; 0 does not ask it; nor is it asked in a caption language that
-    doesn't capitalise God's pronouns). A call that fails or times out counts as no opinion; the
-    caller keeps Soniox's text. `th` is the bar for the two doubts (mis-heard,
+    doesn't capitalise God's pronouns). A call that fails or times out counts as no opinion ("err"
+    says why); the caller keeps Soniox's text. `th` is the bar for the two doubts (mis-heard,
     badly translated): CT_ROUTER_THRESHOLD (server.py ROUTER_TH), 0.2 by default (0.3 from
     2026-10-19, 0.2 for 2026-10-28..30: validation/results/2026-10-28-router-threshold,
     back to 0.3 live because 0.2 sent on too many lines, 0.2 again from 2026-11-17). The cuss-word question keeps 0.5 -- it was narrowed and
-    measured at that bar."""
+    measured at that bar. `about`: what the church says of this service (about_note.py), told to the two questions of
+    doubt; a line is misheard over a higher bar then (about_note.MISHEARD)."""
     t0 = time.perf_counter()
     Q = questions(src, tgt)
+    heard_th = th
+    if about:
+        heard_th = max(th, about_note.MISHEARD)
+        Q = {**Q, **{k: {**Q[k], "instructions": Q[k]["instructions"] + about_note.fact(about)} for k in ("gate", "sl")}}
     div = div if Q["div"] else 0.0
     gate_qs = [Q["gate"], Q["sens"]] + ([Q["div"]] if div else [])
     futs = {"gate": _POOL.submit(_ask, _gate_input(ctx, ro, en, src, tgt), gate_qs, timeout),
@@ -253,7 +277,7 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
         try:
             got.update(f.result(timeout=max(0.0, deadline - time.perf_counter())))
         except Exception as e:   # noqa: BLE001 -- any failure is "no opinion"
-            out.setdefault("err", f"{k}: {type(e).__name__}")
+            out.setdefault("err", _trouble(e))
     out.update(bad=got.get("v"), sens=got.get("sens"), sl=got.get("sl"))
     if div:
         out["div"] = got.get("div")
@@ -265,7 +289,7 @@ def decide(ro, en, ctx, timeout=1.0, th=0.5, conf=None, unsure=0.0, div=0.0, src
     # on 188 lines with a word under 0.5 (2026-11-09), the check already flagged
     # every mis-hear a low score pointed at.
     unsure_low = out["sl"] is None and out["low"] is not None and out["low"] < unsure
-    why = ("misheard" if (out["sl"] or 0) > th or unsure_low else
+    why = ("misheard" if (out["sl"] or 0) > heard_th or unsure_low else
            "translation" if (out["bad"] or 0) > th else
            "sensitive" if (out["sens"] or 0) > 0.5 else
            # last: the redo is for casing, and any doubt above already brings one
@@ -290,7 +314,7 @@ def quote_check(lines, at, timeout=1.5):
     or "" (leave it), "ms"}. No answer counts as no opinion: "act" is ""."""
     t0 = time.perf_counter()
     try:
-        qin = _ask(_quote_input(lines, at), [QIN_Q], timeout).get("qin")
+        qin = _ask(_quote_input(lines, at), [QIN_Q], timeout, "Quotations").get("qin")
     except Exception:   # noqa: BLE001 -- any failure is "no opinion"
         qin = None
     return {"qin": qin, "act": "close" if qin is not None and qin < QUOTE_IN_BAR else "",

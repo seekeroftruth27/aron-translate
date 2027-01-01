@@ -13,8 +13,9 @@ Why here and not in the browser:
   * a tab that is closed, crashed or reloaded takes a browser-side buffer with
     it, and this app is closed by closing its window;
   * "auto-save on exit" then means what it says: the process writes the session
-    out on the way down (atexit + SIGTERM/SIGINT), with nothing for the operator
-    to remember.
+    out on the way down (atexit + SIGTERM/SIGINT/SIGHUP), with nothing for the
+    operator to remember. Áron Lite writes it as the service goes on, too
+    (aron/channel.py, _keep_voice).
 
 Two timelines per clip, because they answer different questions:
   `t`     seconds into the SAVED FILE. Exact -- summed from the mp3's own frame
@@ -36,6 +37,7 @@ Env:
   CT_RECORD_MAX_MB    stop buffering past this much audio (default 512 ≈ 9h)
 """
 import io
+import itertools
 import json
 import os
 import sys
@@ -242,24 +244,27 @@ class Recording:
         self.dir = os.environ.get("CT_RECORD_DIR") or ""
         self._saved = None        # path of the last save, for the UI to show
         self._saved_clips = -1    # how many clips that save covered (see save)
-        # () -> {filename: bytes}: files saved and zipped beside the audio (the
-        # server sets it to the page's session record: session.json + .html).
+        self._disk = threading.RLock()       # one save at a time; reentrant, as Ctrl-C may interrupt the exit's own
+        self._service = None      # whose audio this is (see service)
+        # (session, or None for the newest) -> {filename: bytes}: files saved and zipped
+        # beside the audio (the server sets it to the session's record: session.json + .html).
         self.extras = None
 
-    def _extra_files(self):
+    def _extra_files(self, sid=None):
         try:
-            return dict(self.extras()) if self.extras else {}
+            return dict(self.extras(sid)) if self.extras else {}
         except Exception as exc:                           # never cost the audio its save
             print(f"[rec] ERROR building extra files: {exc}", flush=True)
             return {}
 
     # -- capture --------------------------------------------------------------
-    def add(self, audio, text="", src="", lang="", provider="", spoke_at=None, heard=None):
+    def add(self, audio, text="", src="", lang="", provider="", spoke_at=None, heard=None, out=""):
         """Append one finished clip. Never raises: this runs inside the live
         speech path, where a bookkeeping slip must not cost the room its audio.
         `heard`: what the room heard instead, when the voice was far behind and
         said it shorter ("" when it was left out): the recording keeps every
-        clip whole (aron/tts.py _say_whole)."""
+        clip whole (aron/tts.py _say_whole). `out`: the output of this computer it
+        was said on, by its name."""
         if not self.enabled or not audio:
             return
         try:
@@ -287,7 +292,7 @@ class Recording:
                     "dur": dur,
                     "off": self._bytes,                     # byte offset in the mp3
                     "n": len(audio),
-                    **({"heard": heard} if heard is not None else {}),
+                    **({"heard": heard} if heard is not None else {}), **({"out": out} if out else {}),
                 })
                 self._blobs.append(audio)
                 self._bytes += len(audio)
@@ -317,9 +322,34 @@ class Recording:
 
     def clear(self):
         with self._lock:
-            self._clips, self._blobs = [], []
-            self._bytes, self._seconds, self._started, self._full = 0, 0.0, None, False
-            self._saved_clips = -1
+            self._empty()
+
+    def _empty(self):
+        self._clips, self._blobs = [], []
+        self._bytes, self._seconds, self._started, self._full = 0, 0.0, None, False
+        self._saved_clips = -1
+
+    def service(self, sid):
+        """Each service's audio by itself: at another one's beginning what the buffer holds is written
+        out, on a thread of its own, and the buffer begins again."""
+        with self._lock:
+            was, self._service = self._service, sid
+            if was in (None, sid) or not self._clips or not (self.autosave or self._full):
+                return                                      # with Autosave off it goes on, until it is full
+            held, had = (self._clips, self._blobs, self._started), self._saved_clips
+            saved = self._saved if len(self._clips) == had else None
+            self._empty()
+            if not self.autosave:
+                return
+
+        def write():
+            try:
+                with self._disk:
+                    files = self._extra_files(was)
+                    self._write(saved, files) if saved else self._keep(*held, files, "the next service", had)
+            except Exception as exc:                        # noqa: BLE001 -- the next service goes on
+                print(f"[rec] ERROR saving the last service: {exc}", flush=True)
+        threading.Thread(target=write, name="recording").start()
 
     def empty(self):
         with self._lock:
@@ -329,6 +359,34 @@ class Recording:
         with self._lock:
             return list(self._clips), list(self._blobs), self._started
 
+    @staticmethod
+    def _tracks(clips, blobs):
+        """The files' names and what is in each: [(suffix, clips, blobs)]. One, with no suffix, as the room heard
+        it; and one for each language where two were spoken at the same time, on two outputs."""
+        span = {}                                          # (language, output) -> its first clip and its last
+        for i, c in enumerate(clips):
+            k = c["lang"], c.get("out", "")
+            span[k] = span.get(k, (i, i))[0], i
+        if not any(a[0] != b[0] and a[1] != b[1] and s[0] <= t[1] and t[0] <= s[1]
+                   for (a, s), (b, t) in itertools.combinations(span.items(), 2)):
+            return [("", clips, blobs)]
+        out = []
+        for lang in dict.fromkeys(c["lang"] for c in clips):
+            mine, t, off = [], 0.0, 0
+            for c, b in zip(clips, blobs):
+                if c["lang"] == lang:
+                    mine.append(({**c, "t": round(t, 3), "off": off}, b))
+                    t, off = t + c["dur"], off + len(b)
+            out.append((f"-{lang}", [c for c, _ in mine], [b for _, b in mine]))
+        return out
+
+    def _texts(self, suffix, clips, started):
+        """What goes beside a track's audio: {filename: bytes}."""
+        return {f"captions{suffix}.srt": self.srt(clips).encode("utf-8"),
+                f"captions{suffix}.vtt": self.vtt(clips).encode("utf-8"),
+                f"segments{suffix}.json": self.segments_json(clips, started, f"audio{suffix}.mp3").encode("utf-8"),
+                f"transcript{suffix}.html": self.transcript_html(clips, started).encode("utf-8")}
+
     # -- rendering ------------------------------------------------------------
     def name(self, started=None):
         return "service-" + _ts(started or self._started or time.time())
@@ -337,7 +395,7 @@ class Recording:
         """The whole buffer as one file: a plain join of the clips' frames."""
         return b"".join(self._snapshot()[1])
 
-    def segments_json(self, clips=None, started=None):
+    def segments_json(self, clips=None, started=None, audio="audio.mp3"):
         clips = self._clips if clips is None else clips
         started = started if started is not None else self._started
         return json.dumps({
@@ -346,12 +404,12 @@ class Recording:
             "started": started and datetime.fromtimestamp(started).isoformat(timespec="seconds"),
             "clips": len(clips),
             "seconds": round(sum(c["dur"] for c in clips), 3),
-            # `t` is the position in audio.mp3, `wall`/`at` are when it was said.
-            # `off`/`n` locate the clip's own bytes inside audio.mp3, so a single
+            # `t` is the position in the audio file, `wall`/`at` are when it was said.
+            # `off`/`n` locate the clip's own bytes inside it, so a single
             # sentence can be cut back out of the file without a decoder.
-            "fields": {"t": "seconds into audio.mp3", "dur": "clip length, s",
+            "fields": {"t": f"seconds into {audio}", "dur": "clip length, s",
                        "at": "seconds since the recording opened (wall clock)",
-                       "wall": "unix time the clip was voiced", "off": "byte offset in audio.mp3",
+                       "wall": "unix time the clip was voiced", "off": f"byte offset in {audio}",
                        "n": "byte length", "text": "spoken translation",
                        "src": "source line it came from", "lang": "target language",
                        "heard": "what the room heard instead, the voice far behind: a shorter line, or "
@@ -435,11 +493,10 @@ class Recording:
         base = self.name(started)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
-            z.writestr(base + "/audio.mp3", b"".join(blobs))
-            z.writestr(base + "/captions.srt", self.srt(clips))
-            z.writestr(base + "/captions.vtt", self.vtt(clips))
-            z.writestr(base + "/segments.json", self.segments_json(clips, started))
-            z.writestr(base + "/transcript.html", self.transcript_html(clips, started))
+            for suffix, mine, audio in self._tracks(clips, blobs):
+                z.writestr(f"{base}/audio{suffix}.mp3", b"".join(audio))
+                for fn, data in self._texts(suffix, mine, started).items():
+                    z.writestr(f"{base}/{fn}", data)
             for fn, data in self._extra_files().items():
                 z.writestr(base + "/" + fn, data)
         return buf.getvalue()
@@ -469,27 +526,44 @@ class Recording:
 
     def save(self, reason="manual"):
         """Write the buffer out as a folder of files. Returns the folder, or
-        None when there was nothing to save."""
-        clips, blobs, started = self._snapshot()
-        if not clips:
-            return None
-        if len(clips) == self._saved_clips and self._saved:
-            # Nothing spoken since the last save: closing the window after saving
-            # by hand must not rewrite the audio -- only the session record, which
-            # goes on changing without speech.
-            self._write(self._saved, self._extra_files())
-            return self._saved
+        None when there was nothing to save. Saved again as the service goes on,
+        it is the same folder, and only the new audio is written."""
+        with self._disk:
+            clips, blobs, started = self._snapshot()
+            if not clips:
+                return None
+            had, files = self._saved_clips, self._extra_files()
+            if len(clips) == had and self._saved:
+                # Nothing spoken since the last save: closing the window after saving
+                # by hand must not rewrite the audio -- only the session record, which
+                # goes on changing without speech.
+                self._write(self._saved, files)
+                return self._saved
+            out = self._keep(clips, blobs, started, files, reason, had)
+            with self._lock:
+                if self._started == started:                # else emptied meanwhile: clear, or service
+                    self._saved, self._saved_clips = out, len(clips)
+            return out
+
+    def _keep(self, clips, blobs, started, files, reason, had=0):
+        """These clips and files as a folder of their own; its path. The audio of the first `had`
+        clips is there, if the file still is what it was."""
         out = os.path.join(self.save_dir(), self.name(started))
-        parts = {
-            "audio.mp3": b"".join(blobs),
-            "captions.srt": self.srt(clips).encode("utf-8"),
-            "captions.vtt": self.vtt(clips).encode("utf-8"),
-            "segments.json": self.segments_json(clips, started).encode("utf-8"),
-            "transcript.html": self.transcript_html(clips, started).encode("utf-8"),
-            **self._extra_files(),
-        }
-        self._write(out, parts)
-        self._saved, self._saved_clips = out, len(clips)
+        parts, tracks = {}, self._tracks(clips, blobs)
+        for suffix, mine, audio in tracks:
+            name = f"audio{suffix}.mp3"
+            path, old = os.path.join(out, name), sum(c["i"] < had for c in mine)
+            if old and os.path.isfile(path) and os.path.getsize(path) == sum(map(len, audio[:old])):
+                with open(path, "ab") as f:
+                    f.write(b"".join(audio[old:]))
+            else:
+                parts[name] = b"".join(audio)
+            parts.update(self._texts(suffix, mine, started))
+        self._write(out, {**parts, **files})
+        if len(tracks) > 1:                                # a second output since the last save: the one file of before is these now
+            for fn in ("audio.mp3", *self._texts("", [], started)):
+                if os.path.isfile(os.path.join(out, fn)):
+                    os.remove(os.path.join(out, fn))
         mins = sum(c["dur"] for c in clips) / 60
         print(f"[rec] saved {len(clips)} clips ({mins:.1f} min) -> {out} [{reason}]", flush=True)
         return out

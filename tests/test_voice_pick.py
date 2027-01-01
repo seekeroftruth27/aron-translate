@@ -12,8 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from aron.voice_pick import not_found, VoicePick                       # noqa: E402
 from support import load_server, need_flask                            # noqa: E402
 
-TYPO, ADAM, ALIN = "auq43ws1os1v0tO4BDa7", "auq43ws1oslv0tO4BDa7", "RTdt951E9UjXCTZ81q8w"
-ACCOUNT = [{"voice_id": ALIN, "name": "Pastor Alin Bob", "cloned": True}, {"voice_id": ADAM, "name": "Adam Stone"}]
+TYPO, ADAM, AMOS = "auq43ws1os1v0tO4BDa7", "auq43ws1oslv0tO4BDa7", "amosVoice00000000001"
+ACCOUNT = [{"voice_id": AMOS, "name": "Pastor Amos Hill", "cloned": True}, {"voice_id": ADAM, "name": "Adam Stone"}]
 
 
 class Pick(unittest.TestCase):
@@ -36,26 +36,26 @@ class Pick(unittest.TestCase):
                          {"elevenlabs": env}, log=lambda *a, **k: self.said.append(a[0]))
 
     def test_a_picked_voice_is_used_without_asking_the_account(self):
-        self.assertEqual(self.pick().pick("elevenlabs", ALIN), (ALIN, "asked"))
+        self.assertEqual(self.pick().pick("elevenlabs", AMOS), (AMOS, "asked"))
         self.assertEqual(self.listed, 0)
 
     def test_default_is_the_voice_used_last_and_that_outlives_a_restart(self):
         p = self.pick()
-        p.used("elevenlabs", ALIN)
-        self.assertEqual(p.pick("elevenlabs"), (ALIN, "last"))
-        self.assertEqual(self.pick().pick("elevenlabs"), (ALIN, "last"))           # read back from the file
-        self.assertEqual(json.load(open(self.path)), {"elevenlabs": ALIN})
+        p.used("elevenlabs", AMOS)
+        self.assertEqual(p.pick("elevenlabs"), (AMOS, "last"))
+        self.assertEqual(self.pick().pick("elevenlabs"), (AMOS, "last"))           # read back from the file
+        self.assertEqual(json.load(open(self.path)), {"elevenlabs": AMOS})
 
     def test_a_dotenv_voice_the_account_does_not_have_is_left_out(self):
         p = self.pick()
         self.assertEqual(p.pick("elevenlabs"), (TYPO, "env"))                  # nothing checked yet
         self.assertEqual(p.env_missing("elevenlabs"), TYPO)
-        self.assertEqual(p.default("elevenlabs"), {"voice_id": ALIN, "name": "Pastor Alin Bob",
+        self.assertEqual(p.default("elevenlabs"), {"voice_id": AMOS, "name": "Pastor Amos Hill",
                                                    "why": "the first on the account"})
-        self.assertEqual(p.pick("elevenlabs"), (ALIN, "first"))
+        self.assertEqual(p.pick("elevenlabs"), (AMOS, "first"))
 
     def test_a_list_that_failed_in_part_leaves_the_dotenv_voice_alone(self):
-        """2026-12-08, Jo's laptop: Soniox's built-in voices did not list, its captures did, and
+        """2026-12-08: Soniox's built-in voices did not list, its captures did, and
         Default left Adrian for the capture for the rest of the run."""
         state = {"err": "Read timed out"}
         sx = lambda: ([{"voice_id": "sx-clone", "name": "yours truly", "cloned": True}]
@@ -74,16 +74,16 @@ class Pick(unittest.TestCase):
         p = self.pick(env=ADAM)
         self.assertIsNone(p.env_missing("elevenlabs"))
         self.assertEqual(p.default("elevenlabs")["voice_id"], ADAM)
-        p.used("elevenlabs", ALIN)
-        self.assertEqual(p.default("elevenlabs"), {"voice_id": ALIN, "name": "Pastor Alin Bob", "why": "used last"})
+        p.used("elevenlabs", AMOS)
+        self.assertEqual(p.default("elevenlabs"), {"voice_id": AMOS, "name": "Pastor Amos Hill", "why": "used last"})
 
     def test_a_voice_that_is_gone_is_not_asked_for_again(self):
         p = self.pick(env=ADAM)
-        p.used("elevenlabs", ALIN)
-        p.gone("elevenlabs", ALIN)
-        self.assertEqual(p.pick("elevenlabs", ALIN), (ADAM, "env"))            # picked, gone: Default
+        p.used("elevenlabs", AMOS)
+        p.gone("elevenlabs", AMOS)
+        self.assertEqual(p.pick("elevenlabs", AMOS), (ADAM, "env"))            # picked, gone: Default
         self.assertEqual(json.load(open(self.path)), {})                       # and not Default any more
-        self.assertIn(ALIN, self.said[0])
+        self.assertIn(AMOS, self.said[0])
         p.gone("elevenlabs", ADAM)
         self.assertEqual(p.pick("elevenlabs"), (None, "no voice"))
 
@@ -131,10 +131,10 @@ class Swap(unittest.TestCase):
     def test_default_with_a_typo_in_dotenv_is_spoken_in_the_next_voice(self):
         out = self.say("Hello.")
         self.assertEqual([x["type"] for x in out], ["audio_chunk"])
-        self.assertEqual(self.asked, [TYPO, ALIN])
-        self.assertEqual(self.swaps, [("elevenlabs", TYPO, ALIN)])
+        self.assertEqual(self.asked, [TYPO, AMOS])
+        self.assertEqual(self.swaps, [("elevenlabs", TYPO, AMOS)])
         self.say("Again.")
-        self.assertEqual(self.asked[2:], [ALIN])                               # the typo is not asked for again
+        self.assertEqual(self.asked[2:], [AMOS])                               # the typo is not asked for again
         self.assertEqual(len(self.swaps), 1)
 
     def test_the_voice_that_spoke_is_default_next_time(self):
@@ -156,7 +156,7 @@ class Swap(unittest.TestCase):
         with mock.patch.object(self.s, "_elevenlabs_voices", lambda: (list(ACCOUNT), None)):
             d = c.get("/voices").get_json()
         self.assertEqual(d["env_missing"], TYPO)
-        self.assertEqual(d["default"]["voice_id"], ALIN)
+        self.assertEqual(d["default"]["voice_id"], AMOS)
 
 
 if __name__ == "__main__":

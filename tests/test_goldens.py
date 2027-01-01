@@ -18,7 +18,7 @@ class Goldens(unittest.TestCase):
         self.addCleanup(sys.path.remove, SCRIPTS)
         import golden
         bad = golden.differences(os.path.join(ROOT, "validation", "v2", "index.html"),
-                                 os.path.join(ROOT, "app", "cut_models.json"))
+                                 os.path.join(ROOT, "validation", "v2", "cut_models.json"))
         self.assertEqual(bad, [])
 
 

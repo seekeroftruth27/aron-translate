@@ -5,8 +5,12 @@ the routes only the old page used are gone, and bad input is refused.
     python -m unittest discover -s tests -v
 """
 import json
+import os
+import re
+import threading
 import time
 import unittest
+import urllib.request
 from unittest import mock
 
 from support import load_server, need_flask
@@ -22,6 +26,62 @@ class Endpoints(unittest.TestCase):
 
     def setUp(self):
         self.c = self.server.app.test_client()
+
+
+class Startup(Endpoints):
+    def test_browser_can_request_the_page_as_soon_as_it_is_opened(self):
+        s = self.server
+        bound, results = [], []
+        done = threading.Event()
+        make = s.make_server
+
+        def server(*args, **kwargs):
+            bound.append(make(*args, **kwargs))
+            return bound[0]
+
+        def open_browser(url):
+            try:
+                with urllib.request.urlopen(url + "/instance", timeout=3) as response:
+                    results.append(json.load(response))
+            finally:
+                done.set()
+
+        with mock.patch.object(s, "PORT", 0), mock.patch.object(s, "make_server", server):
+            runner = threading.Thread(target=s.serve, args=(open_browser,), daemon=True)
+            runner.start()
+            try:
+                self.assertTrue(done.wait(5))
+                self.assertEqual(results[0]["app"], "aron")
+            finally:
+                if bound:
+                    bound[0].shutdown()
+                runner.join(timeout=3)
+            self.assertFalse(runner.is_alive())
+
+    def test_windows_batch_launch_respects_ct_open(self):
+        s = self.server
+        with mock.patch.object(s.sys, "platform", "win32"), mock.patch.object(s.subprocess, "Popen") as run:
+            with mock.patch.dict(os.environ, CT_OPEN="0"):
+                s._open_windows("http://localhost:5000")
+                run.assert_not_called()
+            with mock.patch.dict(os.environ, CT_OPEN="1"):
+                s._open_windows("http://localhost:5001")
+                self.assertEqual(run.call_args.args[0][-1], "http://localhost:5001")
+
+    def test_operator_does_not_wait_for_xai_discovery(self):
+        import translate_xai as xai
+        status = self.server.parts.status
+        with mock.patch.object(status, "HAS_XAI_KEY", True), mock.patch.object(xai, "_catalogue", {"models": [], "at": 0}), \
+                mock.patch.object(xai, "_get_session") as network, mock.patch.dict(os.environ, XAI_API_KEY="offline"):
+            self.assertIn("grok-saved", [m["id"] for m in status._caps("grok-saved")["xai_models"]])
+            self.assertNotIn("grok-reasoning", [m["id"] for m in status._caps("grok-reasoning")["xai_models"]])
+            self.assertEqual(self.c.get("/caps?view=operator").status_code, 200)
+            network.assert_not_called()
+            fetched = [dict(id="grok-new", in_price=1)]
+            with mock.patch.object(xai, "list_models", return_value=fetched), mock.patch.object(xai, "check_default_model"):
+                report = mock.Mock()
+                xai.warm(report)
+                report.assert_called_once_with(fetched)
 
 
 class Pages(Endpoints):
@@ -55,6 +115,26 @@ class Reports(Endpoints):
         self.assertIn("auto", caps["languages"])
         self.assertNotIn("auto", caps["target_languages"])
         self.assertIn("ro", caps["target_languages"])
+
+    def test_operator_receives_decisions_without_the_raw_provider_tables(self):
+        full = self.c.get("/caps").get_json()
+        controls = self.c.get("/caps?view=operator").get_json()
+        self.assertEqual(controls["initial_settings"], full["initial_settings"])
+        self.assertIn("menu", controls["initial_settings"])
+        self.assertNotIn("params", controls["initial_settings"]["plan"]["voice"])
+        for key in ("model_languages", "voice_languages", "xai_models", "available_models"):
+            self.assertIn(key, full)
+            self.assertNotIn(key, controls)
+
+    def test_the_operators_pages_are_given_every_setting_they_read(self):
+        full, controls = (self.c.get("/caps" + view).get_json() for view in ("", "?view=operator"))
+        read = set()
+        for folder in (os.path.join(self.server.HERE, "static", x) for x in ("operator", "lite", "shared")):
+            for name in os.listdir(folder):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    read.update(re.findall(r"\bcaps(?:\(\))?\.(\w+)", f.read()))
+        self.assertLessEqual({"router_model", "voice_delay_s"}, read)
+        self.assertEqual({k for k in read if k in full and k not in controls}, set())
 
     def test_without_keys_nothing_is_offered(self):
         caps = self.c.get("/caps").get_json()
@@ -138,6 +218,42 @@ class VoiceMenus(Endpoints):
         self.assertTrue(self.http.delete.call_args[0][0].endswith("/v1"))
 
 
+class SpeechRequests(Endpoints):
+    def test_speaker_changes_are_recorded_once_even_when_scores_change(self):
+        s = self.server
+        s.RECORD.replace(dict(id=SESSION))
+        tell = s.parts.channel.SPEAKER._tell
+        with mock.patch.object(s.TRANSCRIPT, "listening", True), mock.patch.object(s.TRANSCRIPT, "sid", SESSION):
+            tell(dict(id="a", who="Amos", score=.85))
+            tell(dict(id="a", who="Amos", score=.88))
+            tell(dict(id=None, who=None, score=None))
+        events = [e for e in s.RECORD.get(SESSION)["events"] if e["kind"] == "hearing"]
+        self.assertEqual([(e["who"], e["match"]) for e in events], [("Amos", False), (None, False)])
+
+    def test_replay_and_soundcheck_use_engine_selection(self):
+        s = self.server
+        params = dict(tts_provider="soniox", sx_voice="selected", sx={"speed": 1.1})
+        plan = dict(langs=["ro"], voice=dict(params=params))
+        def options(data, language):
+            return dict(provider=data["tts_provider"], sx_voice=data["sx_voice"], language=language)
+
+        with mock.patch.object(s.SETTINGS, "plan", plan), mock.patch.object(s, "TTS_CAPABLE", True), \
+                mock.patch.object(s, "_tts_opts", side_effect=options) as opts, \
+                mock.patch.object(s, "synthesize_bytes", return_value=b"clip") as synth, \
+                mock.patch.object(s.costs, "tts"), mock.patch.object(s, "_bump_usage"):
+            response = self.c.post("/speak", json=dict(text="Hello", target_lang="en", tts_provider="other", sx_voice="old"))
+            self.assertEqual(response.status_code, 200)
+            opts.assert_called_once_with(params, "en")
+            synth.assert_called_once_with("Hello", provider="soniox", sx_voice="selected", language="en")
+            stale = self.c.post("/speak", json=dict(soundcheck="old"))
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(synth.call_count, 1)
+            check = self.c.post("/speak", json=dict(soundcheck="selected"))
+            self.assertEqual(check.get_json()["language"], "ro")
+            self.assertTrue(synth.call_args.args[0].startswith("Har și pace"))
+            self.assertEqual(synth.call_args.kwargs["language"], "ro")
+
+
 class Recording(Endpoints):
     def test_status_and_clear(self):
         self.assertEqual(self.server.RECORDING.status()["clips"], 0)       # the channel's status.record
@@ -165,6 +281,23 @@ class PushWatchdog(Endpoints):
 
     def words(self, n, **kw):
         return [dict({"text": " w%d" % i, "is_final": True}, **kw) for i in range(n)]
+
+    def test_transitions_are_recorded_without_a_polling_browser(self):
+        s = self.server
+        s.RECORD.replace(dict(id=SESSION))
+        ch = s.parts.channel
+        ch._wd_speech(self.words(8), now=100)
+        ch._wd_check(now=113)
+        ch._wd_check(now=114)
+        ch._wd_caption(now=130)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            events = [e for e in s.RECORD.get(SESSION)["events"] if e["kind"] == "push_gap"]
+            if len(events) >= 2:
+                break
+            time.sleep(.01)
+        self.assertEqual([(e["recovered"], e["secs"]) for e in events], [(None, 13), (True, 30)])
+        self.assertEqual(events[0]["from"], events[1]["from"])
 
     def test_no_episode_under_the_wait_or_the_word_count(self):
         s = self.server
@@ -301,13 +434,13 @@ class CaptionStore(Endpoints):
     def test_a_caption_appears_and_updates_in_place(self):
         self.put("a", "Hel")
         self.put("a", "Hello", done=True)
-        self.assertEqual(self.feed()["segs"], [{"id": "a", "text": "Hello", "done": True}])
+        self.assertEqual(self.feed()["segs"], [{"id": "a", "text": "Hello", "done": True, "on": ["0"]}])
 
     def test_a_text_plain_post_is_read_as_the_same_json(self):
         r = self.c.post("/caption", data=json.dumps({"id": "p", "text": "Plain", "done": True}),
                         headers={"Content-Type": "text/plain;charset=UTF-8"})
         self.assertTrue(r.get_json()["ok"])
-        self.assertEqual(self.feed()["segs"], [{"id": "p", "text": "Plain", "done": True}])
+        self.assertEqual(self.feed()["segs"], [{"id": "p", "text": "Plain", "done": True, "on": ["0"]}])
 
     def test_a_body_that_is_not_json_is_ignored(self):
         before = self.feed()["rev"]
@@ -337,9 +470,9 @@ class CaptionStore(Endpoints):
         self.assertEqual(self.feed()["segs"][0]["text"], "Hello there.")
 
     def test_pace_is_clamped(self):
-        self.c.post("/caption", json={"type": "pace", "wps": 5000, "dwell": -1,
+        self.c.post("/caption", json={"type": "pace", "wps": 5000, "dwell": 1000,          # dwell: Hold, until 2026-12-26
                                       "highlight": 99, "lines": 99, "font": 1})
-        self.assertEqual(self.feed()["pace"], {"wps": 1000, "dwell": 0, "highlight": 12, "lines": 12, "font": 30})
+        self.assertEqual(self.feed()["pace"], {"wps": 1000, "highlight": 12, "lines": 12, "font": 30})
 
     def test_a_feed_poll_counts_as_a_projector(self):
         self.c.get("/caption-feed?since=-1&pid=one")
@@ -349,7 +482,7 @@ class CaptionStore(Endpoints):
 
 @need_flask
 class Recognizer(unittest.TestCase):
-    """Soniox's realtime model (aron/hearing.py): stt-rt-v6 alone since v5 was retired, and a
+    """Soniox's realtime model (aron/hearing.py): stt-rt-v6 alone, v5 being on its way out, and a
     CT_SONIOX_MODEL naming no model Soniox runs is set aside, with the health light saying so."""
 
     def caps_and_issue(self, model):
@@ -377,7 +510,7 @@ class Recognizer(unittest.TestCase):
             config = server.parts.hearing._soniox_config({"sx_model": "stt-vt-6"})[0]
         self.assertEqual(config["model"], "stt-rt-v6")
 
-    def test_v5_is_set_aside_in_env_and_in_a_saved_pick(self):
+    def test_v5_opens_as_v6_from_env_and_from_a_saved_pick(self):
         server, caps, issue = self.caps_and_issue("stt-rt-v5")
         self.assertEqual(caps["soniox_models"], ["stt-rt-v6"])
         self.assertIn("February 2027", issue["text"])

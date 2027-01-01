@@ -117,10 +117,17 @@ class EachLanguagesMarks(unittest.TestCase):
     def test_one_style_per_language(self):
         for lang, want in (("en", "He said: “Lord, have mercy!”"), ("ro", "He said: „Lord, have mercy!”"),
                            ("de", "He said: „Lord, have mercy!“"), ("fr", "He said: «Lord, have mercy!»"),
-                           ("ja", "He said: 「Lord, have mercy!」"), ("pt", "He said: “Lord, have mercy!”")):
+                           ("ja", "He said: 「Lord, have mercy!」"), ("pt", "He said: “Lord, have mercy!”"),
+                           ("be", "He said: «Lord, have mercy!»"), ("fa", "He said: «Lord, have mercy!»")):
             for typed in ('He said: "Lord, have mercy!"', "He said: “Lord, have mercy!”",
                           "He said: «Lord, have mercy!»", "He said: „Lord, have mercy!“"):
                 self.assertEqual(self.fix(typed, lang), want, (lang, typed))
+
+    def test_slovenian_has_them_the_other_way_round(self):
+        self.assertEqual(self.fix("Rekel je: »Pridite k meni.«", "sl"), "Rekel je: “Pridite k meni.”")
+        self.assertEqual(self.w.show("Rekel je: »Pridite", "sl").text, "Rekel je: “Pridite")
+        self.assertEqual(self.w.show("k meni.«", "sl").text, "k meni.”")
+        self.assertEqual(quotes.follow_source("»Pridite k meni", "Veniți la mine", "sl"), "Pridite k meni")
 
     def test_french_spacing_is_kept(self):
         self.assertEqual(self.fix("Il dit : « Seigneur, aie pitié ! »", "fr"), "Il dit : « Seigneur, aie pitié ! »")
@@ -199,7 +206,8 @@ class QuoteCheck(unittest.TestCase):
     def check(self, answers):
         seen = []
 
-        def ask(text, qs, timeout):
+        def ask(text, qs, timeout, line):
+            self.assertEqual(line, "Quotations")             # in the costs, and on whose key it is
             seen.append((text, [q["name"] for q in qs]))
             if isinstance(answers, Exception):
                 raise answers

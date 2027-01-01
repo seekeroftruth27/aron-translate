@@ -19,7 +19,7 @@ the caption: Soniox's own line, or a translator model the Router sent it to):
          takes only respellings of words in the clip, in letters, and the
          caption on the wall keeps its own spelling.
 
-Measured in the voice lab (validation/results/2026-11-17-voice-lab, Jo rating
+Measured in the voice lab (validation/results/2026-11-17-voice-lab, rated
 blind, 2026-11-17/18): Claude Haiku 5.5 with the tag prompt, at low effort, was
 rated 5 ("fantastic"); about $0.08 an hour of preaching for the tags and
 1.4-2 s a call, against $3 and 2.1 s for Opus 5.5. Without an Anthropic key

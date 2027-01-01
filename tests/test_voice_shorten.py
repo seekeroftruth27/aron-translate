@@ -246,7 +246,7 @@ class VoicePath(unittest.TestCase):
         self.clauses = vc.ClauseVoice(None, clock=self.clock, ticker=False)
         self.synth, self.asked, self.wholes = [], [], []
         self.rec, self.pool = Recording(), Sync()
-        self.patches = [mock.patch.object(self.tts, "VOICE_CLAUSES", self.clauses),
+        self.patches = [mock.patch.object(self.tts, "out_voice", lambda out="": mock.Mock(clauses=self.clauses)),
                         mock.patch.object(self.tts, "_safe_tts_chunk", self.fake_tts),
                         mock.patch.object(self.tts, "_SCORES", Sync()),
                         mock.patch.object(self.tts, "_WHOLE", self.pool),

@@ -1,10 +1,12 @@
 """Captions on the server: the wall and its outputs (aron/outputs/)."""
 import json
+import tempfile
 import os
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,6 +59,24 @@ class WallRules(unittest.TestCase):
         self.assertEqual(self.shown(), [("s1", "Peace to you.", True)])
         self.assertEqual(self.out.got, [("s1", "Peace to you.", "final")])     # a partial is the projector's alone
 
+    def test_the_beginning_of_a_long_one(self):
+        """aron/pipeline/early.py: seconds pass before the rest, so it is no projector's alone."""
+        self.put(1, "A rich man", "early", lang="en")
+        self.assertEqual(self.shown(), [("s1", "A rich man", False)])
+        self.put(1, "A rich man had a ", "partial")
+        self.put(1, "A rich man had a steward.", lang="en")
+        self.assertEqual(self.shown(), [("s1", "A rich man had a steward.", True)])
+        self.assertEqual(self.out.got, [("s1", "A rich man", "early"), ("s1", "A rich man had a steward.", "final")])
+
+    def test_a_language_learned_later_is_kept(self):
+        """With one language a partial does not say its language, its final does: the page of
+        one language alone (/projector?lang=ro) never showed it (2026-12-15)."""
+        self.put(1, "Peace ", "partial")
+        self.put(1, "Peace to you.", lang="en")
+        self.put(1, "Peace to you", "fix")
+        (seg,) = self.w.feed(-1)["segs"]
+        self.assertEqual((seg["text"], seg["lang"]), ("Peace to you", "en"))
+
     def test_a_fix_replaces_in_place(self):
         self.put(1, "One.")
         self.put(2, "two.")
@@ -99,6 +119,53 @@ class WallRules(unittest.TestCase):
             self.put(i + 1000, "x", lang="en")
         self.assertLessEqual(len(self.w._meta), wall.REMEMBER)
 
+    def test_a_caption_says_which_projectors_it_is_on_and_each_language_keeps_its_own(self):
+        got = []
+        for i in range(wall.SEGS + 5):
+            self.put(2 * i + 1, f"en {i}", lang="en", on=["0"], band=0)
+            self.put(2 * i + 2, f"hu {i}", lang="hu", on=["1", "2"], band=1)
+        segs = self.w.feed(-1)["segs"]
+        self.assertEqual([len([x for x in segs if k in x["on"]]) for k in "012"], [wall.SEGS] * 3)
+        self.assertEqual(segs[-1], {"id": f"s{2 * wall.SEGS + 10}", "text": f"hu {wall.SEGS + 4}", "done": True, "on": ["1", "2"], "lang": "hu"})
+        self.out.caption = lambda c, a: got.append(c)
+        self.put(500, "egy", lang="hu", on=["1"], band=1)
+        self.put(500, "Egy.", "fix")
+        self.assertEqual((got[1]["band"], got[1]["on"], got[1]["lang"]), (1, ["1"], "hu"))       # the website's band stays with a fix
+        self.put(501, "one", lang="en")                    # one that does not say: the first projector's
+        self.assertEqual(self.w.feed(-1)["segs"][-1], {"id": "s501", "text": "one", "done": True, "on": ["0"], "lang": "en"})
+
+    def test_a_language_that_leaves_a_projector_takes_its_lines_along_at_once(self):
+        """2026-12-25: they stood there until a line in the other language came, a minute and more where that
+        one was being spoken."""
+        c = hub.Client("view")
+        self.e.post("hello", client=c, hello={"protocol": 1, "client": "v", "topics": ["wall"], "since": None, "view": True})
+        self.w.lay({"0": ["en", "ro"], "1": ["ro"], "pp": ["en"]})
+        self.put(1, "One.", lang="en", on=["0", "pp"])
+        self.put(2, "Doi.", lang="ro", on=["0", "1"])
+        self.put(3, "a tool's")
+        while self.e.step():
+            pass
+        self.w.lay({"0": ["en"], "1": ["ro"], "pp": []})
+        self.assertEqual([(s["id"], s["on"]) for s in self.w.segs], [("s1", ["0"]), ("s2", ["1"]), ("s3", ["0"])])
+        told = []
+        while (t := c.take(0)) is not None:
+            told.append(json.loads(t))
+        self.assertEqual([(m["data"]["cap"], m["data"]["on"]) for m in told if m["type"] == "wall.caption"][-2:], [("s1", ["0"]), ("s2", ["1"])])
+        self.out.caption = lambda c, a: self.out.got.append((c["text"], c["on"]))
+        self.put(2, "Doi", "fix", on=["0", "1"])                         # set right later: not back where it no longer belongs
+        self.assertEqual((self.w.segs[1]["on"], self.out.got[-1]), (["1"], ("Doi", ["1"])))
+        rev = self.w.rev
+        self.w.lay({"0": ["en"], "1": ["ro"], "pp": []})
+        self.assertEqual(self.w.rev, rev)
+
+    def test_a_caption_is_where_it_was_last_said_to_be(self):
+        """The table changed while a line was coming: the wall kept the place it first heard of (2026-12-15)."""
+        self.put(1, "Jó ", kind="partial", lang="hu", on=["1"])
+        self.put(1, "Jó reggelt", lang="hu", on=["0"])
+        self.put(2, "Jó ", kind="partial", lang="hu", on=["0"])
+        self.put(2, "Jó estét", lang="hu", on=[])
+        self.assertEqual([(s["text"], s["on"]) for s in self.w.segs], [("Jó reggelt", ["0"]), ("Jó estét", [])])
+
     def test_language_source_and_time_stay_with_a_fix(self):
         got = []
         self.out.caption = lambda c, a: got.append(c)
@@ -116,7 +183,7 @@ class WallRules(unittest.TestCase):
         for u in (-1, "5", True, 2 ** 60):
             with self.assertRaises(ValueError):
                 self.w.clear(u)
-        for a in ({"wps": "x"}, {"font": float("nan")}, {"dwell": True}):
+        for a in ({"wps": "x"}, {"font": float("nan")}, {"lines": True}):
             with self.assertRaises(ValueError):
                 self.w.set_pace(a)
 
@@ -311,6 +378,32 @@ class Each(unittest.TestCase):
         self.assertTrue(until(lambda: {"action": "clear"} in got))
         self.assertNotIn("s2", [p.get("id") for p in got])
 
+    def test_what_was_said_waits_for_a_website_that_can_keep_it_apart(self):
+        got, can = [], None
+        w = web.WebText(lambda p: (got.append(p["id"]), True)[1], log=quiet, apart=lambda: can)
+        def line(cap, **a):
+            w.caption({"cap": cap, "text": "a", "kind": "final", "lang": "en"}, {"web": True, **a})
+        line("r1", beside=True)                          # it has not answered yet
+        can = False
+        line("r2", beside=True)
+        line("r3")                                       # the website's only language
+        can = True
+        line("r4", beside=True)
+        self.assertTrue(until(lambda: got == ["r3", "r4"]), got)
+
+    def test_the_beginning_of_a_long_one_goes_to_the_website_and_nowhere_else(self):
+        """aron/pipeline/early.py. ProPresenter's box and YouTube's track take whole lines."""
+        web_, pp, yt = [], [], []
+        outs = [web.WebText(lambda p: (web_.append(p), True)[1], log=quiet), youtube.YouTube(lambda *a: yt.append(a[1])),
+                propresenter.ProPresenter(lambda t: (pp.append(t), (True, None))[1], lambda: (True, None), log=quiet)]
+        for kind, text in (("early", "A rich man"), ("final", "A rich man had a steward.")):
+            for o in outs:
+                o.caption({"cap": "s1", "text": text, "kind": kind, "lang": "en", "on": ["pp"]}, {"web": True})
+            self.assertTrue(until(lambda: web_ and web_[-1]["text"] == text))         # noqa: B023
+        self.assertEqual([(p["id"], p["text"], p["done"]) for p in web_], [("s1", "A rich man", False), ("s1", "A rich man had a steward.", True)])
+        self.assertTrue(until(lambda: pp), pp)
+        self.assertEqual((pp, yt), (["A rich man had a steward."], ["A rich man had a steward."]))
+
     def test_the_website_gets_every_caption_after_it_was_down(self):
         """Drill D2: however long the host was away, it catches up in order."""
         up, got, now = [], [], [0.0]
@@ -326,9 +419,9 @@ class Each(unittest.TestCase):
     def test_propresenter_takes_lines_and_edits_not_fixes(self):
         got = []
         p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (got.append("hide"), (True, None))[1], log=quiet)
-        for kind, text, a in (("final", "one", {"project": True}), ("fix", "one!", {"project": True}), ("final", "no", {}),
-                              ("final", "one", {"project": True}), ("edit", "ONE", {"project": True})):
-            p.caption({"cap": "s1", "text": text, "kind": kind}, a)
+        for kind, text, on in (("final", "one", ["0", "pp"]), ("fix", "one!", ["pp"]), ("final", "no", ["0"]), ("final", "no", None),
+                               ("final", "one", ["pp"]), ("edit", "ONE", ["pp"])):
+            p.caption({"cap": "s1", "text": text, "kind": kind, **({"on": on} if on is not None else {})}, {})
             until(lambda: p.out.state()["waiting"] == 0)
         p.clear()
         self.assertTrue(until(lambda: got == ["one", "ONE", "hide"]), got)
@@ -336,7 +429,7 @@ class Each(unittest.TestCase):
     def test_following_the_mic_it_takes_no_text(self):
         got = []
         p = propresenter.ProPresenter(lambda t: (got.append(t), (True, None))[1], lambda: (True, None), follow_mic=True, log=quiet)
-        p.caption({"cap": "s1", "text": "x", "kind": "final"}, {"project": True})
+        p.caption({"cap": "s1", "text": "x", "kind": "final", "on": ["pp"]}, {})
         time.sleep(0.05)
         self.assertEqual(got, [])
 
@@ -358,8 +451,8 @@ class Each(unittest.TestCase):
             def clear(self):
                 self.got.append("clear")
         p = propresenter.ProPresenter(lambda t: (True, None), lambda: (True, None), T(), log=quiet)
-        p.caption({"cap": "s1", "text": "a", "kind": "final"}, {"project": True})
-        p.caption({"cap": "s2", "text": "b", "kind": "final"}, {"project": True})
+        p.caption({"cap": "s1", "text": "a", "kind": "final", "on": ["pp"]}, {})
+        p.caption({"cap": "s2", "text": "b", "kind": "final", "on": ["pp"]}, {})
         p.clear()
         self.assertEqual(T.got, ["a", "b", "clear"])
 
@@ -367,6 +460,18 @@ class Each(unittest.TestCase):
         got = []
         youtube.YouTube(lambda *a: got.append(a)).caption({"cap": "s1", "text": "a", "kind": "fix", "lang": "en", "t": 5}, {})
         self.assertEqual(got, [("s1", "a", "en", 5)])
+
+    def test_youtube_takes_its_language_whatever_band_that_is_in(self):
+        """YouTube's one track is CT_YOUTUBE_LANG's. Which band a language is in turns with who
+        speaks: by the first band alone its captions came and went (2026-12-15)."""
+        got = []
+        y = youtube.YouTube(lambda *a: got.append(a))
+        for c in ({"cap": "s1", "text": "Good morning", "lang": "en", "band": 0}, {"cap": "s2", "text": "Bună dimineața", "lang": "ro", "band": 1},
+                  {"cap": "s3", "text": "Welcome", "lang": "en", "band": 1}, {"cap": "s4", "text": "no language said", "band": 1}):
+            y.caption({**c, "kind": "final"}, {})
+        self.assertEqual([(cap, lang) for cap, _, lang, _ in got], [("s1", "en"), ("s2", "ro"), ("s3", "en")])
+        with mock.patch.object(youtube, "CT_YOUTUBE_LANG", "en"):
+            self.assertEqual([youtube._yt_lang_ok(x) for x in ("en", "ro", "en-GB", None)], [True, False, True, True])
 
 
 class Audio(unittest.TestCase):
@@ -434,6 +539,79 @@ class Audio(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(self.got, [("s4", b"D")])
         self.assertEqual(self.w._line, [])
+
+    def test_phones_alone_each_language_in_its_order_none_waits_for_another(self):
+        """Website › Speech in a language the room's voice is not saying (web.PhoneSpeech): each
+        caption made whole and sent as its clip, a language's in the order they came."""
+        slow, made = threading.Event(), []
+
+        def make(text, params, lang):
+            made.append((text, lang))
+            if text == "hu 1":
+                slow.wait(2)                                   # Hungarian's first takes its time
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        for seg, text, lang in (("s1", "hu 1", "hu"), ("s2", "es 1", "es"), ("s3", "hu 2", "hu"), ("s4", "es 2", "es")):
+            p.say(seg, text, lang, {"tts_provider": "soniox"})
+        self.assertTrue(until(lambda: self.got == [("s2", b"es 1"), ("s4", b"es 2")]), self.got)   # Spanish goes on
+        slow.set()
+        self.assertTrue(until(lambda: self.got[2:] == [("s1", b"hu 1"), ("s3", b"hu 2")]), self.got)
+        self.assertEqual((p.made, p.failed, p.dropped), (4, 0, 0))
+
+    def test_phones_alone_a_failure_is_one_caption_and_a_clear_drops_what_waits(self):
+        go, made = threading.Event(), []
+
+        def make(text, params, lang):
+            made.append(text)
+            if text == "boom":
+                raise RuntimeError("Soniox TTS 500")
+            go.wait(2)
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        p.say("s1", "boom", "es", {})
+        p.say("s2", "one", "es", {})
+        self.assertTrue(until(lambda: made == ["boom", "one"]))
+        p.say("s3", "two", "es", {})                           # waiting behind "one"
+        p.clear()                                              # Clear: "one" is moot, "two" is not made
+        go.set()
+        time.sleep(0.1)
+        self.assertEqual((made, self.got, p.failed), (["boom", "one"], [], 1))
+
+    def test_phones_alone_two_clips_are_made_at_a_time(self):
+        """Soniox takes 7 voices at once for the whole account, and the room's comes first: five
+        languages of phones asked for five at once (2026-12-15)."""
+        go, now, most, lock = threading.Event(), [0], [0], threading.Lock()
+
+        def make(text, params, lang):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            go.wait(2)
+            with lock:
+                now[0] -= 1
+            return text.encode()
+        p = web.PhoneSpeech(make, self.w.whole, log=quiet)
+        for i, lang in enumerate(("ro", "hu", "es", "uk", "en")):
+            p.say(f"s{i}", lang, lang, {})
+        self.assertTrue(until(lambda: now[0] == web.PhoneSpeech.AT_ONCE))
+        time.sleep(0.05)
+        self.assertEqual(now[0], 2)
+        go.set()
+        self.assertTrue(until(lambda: len(self.got) == 5), self.got)
+        self.assertEqual(most[0], 2)
+
+    def test_phones_alone_far_behind_lets_the_oldest_go(self):
+        go = threading.Event()
+        p = web.PhoneSpeech(lambda text, params, lang: (go.wait(2), text.encode())[1], self.w.whole, log=quiet)
+        n = web.PhoneSpeech.WAITING_MAX + 4
+        for i in range(n):
+            p.say(f"s{i}", f"t{i}", "ro", {})
+        go.set()
+        self.assertTrue(until(lambda: self.got and self.got[-1] == (f"s{n - 1}", f"t{n - 1}".encode())), self.got)   # the newest is said
+        time.sleep(0.05)
+        # WAITING_MAX waiting at most, and the one being made if the worker had taken it already
+        self.assertIn(len(self.got), (web.PhoneSpeech.WAITING_MAX, web.PhoneSpeech.WAITING_MAX + 1))
+        self.assertEqual(p.dropped + len(self.got), n)
 
     def test_a_clip_the_room_heard_shorter_comes_whole_in_its_place(self):
         """A translator's batch, three clips; the middle one said shorter in the room: the website
@@ -513,12 +691,14 @@ class Served(unittest.TestCase):
 
     def test_one_command_reaches_every_output(self):
         host = Host()
-        with FakeProPresenter() as pp:
+        with FakeProPresenter() as pp, tempfile.TemporaryDirectory() as folder:
             srv = self.server(CT_PUBLISH_URL=host.url + "/publish.php", CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url,
-                              CT_PROPRESENTER_MESSAGE="M")
-            self.put(srv, 1, "Peace.", lang="en", src="Pace.", t=int(time.time() * 1000) - 2000, web=True, project=True)
-            self.assertTrue(until(lambda: host.got and pp.requests and srv._YT_LOG))
-            self.assertEqual({k: host.got[0][k] for k in ("id", "text", "done", "lang", "src")},
+                              CT_PROPRESENTER_MESSAGE="M", CT_RECORD_DIR=folder)
+            srv.ENGINE.post("cmd", client=self.client, cid="t", name="settings.set", args={"changes": {"projectors": {"0": ["en"], "pp": ["en"]}}})
+            self.put(srv, 1, "Peace.", lang="en", src="Pace.", t=int(time.time() * 1000) - 2000, web=True, on=["0", "pp"])
+            captions = lambda: [x for x in host.got if "id" in x]      # noqa: E731 -- not what the website is asked of its files
+            self.assertTrue(until(lambda: captions() and pp.requests and srv._YT_LOG))
+            self.assertEqual({k: captions()[0][k] for k in ("id", "text", "done", "lang", "src")},
                              {"id": "s1", "text": "Peace.", "done": True, "lang": "en", "src": "Pace."})
             self.assertEqual(pp.requests[0][2], [{"name": "Caption", "text": {"text": "Peace."}}])
             self.assertEqual(srv._YT_LOG["s1"]["text"], "Peace.")
@@ -531,7 +711,7 @@ class Served(unittest.TestCase):
             srv = self.server(CT_PUBLISH_URL=host.url, CT_PUBLISH_TOKEN="t", CT_PROPRESENTER_URL=pp.url, CT_PROPRESENTER_MESSAGE="M")
             t = time.time()
             for i in range(1, 9):
-                self.put(srv, i, f"line {i}", web=True, project=True)
+                self.put(srv, i, f"line {i}", web=True, on=["0", "pp"])
             self.assertTrue(until(lambda: srv.WALL.rev >= 8 and pp.requests and pp.requests[-1][2][0]["text"]["text"] == "line 8"))
             self.assertLess(time.time() - t, 2)
             self.assertEqual(host.got, [])

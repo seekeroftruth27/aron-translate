@@ -14,6 +14,8 @@ import sys
 import unittest
 from unittest import mock
 
+import requests
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import router_gate as rg  # noqa: E402
@@ -58,6 +60,26 @@ class Unsure(unittest.TestCase):
         with mock.patch.object(rg, "_ask", boom):
             out = rg.decide(RO, EN, [], timeout=1.0, th=0.3, conf=CONF, unsure=0.5)
         self.assertEqual((out["route"], out["why"]), (True, "misheard"))
+
+    def test_why_a_check_was_not_answered(self):
+        def refused(status, text):
+            def ask(*a):
+                r = requests.Response()
+                r.status_code, r._content = status, text.encode()
+                r.raise_for_status()
+            return ask
+
+        def silent(*a):
+            raise requests.ConnectTimeout()
+        for ask, why in ((refused(401, "Identity Edge route authentication policy requires an accepted credential"), rg.REFUSED),
+                         (refused(429, '{"error": {"code": "insufficient_quota"}}'), rg.SPENT),
+                         (refused(429, '{"error": {"code": "billing_hard_limit_reached"}}'), rg.SPENT),
+                         (refused(429, '{"error": {"code": "rate_limit_exceeded", "message": "... https://platform.openai.com/account/billing"}}'),
+                          "OpenAI answered HTTP 429"),
+                         (refused(503, "<html>"), "OpenAI answered HTTP 503"), (silent, "no answer from OpenAI")):
+            with mock.patch.object(rg, "_ask", ask):
+                self.assertEqual(rg.decide(RO, EN, [])["err"], why)
+        self.assertNotIn("err", decide(self.PASS))
 
 
 if __name__ == "__main__":

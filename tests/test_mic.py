@@ -286,10 +286,77 @@ class WhatEndsAPrayerHold(Engine):
         self.windows((None, None, -58.0), (None, None, -59.0), (None, None, -60.0), (2.20, 0.71, -27.0))
         self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"].split(",")[0]), ("speaking", "speaker back"))
 
+    def test_a_voice_that_is_never_clear_ends_it_after_five_windows(self):
+        """A preacher with a blurred pitch (0.46 in the middle) was held back for a minute and more. Their
+        loudness dips between syllables in every window; over a praying room a leader's does not."""
+        self.windows(*[(1.10, 0.46, -25.0), (0.92, 0.40, -26.0)] * 2, (0.30, 0.33, -48.0))
+        self.windows(*[(1.10, 0.46, -25.0)] * 4)
+        self.assertEqual(self.m.d.mode, "prayer")
+        self.windows((0.95, 0.44, -25.0))
+        self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"]), ("speaking", "one voice — 5 windows, score 0.91"))
+
     def test_a_speaker_at_the_rooms_level_ends_it_soon(self):
         """2026-11-29, evening: the room stopped, and the voice went on at its level."""
         self.windows((0.99, 0.59, -49.0), (0.75, 0.68, -49.0), (0.74, 0.63, -52.0), (1.08, 0.63, -46.0))
         self.assertEqual((self.m.d.mode, self.m.moves[-1]["why"].split(",")[0]), ("speaking", "prayer ended"))
+
+
+class APrayingRoomHoweverQuiet(Engine):
+    """2026-12-27, right after a loud song: the congregation prayed 36 dB under it, the Mic stayed on, and
+    Soniox made 238 captions of it, 210 of them "Amen."."""
+    ROOM = {"depth": 0.25, "harm": 0.32, "db": -48.0}
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.page()
+        self.start(self.a)
+        self.t += 5000
+
+    def prayer(self, n, **r):
+        self.read(self.a, "prayer", n, 1000, **r)
+        return self.m.d.mode
+
+    def test_it_is_held_after_a_song(self):
+        self.song(self.a, 60)
+        self.assertEqual(self.m.d.mode, "singing")
+        self.speech(self.a, 12)
+        self.prayer(8, depth=1.0, harm=0.68, db=-27.0, voices=1.0)
+        self.assertEqual(self.prayer(5, **self.ROOM, voices=0.95), "speaking")
+        self.assertEqual(self.prayer(3, **self.ROOM, voices=0.95), "prayer")
+
+    def test_an_empty_room_is_not(self):
+        """It measures the same. Nobody is there: the Mic stays on for who comes next, and says no prayer."""
+        self.assertEqual(self.prayer(60, **self.ROOM, voices=0.05), "speaking")
+        self.assertEqual(self.m.state()["hears"], "")
+
+    def test_voices_count_on_average(self):
+        for v in (0.95, 0.1, 0.9, 0.2, 0.97, 0.9, 0.05, 0.99):       # a quiet room's scores come and go
+            mode = self.prayer(1, **self.ROOM, voices=v)
+        self.assertEqual(mode, "prayer")
+
+    def test_a_speakers_pause_is_no_prayer(self):
+        """2026-10-09, a sermon: eight seconds of nothing but hiss."""
+        for _ in range(5):
+            self.prayer(10, depth=1.1, harm=0.62, db=-25.0, voices=1.0)
+            self.assertEqual(self.prayer(8, depth=0.18, harm=0.2, db=-52.0, voices=0.03), "speaking")
+
+    def test_not_known_is_not_none(self):
+        """No model, a slow computer, or no number at all: held by the sound's two measures alone."""
+        for v in (None, "0.1", True, float("nan"), -1, 7):
+            self.setUp()
+            self.assertEqual(self.prayer(8, **self.ROOM, voices=v), "prayer", v)
+
+    def test_a_noise_in_an_empty_room_is_nobody_held_back(self):
+        """Muted by hand: the Mic pulses for a voice, not for a chair."""
+        self.cmd(self.a, "mic.set", mode="singing", t=self.t)
+        self.prayer(6, depth=1.4, harm=0.2, db=-60.0, voices=0.1)
+        self.assertFalse(self.m.state()["held_back"])
+        self.prayer(3, depth=1.4, harm=0.2, db=-60.0, voices=0.9)
+        self.assertTrue(self.m.state()["held_back"])
+
+    def test_the_thresholds(self):
+        """So a change to them has to change this test too. The others are in tests/mic_cases.py."""
+        self.assertEqual((mic.PG_VOICES, mic.PG_ONE_N), (0.5, 5))
 
 
 class TheInputsLevel(Engine):
@@ -777,7 +844,7 @@ class EndToEnd(unittest.TestCase):
         self.a = self.r.page()
 
     def gates(self, p, music=True, prayer=True):
-        p.do("GATE.gates(%s,%s)" % (json.dumps(music), json.dumps(prayer)))
+        p.do("RIG.gates(%s,%s)" % (json.dumps(music), json.dumps(prayer)))
         self.r.pump()
 
     def listen(self, p=None, on=True):
@@ -787,7 +854,7 @@ class EndToEnd(unittest.TestCase):
     def windows(self, n, m, s, p=None):
         for _ in range(n):
             self.r.wait(0.5)
-            (p or self.a).do(f"GATE.music({m},{s})")
+            self.r.hear(p or self.a, "music", music=m, speech=s, drums=0)
             self.r.pump()
 
     def song(self, n=12):
@@ -817,7 +884,7 @@ class EndToEnd(unittest.TestCase):
     def seconds(self, n, depth, harm, db=-30.0):
         for _ in range(n):
             self.r.wait(1)
-            self.a.do(f"GATE.prayer({json.dumps(depth)},{json.dumps(harm)},{db})")
+            self.r.hear(self.a, "prayer", depth=depth, harm=harm, db=db)
             self.r.pump()
 
     def test_a_praying_room_mutes_it_and_a_speaker_unmutes_it(self):
@@ -935,8 +1002,8 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(self.agree()["manual"])
 
     def test_with_the_link_down_the_mic_stays_where_it_is(self):
-        """The Gates are the server's: what the page hears meanwhile does not move it. Back,
-        the readings go on and the Gates act on them."""
+        """The Gates are the server's, and it hears nothing meanwhile. Back, the readings go on
+        and the Gates act on them."""
         self.gates(self.a)
         self.listen()
         self.windows(12, 0.02, 0.95)
@@ -1033,15 +1100,16 @@ class EndToEnd(unittest.TestCase):
         self.listen()
         self.assertEqual(self.agree()["mode"], "singing")
 
-    def test_the_gates_light_says_when_it_cannot_hear(self):
+    def test_a_gate_says_when_it_cannot_hear(self):
         self.gates(self.a, True, False)
         self.listen()
         self.song(4)
         self.r.wait(8)
-        self.assertIn("Gate music: no readings", self.a.now()["dot"])
+        self.assertEqual(self.a.now()["deaf"], "Gate music")
+        self.assertEqual(self.a.now()["light"], "")          # no readings of any kind: no sound, and that light is the server's
         self.song(2)
         self.r.wait(1.5)
-        self.assertEqual(self.a.now()["dot"], "")
+        self.assertEqual(self.a.now()["deaf"], "")
 
     def test_whatever_happens_they_come_to_agree(self):
         """Links cut, servers restarted and stalled, two windows, songs, prayers and an operator
@@ -1064,10 +1132,10 @@ class EndToEnd(unittest.TestCase):
                         for _ in range(rnd.randint(1, 5)):
                             r.wait(0.5)
                             m, s = {"speech": (.02, .9), "song": (.95, .02), "prayer": (.03, .8)}[kind]
-                            a.do(f"GATE.music({m},{s})")
+                            r.hear(a, "music", music=m, speech=s, drums=0)
                             if rnd.random() < .5:
                                 d, h = {"speech": (1.1, .7), "song": (.4, .5), "prayer": (.3, .35)}[kind]
-                                a.do(f"GATE.prayer({d},{h},-30)")
+                                r.hear(a, "prayer", depth=d, harm=h, db=-30.0)
                             r.pump()
                     elif x < 0.72:
                         before = a.now()
@@ -1079,7 +1147,7 @@ class EndToEnd(unittest.TestCase):
                     elif x < 0.77:
                         b.do(rnd.choice(["RIG.click()", "RIG.chip()"]))
                     elif x < 0.82:
-                        a.do("GATE.gates(%s,%s)" % (json.dumps(rnd.random() < .7), json.dumps(rnd.random() < .7)))
+                        a.do("RIG.gates(%s,%s)" % (json.dumps(rnd.random() < .7), json.dumps(rnd.random() < .7)))
                     elif x < 0.88 and a.up:
                         a.cut_link()
                     elif x < 0.93:

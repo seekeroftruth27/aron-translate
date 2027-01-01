@@ -2,19 +2,22 @@
 
 Captions are cut mid-thought, so a quotation opens in one and closes, or doesn't, several
 later, and its writers disagree on style. Here: one style a language; a closer with nothing
-open is dropped; an opener still waiting after MAX_WORDS, longer than any verse quoted in one
-breath, is taken back out of the line that opened it. Only marks ever move, never a word.
+open is dropped; an opener still waiting after MAX_WORDS, longer than most passages are that
+somebody reads out, is taken back out of the line that opened it. Only marks ever move, never
+a word.
 """
 import re
 
 from .. import js
 
-MAX_WORDS = 60
+MAX_WORDS = 150                    # 60 until 2026-12-30: readings of 90 words lost their marks, though the Model closed them at their end (joins.py)
 # Opener then closer; any other language takes English “…”. After a low „ a “ closes.
 STYLE = {"ro": "„”", "pl": "„”", "hu": "„”", "de": "„“", "cs": "„“", "sk": "„“", "bg": "„“",
          "fr": "«»", "es": "«»", "it": "«»", "ca": "«»", "ru": "«»", "uk": "«»", "el": "«»", "no": "«»",
+         "be": "«»", "kk": "«»", "ar": "«»", "fa": "«»",
          "ja": "「」", "zh-hant": "「」"}
 MARKS = "\"“”„«»「」"
+TURNED, _TURN = {"sl"}, str.maketrans("«»", "»«")        # Soniox writes these »…«
 _GAP = js.SPACES + ".,;:!?"                              # after a closing mark
 _BEFORE = js.SPACES + "([—–:"                            # before an opening straight one
 _CLOSED = re.compile("[”“»」\"]" + js.S + "*\\Z")
@@ -22,6 +25,10 @@ _CLOSED = re.compile("[”“»」\"]" + js.S + "*\\Z")
 
 def style(lang):
     return STYLE.get(lang, "“”")
+
+
+def turned(text, lang):
+    return text.translate(_TURN) if lang in TURNED else text
 
 
 def _opens(text, j, open_now, low):
@@ -66,12 +73,20 @@ def follow_source(text, src, lang):
     the end of the line is put back. A quotation opened and closed inside stays."""
     if not text or src is None:
         return text
-    s, t, out = ends(src, False), ends(text, style(lang)[0] == "„"), text
+    s, t, out = ends(src, False), ends(turned(text, lang), style(lang)[0] == "„"), text
     for i in sorted((t[k] for k in (0, 1) if t[k] >= 0 and s[k] < 0), reverse=True):
         out = out[:i] + out[i + 1:]
     if s[1] >= 0 and t[1] < 0 and not js.has_letnum(src[s[1] + 1:]) and not _CLOSED.search(out):
         out = out.rstrip(js.SPACES) + "”"                # fix() turns it into the language's own
     return js.one_space(out)
+
+
+def unopened(text, src, theirs, lang):
+    """A line the Model wrote with the mark before it (joins.py): a quotation that it leaves open must be one that
+    Soniox has opened there, in what was said or in its own translation of it. One it has not is taken out."""
+    low = style(lang)[0] == "„"
+    at = ends(turned(text, lang), low)[0]
+    return js.one_space(text[:at] + text[at + 1:]) if at >= 0 and ends(src or "", False)[0] < 0 and ends(turned(theirs or "", lang), low)[0] < 0 else text
 
 
 class Open:
@@ -107,7 +122,7 @@ class Quotes:
             return text
         if self.open and self.open.cap.lang != lang:     # the direction flipped mid-quote
             self._forget()
-        opener, closer = style(lang)
+        text, (opener, closer) = turned(text, lang), style(lang)
         out, opened, here = "", 0, -1                    # here: which of this caption's openers is open
         for j, c in enumerate(text):
             if c not in MARKS:
@@ -134,6 +149,25 @@ class Quotes:
         if here >= 0:
             self._waiting = here
         return out
+
+    def again(self, caps):
+        """The marks at the end of the newest of these captions were set anew (joins.py): is a quotation open after it,
+        and since when? caps: the text it ends, in one language."""
+        low, found = style(caps[-1].lang)[0] == "„" if caps else False, None
+        for k, cap in enumerate(caps):
+            n = 0
+            for j, c in enumerate(cap.text):
+                if c not in MARKS:
+                    continue
+                if _opens(cap.text, j, found is not None, low):
+                    found, n = (cap, n, j, k), n + 1
+                else:
+                    found = None
+        if found is None:
+            self.open = None
+        elif self.open is None or (self.open.cap, self.open.n) != found[:2]:
+            cap, n, j, k = found
+            self.open = Open(cap, n, len(js.words(cap.text[j:])) + sum(len(js.words(x.text)) for x in caps[k + 1:]))
 
     def bind(self, cap):
         if self._waiting < 0:

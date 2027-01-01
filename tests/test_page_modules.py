@@ -1,6 +1,6 @@
-"""The operator page's modules (app/static/operator, app/static/shared) under node's own test
-runner: each file in tests/js in a process of its own, over tests/js/browser.js, a stand-in for
-the browser made from the page's own markup.
+"""The operator pages' modules (app/static/operator, lite and shared) under node's own test runner:
+each file in tests/js in a process of its own, over tests/js/browser.js, a stand-in for the browser
+made from the page's own markup.
 
     node --test tests/js/*.test.js
 

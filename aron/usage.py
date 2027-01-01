@@ -54,10 +54,10 @@ def _el_subscription():
 
 
 def _usage_now():
-    """This run's tally and its estimated cost: no call goes out for it."""
+    """This run's tally, its estimated cost and whose keys were called lately: no call goes out for it."""
     with _usage_lock:
         u = dict(_usage)
     return {"session": {"stt_min": round(u["stt_secs"] / 60.0, 1),
                         "tts_chars": u["tts_chars"],
                         "claude_calls": u["claude_calls"]},
-            "cost": costs.snapshot()}
+            "cost": costs.snapshot(), "used": costs.used()}

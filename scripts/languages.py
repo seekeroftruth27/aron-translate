@@ -263,7 +263,7 @@ def voice_languages():
 # caption: the translator's prompt names these and puts every other language in
 # lower case (translate_claude.divine_note), and the Router asks about a lower-case
 # one only in these (router_gate.DIV_Q). Chosen 2026-11-17 by the language's usual
-# church text: English is the house style (Jo, 2026-11-16); Romanian (Cornilescu),
+# church text: English is the house style (2026-11-16); Romanian (Cornilescu),
 # Polish, Russian (Synodal), Ukrainian (Ohienko), Indonesian and Malay (their
 # spelling rules: -Nya, -Mu). Left out where the main Bibles don't (German, French,
 # Spanish, Portuguese, Italian, Hungarian, Scandinavian) or are split (Dutch: HSV

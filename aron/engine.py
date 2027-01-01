@@ -28,7 +28,8 @@ class Engine:
         self.errors = self.slow = self.lost = 0
         self.turned = clock.mono()
         self._thread = None
-        for kind, fn in (("hello", self._hello), ("bye", self._bye), ("cmd", self._cmd), ("sensor", self._sensor)):
+        for kind, fn in (("hello", self._hello), ("bye", self._bye), ("cmd", self._cmd), ("sensor", self._sensor),
+                         ("reading", self._reading)):
             self.on(kind, fn)
 
     # ---- wiring (before start) -------------------------------------------------
@@ -45,7 +46,8 @@ class Engine:
 
     def sensor(self, name, fn, views=False):
         """fn(data, t), t being the sender's own clock, or None. views: a view on this
-        computer may send it too."""
+        computer may send it too. The input "reading" {client, name, data} is what the server
+        measured in a page's audio (aron/sound.py), as that page's."""
         self._sensors[name] = (fn, views)
 
     def coming(self, fn):
@@ -187,14 +189,16 @@ class Engine:
 
     def _sensor(self, client, name, data, t=None):
         fn, views = self._sensors.get(name, (None, False))
-        if fn is None or client not in self.hub.clients or \
-                not (client.role == "operator" or (views and client.local)):
-            return
+        if fn is not None and client in self.hub.clients and \
+                (client.role == "operator" or (views and client.local)):
+            self._reading(client.name, name, data, t)
+
+    def _reading(self, client, name, data, t=None):
         if self._journal:
-            self._journal("sensor", {"client": client.name, "name": name, "t": t, "data": data})
-        self.by = client.name
+            self._journal("sensor", {"client": client, "name": name, "t": t, "data": data})
+        self.by = client
         try:
-            fn(data, t)
+            self._sensors[name][0](data, t)
         finally:
             self.by = None
 

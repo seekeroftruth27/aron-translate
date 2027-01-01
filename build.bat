@@ -54,12 +54,12 @@ echo ========================================
 echo Build Complete!
 echo ========================================
 echo.
-echo Executable: dist\church-translate.exe
+for %%f in (dist\aron-*.exe) do echo Executable: %%f
 echo Size: ~80-100 MB (includes Python + all dependencies)
 echo.
 echo To run:
 echo   1. Copy .env file (with your API keys) to same folder as .exe
-echo   2. Double-click church-translate.exe
+echo   2. Double-click the .exe
 echo.
 echo The app will:
 echo   - Start the Flask server in the background

@@ -1,11 +1,11 @@
 """Who is speaking, by voiceprint, and whether the voice speaks as him (Settings › Voice ›
 Voiceprint match).
 
-The page runs the voiceprint model (app/models/voiceprint-campp.onnx: CAM++, 512 numbers a print) over
-every 4 s of the room that is speech and sends the print as a reading (app/static/operator/
-speaker.js). Here each reading is held against a table of speakers: whose voice is speaking. The
-page shows who it is either way. With Voiceprint match on, what he says is spoken in the voice the
-operator chose for him, and anybody else's in the voice picked.
+The voiceprint model (app/models/voiceprint-campp.onnx: CAM++, 512 numbers a print) runs over every
+4 s of the room that is speech (aron/sound.py). Here each reading is held against a table of
+speakers: whose voice is speaking. The page shows who it is either way. With Voiceprint match on,
+what he says is spoken in the voice the operator chose for him, and anybody else's in the voice
+picked.
 
 The table is the operator's: each speaker has a name the operator gave him, his CAM++ print (made
 when his voice was captured, or with Learn while he spoke), and, chosen by hand, the ElevenLabs voice
@@ -35,15 +35,9 @@ import time
 
 import numpy as np
 
-MODEL = "campp-en-voxceleb-16k"       # app/models/voiceprint-campp.onnx: prints of another model don't compare
-# The page loads it from /models/, which the browser keeps a year: a new model gets a new name.
-MODEL_FILE = "voiceprint-campp.onnx"
-_MODEL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "models", MODEL_FILE)
-
-
-def model_file():
-    """The model's name under /models/, or None when it is not there (no Voiceprint match)."""
-    return MODEL_FILE if os.path.isfile(_MODEL_PATH) else None
+MODEL = "campp-en-voxceleb-16k"       # prints of another model don't compare
+MODEL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "models",
+                          "voiceprint-campp.onnx")
 DIM = 512
 SCALE = 256                           # a reading's print travels as int8, round(x * SCALE): 0.0003 of a cosine
 N, ON, OFF, K, MARGIN, GATE, GAP_S = 3, 0.65, 0.45, 2, 0.10, 0.45, 30.0
@@ -70,7 +64,7 @@ def decode(p):
 
 
 def encode(vec):
-    """A unit vector as a reading carries it (the page's speaker.js does the same)."""
+    """A unit vector as a reading carries it."""
     q = np.clip(np.round(np.asarray(vec, dtype=np.float32) * SCALE), -127, 127).astype(np.int8)
     return base64.b64encode(q.tobytes()).decode("ascii")
 
@@ -89,9 +83,8 @@ def vector(x):
     return _unit(x)
 
 
-
-
 def speechy(data):
+    """Does a reading {speech, music, db} count: is it one voice speaking?"""
     def num(k, d):
         v = data.get(k)
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else d

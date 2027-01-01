@@ -6,6 +6,7 @@ import threading
 import time
 
 from synthesize import get_session as _get_http_session
+from aron.config import LITE
 
 # YouTube live captions: each finalized caption in CT_YOUTUBE_LANG is POSTed to the
 # live stream's Captions Ingestion URL (YouTube Studio > Stream > Settings > Closed
@@ -19,7 +20,7 @@ from synthesize import get_session as _get_http_session
 #   CT_YOUTUBE_LANG         the caption language to send (default en)
 CT_YOUTUBE_CAPTION_URL = (os.environ.get("CT_YOUTUBE_CAPTION_URL") or "").strip()
 CT_YOUTUBE_LANG = (os.environ.get("CT_YOUTUBE_LANG") or "en").strip().lower()
-YOUTUBE_CAPABLE = CT_YOUTUBE_CAPTION_URL.startswith(("http://", "https://"))
+YOUTUBE_CAPABLE = CT_YOUTUBE_CAPTION_URL.startswith(("http://", "https://")) and not LITE
 
 
 # ---- YouTube live captions (CT_YOUTUBE_CAPTION_URL) ----------------------------
@@ -153,6 +154,8 @@ class YouTube:
         self._put = put
 
     def caption(self, c, a):
+        if c.get("band") and not c.get("lang") or c.get("kind") == "early":
+            return                                       # one track: CT_YOUTUBE_LANG's, in whatever band it is; and whole lines
         self._put(c["cap"], c["text"], c.get("lang"), c.get("t"))
 
     def clear(self):
